@@ -1,0 +1,1019 @@
+use crate::ast::*;
+use crate::diag::*;
+use crate::lexer::*;
+use crate::units::{self, Dim};
+use std::collections::{HashMap, HashSet};
+
+pub const KEYWORDS: &[&str] = &[
+    "fn", "let", "var", "const", "struct", "enum", "type", "machine", "test", "if", "else", "match", "while", "for",
+    "in", "return", "break", "continue", "true", "false", "mut", "own", "within", "every", "to", "assert", "use",
+    "unit", "fail",
+];
+
+pub struct Units(pub HashMap<String, (Dim, f64)>);
+
+impl Default for Units {
+    fn default() -> Self {
+        Units(units::builtin().into_iter().map(|(n, d, k)| (n.to_string(), (d, k))).collect())
+    }
+}
+
+pub struct Parser<'a> {
+    src: &'a str,
+    file: u32,
+    toks: Vec<Token>,
+    p: usize,
+    units: &'a mut Units,
+    generics: HashSet<String>,
+    /// Struct literals are off inside `if`, `while`, `for` and `match` heads.
+    no_struct: bool,
+    /// Newlines do not end an expression inside `(` and `[`.
+    depth: u32,
+    pub uses: Vec<(String, Span)>,
+}
+
+impl<'a> Parser<'a> {
+    pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
+        let toks = lex(src, file, 0, src.len() as u32)?;
+        let generics = HashSet::new();
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, uses: vec![] })
+    }
+
+    fn tok(&self) -> &Tok {
+        &self.toks[self.p].tok
+    }
+    fn span(&self) -> Span {
+        self.toks[self.p].span
+    }
+    fn prev(&self) -> Span {
+        self.toks[self.p.saturating_sub(1)].span
+    }
+    fn nl(&self) -> bool {
+        self.toks[self.p].nl
+    }
+    fn is(&self, op: &str) -> bool {
+        matches!(self.tok(), Tok::Op(o) if *o == op)
+    }
+    fn is_kw(&self, k: &str) -> bool {
+        matches!(self.tok(), Tok::Ident(o) if o == k)
+    }
+    fn bump(&mut self) -> Token {
+        let t = self.toks[self.p].clone();
+        if self.p + 1 < self.toks.len() {
+            self.p += 1;
+        }
+        t
+    }
+    fn eat(&mut self, op: &str) -> bool {
+        let y = self.is(op);
+        if y {
+            self.bump();
+        }
+        y
+    }
+    fn eat_kw(&mut self, k: &str) -> bool {
+        let y = self.is_kw(k);
+        if y {
+            self.bump();
+        }
+        y
+    }
+    fn show(&self) -> String {
+        match self.tok() {
+            Tok::Eof => "the end of the file".into(),
+            _ => {
+                let s = self.span();
+                format!("`{}`", &self.src[s.lo as usize..s.hi as usize])
+            }
+        }
+    }
+    fn need(&mut self, op: &str) -> Res<Span> {
+        if self.is(op) {
+            return Ok(self.bump().span);
+        }
+        err("D003", self.span(), format!("expected `{op}`, found {}", self.show()))
+    }
+    fn need_kw(&mut self, k: &str) -> Res<Span> {
+        if self.is_kw(k) {
+            return Ok(self.bump().span);
+        }
+        err("D003", self.span(), format!("expected `{k}`, found {}", self.show()))
+    }
+    fn ident(&mut self, what: &str) -> Res<(String, Span)> {
+        match self.tok().clone() {
+            Tok::Ident(s) if !KEYWORDS.contains(&s.as_str()) => Ok((s, self.bump().span)),
+            Tok::Ident(s) => err("D003", self.span(), format!("`{s}` is a keyword, so it can't be {what}")),
+            _ => err("D003", self.span(), format!("expected {what}, found {}", self.show())),
+        }
+    }
+    fn type_name(&mut self) -> Res<(String, Span)> {
+        let (n, s) = self.ident("a type name")?;
+        if !n.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return err_hint("D004", s, format!("type names start with a capital letter: `{n}`"), {
+                let mut c = n.chars();
+                format!("rename it to `{}{}`", c.next().unwrap().to_ascii_uppercase(), c.as_str())
+            });
+        }
+        if self.units.0.contains_key(&n) {
+            return err("D004", s, format!("`{n}` is already a unit"));
+        }
+        Ok((n, s))
+    }
+    /// A name that starts with a small letter, so it can't be read as a type.
+    fn value_name(&mut self, what: &str) -> Res<(String, Span)> {
+        let (n, s) = self.ident(what)?;
+        if n.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return err_hint("D004", s, format!("{what} starts with a small letter: `{n}`"), format!("rename it to `{}`", n.to_lowercase()));
+        }
+        Ok((n, s))
+    }
+
+    pub fn program(&mut self, out: &mut Program) -> Res<()> {
+        while *self.tok() != Tok::Eof {
+            self.generics.clear();
+            let k = match self.tok() {
+                Tok::Ident(k) => k.clone(),
+                _ => return err("D003", self.span(), format!("expected a declaration, found {}", self.show())),
+            };
+            match k.as_str() {
+                "use" => {
+                    self.bump();
+                    let u = self.ident("a file name")?;
+                    self.uses.push(u);
+                }
+                "unit" => self.unit_decl()?,
+                "const" => {
+                    self.bump();
+                    let (n, s) = self.ident("a name")?;
+                    let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+                    self.need("=")?;
+                    let e = self.expr()?;
+                    out.consts.push((n, ty, e, s));
+                }
+                "struct" => {
+                    self.bump();
+                    let (name, span) = self.type_name()?;
+                    let generics = self.generic_names()?;
+                    self.need("{")?;
+                    let mut fields: Vec<(String, TyEx, Span)> = vec![];
+                    while !self.eat("}") {
+                        let (f, s) = self.value_name("a field name")?;
+                        if fields.iter().any(|x| x.0 == f) {
+                            return err("D005", s, format!("field `{f}` is declared twice"));
+                        }
+                        self.need(":")?;
+                        fields.push((f, self.ty()?, s));
+                        self.list_sep()?;
+                    }
+                    out.structs.push(Struct { name, generics, fields, span, machine: false });
+                }
+                "enum" => {
+                    self.bump();
+                    let (name, span) = self.type_name()?;
+                    let generics = self.generic_names()?;
+                    self.need("{")?;
+                    let mut variants: Vec<(String, Vec<TyEx>, Span)> = vec![];
+                    while !self.eat("}") {
+                        let (v, s) = self.ident("a variant name")?;
+                        if !v.starts_with(|c: char| c.is_ascii_uppercase()) {
+                            return err("D004", s, format!("variant names start with a capital letter: `{v}`"));
+                        }
+                        if variants.iter().any(|x| x.0 == v) {
+                            return err("D005", s, format!("variant `{v}` is declared twice"));
+                        }
+                        let mut tys = vec![];
+                        if self.eat("(") {
+                            while !self.eat(")") {
+                                tys.push(self.ty()?);
+                                if !self.is(")") {
+                                    self.need(",")?;
+                                }
+                            }
+                        }
+                        variants.push((v, tys, s));
+                        self.list_sep()?;
+                    }
+                    if variants.is_empty() {
+                        return err("D005", span, format!("enum `{name}` needs at least one variant"));
+                    }
+                    out.enums.push(Enum { name, generics, variants, span });
+                }
+                "type" => {
+                    self.bump();
+                    let (name, span) = self.type_name()?;
+                    self.need("=")?;
+                    let lo = self.expr()?;
+                    if !self.is("..=") {
+                        return err_hint(
+                            "D003",
+                            self.span(),
+                            format!("expected `..=`, found {}", self.show()),
+                            "a range type looks like `type Percent = 0..=100`",
+                        );
+                    }
+                    self.bump();
+                    let hi = self.expr()?;
+                    out.ranges.push(Range { name, lo, hi, span });
+                }
+                "fn" => {
+                    let f = self.func()?;
+                    out.funcs.push(f);
+                }
+                "machine" => {
+                    let m = self.machine()?;
+                    out.machines.push(m);
+                }
+                "test" => {
+                    self.bump();
+                    let span = self.span();
+                    let name = match self.bump().tok {
+                        Tok::Str(p) => match p.as_slice() {
+                            [Piece::Text(t)] => t.clone(),
+                            _ => return err("D003", span, "a test name is a plain string"),
+                        },
+                        _ => return err("D003", span, "expected a test name in quotes"),
+                    };
+                    let body = self.block()?;
+                    out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None });
+                }
+                _ => {
+                    return err_hint(
+                        "D003",
+                        self.span(),
+                        format!("expected a declaration, found `{k}`"),
+                        "code goes inside a function, for example `fn main() { ... }`",
+                    )
+                }
+            }
+            if *self.tok() != Tok::Eof && !self.nl() && !self.eat(";") {
+                return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
+            }
+        }
+        Ok(())
+    }
+
+    fn list_sep(&mut self) -> Res<()> {
+        if self.eat(",") || self.is("}") || self.nl() {
+            return Ok(());
+        }
+        err("D003", self.span(), format!("expected `,` or a new line, found {}", self.show()))
+    }
+
+    fn unit_decl(&mut self) -> Res<()> {
+        self.bump();
+        let (n, s) = self.ident("a unit name")?;
+        self.need("=")?;
+        let e = self.expr()?;
+        let EK::Qty(v, d) = e.kind else {
+            return err_hint("D006", e.span, "a unit is defined by another unit", "for example `unit inch = 2.54cm`");
+        };
+        if !(v.is_finite() && v > 0.0) {
+            return err("D006", e.span, "a unit has to be larger than zero");
+        }
+        if self.units.0.insert(n.clone(), (d, v)).is_some() {
+            return err("D005", s, format!("unit `{n}` already exists"));
+        }
+        Ok(())
+    }
+
+    fn generic_names(&mut self) -> Res<Vec<String>> {
+        let mut v = vec![];
+        if self.eat("<") {
+            while !self.eat(">") {
+                let (n, s) = self.ident("a type parameter")?;
+                if v.contains(&n) {
+                    return err("D005", s, format!("type parameter `{n}` is declared twice"));
+                }
+                self.generics.insert(n.clone());
+                v.push(n);
+                if !self.is(">") {
+                    self.need(",")?;
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    fn func(&mut self) -> Res<Func> {
+        self.bump();
+        let (mut name, span) = self.ident("a function name")?;
+        let mut generics = self.generic_names()?;
+        let mut owner = None;
+        if self.eat(".") {
+            let args = generics.iter().map(|g| TyEx::Name(g.clone(), vec![], span)).collect();
+            owner = Some(TyEx::Name(name.clone(), args, span));
+            name = format!("{name}.{}", self.value_name("a method name")?.0);
+            generics.extend(self.generic_names()?);
+        } else if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return err("D004", span, format!("function names start with a small letter: `{name}`"));
+        }
+        let params = self.params(owner)?;
+        let ret = if self.eat("->") { self.ty()? } else { TyEx::Unit };
+        let ret = if self.is("!") && !self.nl() {
+            // `fn f() ! E` fails without giving a value
+            self.bump();
+            TyEx::Fallible(Box::new(ret), Box::new(self.ty()?))
+        } else {
+            ret
+        };
+        let body = self.block()?;
+        Ok(Func { name, generics, params, ret, body, span, machine: None })
+    }
+
+    fn params(&mut self, owner: Option<TyEx>) -> Res<Vec<Param>> {
+        self.need("(")?;
+        let mut v: Vec<Param> = vec![];
+        while !self.eat(")") {
+            let mode = if self.eat_kw("mut") {
+                Mode::Mut
+            } else if self.eat_kw("own") {
+                Mode::Own
+            } else {
+                Mode::Borrow
+            };
+            let (name, span) = self.value_name("a parameter name")?;
+            if v.iter().any(|p| p.name == name) {
+                return err("D005", span, format!("parameter `{name}` is declared twice"));
+            }
+            let ty = match &owner {
+                Some(o) if v.is_empty() && name == "self" => o.clone(),
+                _ if name == "self" => return err("D005", span, "`self` is only for the first parameter of a method"),
+                _ => {
+                    self.need(":")?;
+                    self.ty()?
+                }
+            };
+            v.push(Param { name, mode, ty, span });
+            if !self.is(")") {
+                self.need(",")?;
+            }
+        }
+        if owner.is_some() && v.first().map_or(true, |p| p.name != "self") {
+            return err("D005", self.prev(), "the first parameter of a method is `self`");
+        }
+        Ok(v)
+    }
+
+    fn machine(&mut self) -> Res<Machine> {
+        self.bump();
+        let (name, span) = self.type_name()?;
+        self.need("{")?;
+        let mut m = Machine { name, fields: vec![], actions: vec![], nevers: vec![], span };
+        while !self.eat("}") {
+            if self.is_kw("on") {
+                self.bump();
+                let (name, span) = self.value_name("an action name")?;
+                if m.actions.iter().any(|a| a.name == name) {
+                    return err("D005", span, format!("action `{name}` is declared twice"));
+                }
+                let params = if self.is("(") { self.params(None)? } else { vec![] };
+                let guard = if self.eat_kw("when") { Some(self.head()?) } else { None };
+                let body = self.block()?;
+                m.actions.push(Action { name, params, guard, body, span });
+            } else if self.is_kw("never") {
+                self.bump();
+                let e = self.expr()?;
+                let text = self.src[e.span.lo as usize..e.span.hi as usize].to_string();
+                m.nevers.push((e, text));
+            } else {
+                let (f, s) = self.value_name("a field, `on` or `never`")?;
+                if m.fields.iter().any(|x| x.0 == f) {
+                    return err("D005", s, format!("field `{f}` is declared twice"));
+                }
+                self.need(":")?;
+                let ty = self.ty()?;
+                if !self.eat("=") {
+                    return err_hint("D003", self.span(), format!("`{f}` needs a starting value"), format!("write `{f}: ... = value`"));
+                }
+                let e = self.expr()?;
+                m.fields.push((f, ty, e, s));
+            }
+            self.list_sep()?;
+        }
+        Ok(m)
+    }
+
+    fn unit_factor(&mut self) -> Option<(Dim, f64)> {
+        let Tok::Ident(n) = self.tok() else { return None };
+        let (d, k) = *self.units.0.get(n)?;
+        self.bump();
+        if self.is("^") {
+            let save = self.p;
+            self.bump();
+            if let Tok::Int(n @ 1..=9) = *self.tok() {
+                self.bump();
+                return Some((d.pow(n as i8), k.powi(n as i32)));
+            }
+            self.p = save;
+        }
+        Some((d, k))
+    }
+
+    /// Reads `m/s^2`. With `tight` the parts must touch, so `5m / s` divides
+    /// by a variable while `5m/s` is a speed.
+    fn unit(&mut self, tight: bool) -> Option<(Dim, f64)> {
+        let (mut d, mut k) = self.unit_factor()?;
+        loop {
+            let div = self.is("/");
+            if !div && !self.is("*") {
+                return Some((d, k));
+            }
+            let save = self.p;
+            let touch = self.span().lo == self.prev().hi && self.toks[self.p + 1].span.lo == self.span().hi;
+            if tight && !touch {
+                return Some((d, k));
+            }
+            self.bump();
+            match self.unit_factor() {
+                Some((d2, k2)) if div => (d, k) = (d.div(d2), k / k2),
+                Some((d2, k2)) => (d, k) = (d.mul(d2), k * k2),
+                None => {
+                    self.p = save;
+                    return Some((d, k));
+                }
+            }
+        }
+    }
+
+    pub fn ty(&mut self) -> Res<TyEx> {
+        let mut t = self.ty_atom()?;
+        while self.is("?") {
+            self.bump();
+            t = TyEx::Opt(Box::new(t));
+        }
+        if self.is("!") && !self.nl() {
+            self.bump();
+            let e = self.ty()?;
+            t = TyEx::Fallible(Box::new(t), Box::new(e));
+        }
+        Ok(t)
+    }
+
+    fn ty_atom(&mut self) -> Res<TyEx> {
+        if self.eat("[") {
+            let t = self.ty()?;
+            if self.eat(";") {
+                let s = self.span();
+                let Tok::Int(n) = self.bump().tok else {
+                    return err("D003", s, "an array length is a plain number");
+                };
+                self.need("]")?;
+                if !(1..=1 << 24).contains(&n) {
+                    return err("D003", s, "an array length is between 1 and 16777216");
+                }
+                return Ok(TyEx::Array(Box::new(t), n as u64));
+            }
+            self.need("]")?;
+            return Ok(TyEx::List(Box::new(t)));
+        }
+        if self.eat("(") {
+            let t = self.ty()?;
+            self.need(")")?;
+            return Ok(t);
+        }
+        if let Tok::Ident(n) = self.tok() {
+            if !self.generics.contains(n) && self.units.0.contains_key(n) {
+                let (d, _) = self.unit(false).unwrap();
+                return Ok(TyEx::Qty(d));
+            }
+        }
+        let (n, s) = self.ident("a type")?;
+        let mut args = vec![];
+        if self.is("<") {
+            self.bump();
+            while !self.eat_gt() {
+                args.push(self.ty()?);
+                if !self.is(">") && !self.is(">>") {
+                    self.need(",")?;
+                }
+            }
+        }
+        Ok(TyEx::Name(n, args, s))
+    }
+
+    /// Splits `>>` so that `Pair<int, List<int>>` closes twice.
+    fn eat_gt(&mut self) -> bool {
+        if self.is(">>") {
+            self.toks[self.p].tok = Tok::Op(">");
+            self.toks[self.p].span.lo += 1;
+            return true;
+        }
+        self.eat(">")
+    }
+
+    pub fn block(&mut self) -> Res<Block> {
+        let lo = self.need("{")?;
+        let (ns, d) = (std::mem::replace(&mut self.no_struct, false), std::mem::replace(&mut self.depth, 0));
+        let mut stmts = vec![];
+        while !self.is("}") {
+            if *self.tok() == Tok::Eof {
+                return err("D003", lo, "this `{` is never closed");
+            }
+            stmts.push(self.stmt()?);
+            if !self.is("}") && !self.nl() && !self.eat(";") {
+                return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
+            }
+            while self.eat(";") {}
+        }
+        let hi = self.bump().span;
+        self.no_struct = ns;
+        self.depth = d;
+        Ok(Block { stmts, span: lo.to(hi) })
+    }
+
+    fn head(&mut self) -> Res<Expr> {
+        let ns = std::mem::replace(&mut self.no_struct, true);
+        let e = self.expr();
+        self.no_struct = ns;
+        e
+    }
+
+    fn stmt(&mut self) -> Res<Stmt> {
+        let lo = self.span();
+        if self.is_kw("let") || self.is_kw("var") {
+            let mutable = self.is_kw("var");
+            self.bump();
+            if self.eat_kw("mut") {
+                return err_hint("D003", self.prev(), "`mut` is not used here", "write `var` for a variable that changes");
+            }
+            let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
+            let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+            self.need("=")?;
+            let value = self.expr()?;
+            return Ok(Stmt::Let { name, mutable, ty, value, span: lo.to(self.prev()) });
+        }
+        if self.eat_kw("while") {
+            if self.eat_kw("let") {
+                let (name, _) = self.value_name("a variable name")?;
+                self.need("=")?;
+                let e = self.head()?;
+                let body = self.block()?;
+                let span = lo.to(e.span);
+                let stop = Block { stmts: vec![Stmt::Expr(Expr { kind: EK::Break, span })], span };
+                let inner = Expr { kind: EK::IfLet(name, Box::new(e), body, Some(stop)), span };
+                let body = Block { stmts: vec![Stmt::Expr(inner)], span };
+                return Ok(Stmt::While { cond: Expr { kind: EK::Bool(true), span }, body, span });
+            }
+            let cond = self.head()?;
+            let body = self.block()?;
+            return Ok(Stmt::While { cond, body, span: lo });
+        }
+        if self.eat_kw("for") {
+            let mutable = self.eat_kw("mut");
+            let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
+            self.need_kw("in")?;
+            let a = self.head()?;
+            let iter = if self.is("..") || self.is("..=") {
+                let closed = self.is("..=");
+                self.bump();
+                if mutable {
+                    return err("D003", lo, "`for mut` is for changing the items of a list");
+                }
+                Iter::Range(a, self.head()?, closed)
+            } else {
+                Iter::Items(a)
+            };
+            let body = self.block()?;
+            return Ok(Stmt::For { name, mutable, iter, body, span: lo });
+        }
+        if self.eat_kw("every") {
+            let period = self.head()?;
+            let body = self.block()?;
+            return Ok(Stmt::Every { period, body, span: lo });
+        }
+        if self.eat_kw("assert") {
+            let cond = self.expr()?;
+            return Ok(Stmt::Assert { span: lo.to(cond.span), cond });
+        }
+        let e = self.expr()?;
+        for (op, base) in
+            [("=", None), ("+=", Some("+")), ("-=", Some("-")), ("*=", Some("*")), ("/=", Some("/")), ("%=", Some("%"))]
+        {
+            if self.is(op) {
+                self.bump();
+                let value = self.expr()?;
+                return Ok(Stmt::Assign { span: lo.to(value.span), place: e, op: base, value });
+            }
+        }
+        Ok(Stmt::Expr(e))
+    }
+
+    fn mk(&self, lo: Span, kind: EK) -> Expr {
+        Expr { kind, span: lo.to(self.prev()) }
+    }
+
+    pub fn expr(&mut self) -> Res<Expr> {
+        let lo = self.span();
+        let e = self.binary(0)?;
+        if self.is_kw("else") && !matches!(e.kind, EK::If(..) | EK::IfLet(..) | EK::Within(..)) {
+            self.bump();
+            let b = if self.is("{") {
+                self.block()?
+            } else {
+                let e = self.expr()?;
+                Block { span: e.span, stmts: vec![Stmt::Expr(e)] }
+            };
+            return Ok(self.mk(lo, EK::Else(Box::new(e), b)));
+        }
+        Ok(e)
+    }
+
+    fn binary(&mut self, min: u8) -> Res<Expr> {
+        let lo = self.span();
+        let mut l = self.unary()?;
+        loop {
+            if self.is_kw("to") && min <= 5 {
+                self.bump();
+                let s = self.span();
+                let Some((d, k)) = self.unit(true) else {
+                    return err("D006", s, format!("expected a unit after `to`, found {}", self.show()));
+                };
+                l = self.mk(lo, EK::To(Box::new(l), d, k));
+                continue;
+            }
+            let Tok::Op(op) = *self.tok() else { return Ok(l) };
+            let prec = match op {
+                "||" => 1,
+                "&&" => 2,
+                "==" | "!=" | "<" | ">" | "<=" | ">=" => 3,
+                "|" | "^" | "&" => 6,
+                "<<" | ">>" => 7,
+                "+" | "-" => 8,
+                "*" | "/" | "%" => 9,
+                _ => return Ok(l),
+            };
+            // a line that starts with `-` is a new statement
+            if prec < min || (op == "-" && self.nl() && self.depth == 0) {
+                return Ok(l);
+            }
+            let s = self.bump().span;
+            let r = self.binary(prec + 1)?;
+            if prec == 3 && matches!(self.tok(), Tok::Op("==" | "!=" | "<" | ">" | "<=" | ">=")) {
+                return err_hint("D003", self.span(), "comparisons can't be chained", "join them with `&&`: `a < b && b < c`");
+            }
+            if prec == 6 && matches!(self.tok(), Tok::Op(o @ ("|" | "^" | "&")) if *o != op) {
+                return err("D003", s, "mixed bit operators need parentheses");
+            }
+            l = self.mk(lo, EK::Bin(op, Box::new(l), Box::new(r)));
+        }
+    }
+
+    fn unary(&mut self) -> Res<Expr> {
+        let lo = self.span();
+        for op in ["-", "!"] {
+            if self.eat(op) {
+                let e = self.unary()?;
+                let kind = match (op, e.kind) {
+                    ("-", EK::Int(n)) => EK::Int(-n),
+                    ("-", EK::Float(n)) => EK::Float(-n),
+                    ("-", EK::Qty(n, d)) => EK::Qty(-n, d),
+                    (_, kind) => EK::Un(op, Box::new(Expr { kind, span: e.span })),
+                };
+                return Ok(self.mk(lo, kind));
+            }
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> Res<Expr> {
+        let lo = self.span();
+        let mut e = self.atom()?;
+        loop {
+            let fresh = !self.nl() || self.depth > 0;
+            if self.is(".") {
+                self.bump();
+                let (n, _) = self.ident("a field or method name")?;
+                e = self.mk(lo, EK::Field(Box::new(e), n));
+            } else if self.is("(") && fresh {
+                let args = self.args()?;
+                e = self.mk(lo, EK::Call(Box::new(e), args));
+            } else if self.is("[") && fresh {
+                self.bump();
+                let i = self.nested(|p| p.expr())?;
+                self.need("]")?;
+                e = self.mk(lo, EK::Index(Box::new(e), Box::new(i)));
+            } else if self.is("?") && fresh {
+                self.bump();
+                e = self.mk(lo, EK::Try(Box::new(e)));
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let ns = std::mem::replace(&mut self.no_struct, false);
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        self.no_struct = ns;
+        r
+    }
+
+    fn args(&mut self) -> Res<Vec<(bool, Expr)>> {
+        self.need("(")?;
+        self.nested(|p| {
+            let mut v = vec![];
+            while !p.eat(")") {
+                let m = p.eat_kw("mut");
+                v.push((m, p.expr()?));
+                if !p.is(")") {
+                    p.need(",")?;
+                }
+            }
+            Ok(v)
+        })
+    }
+
+    fn number(&mut self, v: f64, int: Option<i128>) -> Res<Expr> {
+        let lo = self.bump().span;
+        let touches = self.span().lo == lo.hi;
+        if let (true, Tok::Ident(n)) = (touches, self.tok()) {
+            let n = n.clone();
+            return match self.unit(true) {
+                Some((d, k)) if d.is_none() => Ok(self.mk(lo, EK::Float(v * k))),
+                Some((d, k)) => Ok(self.mk(lo, EK::Qty(v * k, d))),
+                None => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "define it with `unit name = ...`"),
+            };
+        }
+        Ok(self.mk(lo, int.map_or(EK::Float(v), EK::Int)))
+    }
+
+    fn atom(&mut self) -> Res<Expr> {
+        let lo = self.span();
+        match self.tok().clone() {
+            Tok::Int(n) => self.number(n as f64, Some(n)),
+            Tok::Float(v) => self.number(v, None),
+            Tok::Str(pieces) => {
+                self.bump();
+                let mut parts = vec![];
+                for p in pieces {
+                    parts.push(match p {
+                        Piece::Text(t) => Part::Text(t),
+                        Piece::Code(a, b) => {
+                            let toks = lex(self.src, self.file, a, b)?;
+                            if toks.len() == 1 {
+                                return err("D002", lo, "empty `{}` in a string");
+                            }
+                            let (old, at) = (std::mem::replace(&mut self.toks, toks), std::mem::replace(&mut self.p, 0));
+                            let e = self.nested(|p| {
+                                let e = p.expr()?;
+                                if *p.tok() != Tok::Eof {
+                                    return err("D002", p.span(), format!("unexpected {} in a string", p.show()));
+                                }
+                                Ok(e)
+                            });
+                            self.toks = old;
+                            self.p = at;
+                            Part::Code(e?)
+                        }
+                    });
+                }
+                Ok(self.mk(lo, EK::Str(parts)))
+            }
+            Tok::Op("(") => {
+                self.bump();
+                let e = self.nested(|p| p.expr())?;
+                self.need(")")?;
+                Ok(Expr { kind: e.kind, span: lo.to(self.prev()) })
+            }
+            Tok::Op("[") => {
+                self.bump();
+                let kind = self.nested(|p| {
+                    let mut v = vec![];
+                    while !p.eat("]") {
+                        v.push(p.expr()?);
+                        if v.len() == 1 && p.eat(";") {
+                            let n = p.expr()?;
+                            p.need("]")?;
+                            return Ok(EK::Repeat(Box::new(v.pop().unwrap()), Box::new(n)));
+                        }
+                        if !p.is("]") {
+                            p.need(",")?;
+                        }
+                    }
+                    Ok(EK::List(v))
+                })?;
+                Ok(self.mk(lo, kind))
+            }
+            Tok::Op("{") => {
+                let b = self.block()?;
+                Ok(self.mk(lo, EK::Block(b)))
+            }
+            Tok::Ident(n) => self.word(lo, &n),
+            _ => err("D003", lo, format!("expected a value, found {}", self.show())),
+        }
+    }
+
+    fn word(&mut self, lo: Span, n: &str) -> Res<Expr> {
+        let kind = match n {
+            "true" | "false" => {
+                self.bump();
+                EK::Bool(n == "true")
+            }
+            "break" => {
+                self.bump();
+                EK::Break
+            }
+            "continue" => {
+                self.bump();
+                EK::Continue
+            }
+            "return" => {
+                self.bump();
+                let none = self.is("}") || self.is(")") || self.is(";") || self.is(",") || self.nl();
+                EK::Return(if none { None } else { Some(Box::new(self.expr()?)) })
+            }
+            "fail" => {
+                self.bump();
+                EK::Fail(Box::new(self.expr()?))
+            }
+            "if" => {
+                self.bump();
+                let bind = if self.eat_kw("let") {
+                    let (n, _) = self.value_name("a variable name")?;
+                    self.need("=")?;
+                    Some(n)
+                } else {
+                    None
+                };
+                let c = Box::new(self.head()?);
+                let a = self.block()?;
+                let b = if self.eat_kw("else") {
+                    if self.is_kw("if") {
+                        let s = self.span();
+                        let e = self.word(s, "if")?;
+                        Some(Block { span: e.span, stmts: vec![Stmt::Expr(e)] })
+                    } else {
+                        Some(self.block()?)
+                    }
+                } else {
+                    None
+                };
+                match bind {
+                    Some(n) => EK::IfLet(n, c, a, b),
+                    None => EK::If(c, a, b),
+                }
+            }
+            "within" => {
+                self.bump();
+                let d = self.head()?;
+                let a = self.block()?;
+                if !self.is_kw("else") {
+                    return err_hint(
+                        "D031",
+                        lo.to(d.span),
+                        "this time limit doesn't say what happens when time runs out",
+                        "add `else { ... }` after the block",
+                    );
+                }
+                self.bump();
+                EK::Within(Box::new(d), a, self.block()?)
+            }
+            "match" => {
+                self.bump();
+                let e = self.head()?;
+                self.need("{")?;
+                let mut arms = vec![];
+                while !self.eat("}") {
+                    let p = self.pattern()?;
+                    self.need("=>")?;
+                    let (ns, d) = (std::mem::replace(&mut self.no_struct, false), std::mem::replace(&mut self.depth, 0));
+                    let b = if self.is("{") {
+                        self.block()?
+                    } else {
+                        let s = self.stmt()?;
+                        Block { span: self.prev(), stmts: vec![s] }
+                    };
+                    self.no_struct = ns;
+                    self.depth = d;
+                    arms.push((p, b));
+                    self.list_sep()?;
+                }
+                EK::Match(Box::new(e), arms)
+            }
+            _ => {
+                if KEYWORDS.contains(&n) {
+                    return err("D003", lo, format!("expected a value, found `{n}`"));
+                }
+                let upper = n.starts_with(|c: char| c.is_ascii_uppercase());
+                self.bump();
+                if upper && !self.no_struct {
+                    let save = self.p;
+                    let mut args = vec![];
+                    let mut ok = true;
+                    if self.is("<") {
+                        self.p = save - 1;
+                        let toks = self.toks.clone();
+                        match self.ty_atom() {
+                            Ok(TyEx::Name(_, a, _)) if self.is("{") => args = a,
+                            _ => {
+                                self.toks = toks;
+                                self.p = save;
+                                ok = false;
+                            }
+                        }
+                    }
+                    if ok && self.is("{") {
+                        let ty = TyEx::Name(n.to_string(), args, lo);
+                        self.bump();
+                        let mut fields = vec![];
+                        self.nested(|p| {
+                            while !p.eat("}") {
+                                let (f, s) = p.ident("a field name")?;
+                                let e = if p.eat(":") { p.expr()? } else { Expr { kind: EK::Ident(f.clone()), span: s } };
+                                fields.push((f, e, s));
+                                p.list_sep()?;
+                            }
+                            Ok(())
+                        })?;
+                        return Ok(self.mk(lo, EK::New(ty, fields)));
+                    }
+                }
+                EK::Ident(n.to_string())
+            }
+        };
+        Ok(self.mk(lo, kind))
+    }
+
+    fn pattern(&mut self) -> Res<Pat> {
+        let lo = self.span();
+        let mut v = vec![self.pattern_one()?];
+        while self.eat("|") {
+            v.push(self.pattern_one()?);
+        }
+        if v.len() == 1 {
+            return Ok(v.pop().unwrap());
+        }
+        Ok(Pat { kind: PK::Or(v), span: lo.to(self.prev()) })
+    }
+
+    fn pattern_int(&mut self) -> Res<i128> {
+        let neg = self.eat("-");
+        match *self.tok() {
+            Tok::Int(n) => {
+                self.bump();
+                Ok(if neg { -n } else { n })
+            }
+            _ => err("D003", self.span(), format!("expected a whole number, found {}", self.show())),
+        }
+    }
+
+    fn pattern_one(&mut self) -> Res<Pat> {
+        let lo = self.span();
+        let kind = match self.tok().clone() {
+            Tok::Op("_") => {
+                self.bump();
+                PK::Wild
+            }
+            Tok::Int(_) | Tok::Op("-") => {
+                let a = self.pattern_int()?;
+                if self.eat("..=") {
+                    let b = self.pattern_int()?;
+                    if a > b {
+                        return err("D003", lo.to(self.prev()), "this range is empty");
+                    }
+                    PK::Range(a, b)
+                } else {
+                    PK::Int(a)
+                }
+            }
+            Tok::Str(p) => {
+                self.bump();
+                match p.as_slice() {
+                    [] => PK::Str(String::new()),
+                    [Piece::Text(t)] => PK::Str(t.clone()),
+                    _ => return err("D003", lo, "a pattern can't contain `{}`"),
+                }
+            }
+            Tok::Ident(n) if n == "true" || n == "false" => {
+                self.bump();
+                PK::Bool(n == "true")
+            }
+            _ => {
+                let (mut n, _) = self.ident("a pattern")?;
+                let mut owner = None;
+                if self.eat(".") {
+                    owner = Some(n);
+                    n = self.ident("a variant name")?.0;
+                }
+                let special = matches!(n.as_str(), "some" | "none" | "ok" | "err");
+                if owner.is_none() && !special && !n.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    PK::Bind(n)
+                } else {
+                    let mut subs = vec![];
+                    if self.eat("(") {
+                        while !self.eat(")") {
+                            subs.push(self.pattern()?);
+                            if !self.is(")") {
+                                self.need(",")?;
+                            }
+                        }
+                    }
+                    PK::Variant(owner, n, subs)
+                }
+            }
+        };
+        Ok(Pat { kind, span: lo.to(self.prev()) })
+    }
+}

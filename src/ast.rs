@@ -1,0 +1,177 @@
+use crate::diag::Span;
+use crate::units::Dim;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TyEx {
+    Name(String, Vec<TyEx>, Span),
+    Qty(Dim),
+    List(Box<TyEx>),
+    Array(Box<TyEx>, u64),
+    Opt(Box<TyEx>),
+    Fallible(Box<TyEx>, Box<TyEx>),
+    Unit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Borrow,
+    Mut,
+    Own,
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub name: String,
+    pub mode: Mode,
+    pub ty: TyEx,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Func {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub params: Vec<Param>,
+    pub ret: TyEx,
+    pub body: Block,
+    pub span: Span,
+    /// Set for functions made from a machine, which may write its fields.
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Struct {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub fields: Vec<(String, TyEx, Span)>,
+    pub span: Span,
+    pub machine: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Enum {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub variants: Vec<(String, Vec<TyEx>, Span)>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Range {
+    pub name: String,
+    pub lo: Expr,
+    pub hi: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Machine {
+    pub name: String,
+    pub fields: Vec<(String, TyEx, Expr, Span)>,
+    pub actions: Vec<Action>,
+    pub nevers: Vec<(Expr, String)>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Action {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub guard: Option<Expr>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub funcs: Vec<Func>,
+    pub structs: Vec<Struct>,
+    pub enums: Vec<Enum>,
+    pub ranges: Vec<Range>,
+    pub machines: Vec<Machine>,
+    pub consts: Vec<(String, Option<TyEx>, Expr, Span)>,
+    pub tests: Vec<Func>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Stmt {
+    Let { name: String, mutable: bool, ty: Option<TyEx>, value: Expr, span: Span },
+    Assign { place: Expr, op: Option<&'static str>, value: Expr, span: Span },
+    While { cond: Expr, body: Block, span: Span },
+    For { name: String, mutable: bool, iter: Iter, body: Block, span: Span },
+    Every { period: Expr, body: Block, span: Span },
+    Assert { cond: Expr, span: Span },
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub enum Iter {
+    Range(Expr, Expr, bool),
+    Items(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: EK,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Part {
+    Text(String),
+    Code(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub enum EK {
+    Int(i128),
+    Float(f64),
+    Qty(f64, Dim),
+    Bool(bool),
+    Str(Vec<Part>),
+    Ident(String),
+    Field(Box<Expr>, String),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<(bool, Expr)>),
+    Un(&'static str, Box<Expr>),
+    Bin(&'static str, Box<Expr>, Box<Expr>),
+    List(Vec<Expr>),
+    Repeat(Box<Expr>, Box<Expr>),
+    New(TyEx, Vec<(String, Expr, Span)>),
+    If(Box<Expr>, Block, Option<Block>),
+    IfLet(String, Box<Expr>, Block, Option<Block>),
+    Match(Box<Expr>, Vec<(Pat, Block)>),
+    Block(Block),
+    Within(Box<Expr>, Block, Block),
+    Try(Box<Expr>),
+    Else(Box<Expr>, Block),
+    To(Box<Expr>, Dim, f64),
+    Return(Option<Box<Expr>>),
+    Fail(Box<Expr>),
+    Break,
+    Continue,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pat {
+    pub kind: PK,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PK {
+    Wild,
+    Bind(String),
+    Int(i128),
+    Range(i128, i128),
+    Bool(bool),
+    Str(String),
+    Variant(Option<String>, String, Vec<Pat>),
+    Or(Vec<Pat>),
+}
