@@ -1133,6 +1133,7 @@ impl Gen<'_> {
         match f.role {
             Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
             Role::Given => return (String::new(), self.given(name, f, &args)),
+            Role::Rest => return (String::new(), format!("m_{name}.on = false;\nreturn 0;")),
             Role::Missed => {
                 // which rules of this motor have stopped it in some test
                 let rules = self.ck.funcs.keys().filter(|k| k.starts_with(&format!("{name}'when"))).count().max(1);

@@ -407,8 +407,16 @@ impl<'a> Parser<'a> {
         let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
         let mut refuse = stop.clone();
         refuse.push(yes(false));
-        // `'run` says no once the program has ended
-        let go = e(EK::If(Box::new(rule.clone()), block(vec![call("run", arg())]), Some(block(refuse))));
+        // `'run` says no once the program has ended. A motor that was given its
+        // `off` value is at rest: nothing to look at, and nothing to stop.
+        let mut took = vec![yes(true)];
+        if let Some(v) = off.clone() {
+            let same = e(EK::Bin("==", Box::new(arg()), Box::new(v)));
+            let rest = Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'rest", f.name)))), vec![])));
+            took.insert(0, Stmt::Expr(e(EK::If(Box::new(same), block(vec![rest]), None))));
+        }
+        let run = e(EK::If(Box::new(asks("run")), block(took), Some(block(vec![yes(false)]))));
+        let go = e(EK::If(Box::new(rule.clone()), block(vec![Stmt::Expr(run)]), Some(block(refuse))));
         out.push(make("", &f.params, TyEx::Name("bool".into(), vec![], sp), vec![Stmt::Expr(go)]));
         let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
         out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
@@ -421,6 +429,7 @@ impl<'a> Parser<'a> {
         }
         let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
         out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
+        out.push(Func { name: format!("{}'rest", f.name), params: vec![], role: Role::Rest, ..f.clone() });
         out.push(Func { name: format!("{}'run", f.name), ret: boolean(), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())

@@ -672,7 +672,7 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
-        if matches!(f.role, Role::Given | Role::Sent | Role::Missed) {
+        if matches!(f.role, Role::Given | Role::Sent | Role::Missed | Role::Rest) {
             return Ok(()); // these never reach C, and the motor or sensor itself is checked
         }
         let name = f.name.split('\'').next().unwrap();

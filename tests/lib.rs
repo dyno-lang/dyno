@@ -63,6 +63,7 @@ fn check(exe: &Path) {
         ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
         ("crash", None, "pump 0\nlight 1", ""),
         ("failed", Some(4), "pump 0\nlight 1\nasked after it failed: 0", ""),
+        ("rest", Some(0), "pump 0\nlight 1\npump 30\nasked after a rest: 1\npump 0\npump 0\nasked with the lid open: 0\nthird is 3\npump 0", ""),
         ("panic", Some(101), "pump 0\nlight 1", "index 7 is outside a list of 3"),
         ("thread", Some(101), "pump 0\nlight 1", "pump_run: called from a second thread"),
     ];
@@ -117,9 +118,11 @@ fn from_python() {
     let begin = "pump 100\nasked for 250: True\npower now 100\nmissing 0.30 m\nlight 0\n";
     let plain = "pump 0\npump 0\nasked with the lid open: False\nthird is 3\npump 0";
     let slow = format!("power after the slow answer 100\n{plain}");
+    let rest = format!("pump 0\nlight 1\npump 30\nasked after a rest: True\n{plain}");
     let mut all: Vec<(&str, &[i32], &str, &str)> = vec![
         ("plain", &[0], plain, ""),
         ("slow", &[0], &slow, ""),
+        ("rest", &[0], &rest, ""),
         ("after", &[0], "pump 0\nasked after the end: False", ""),
         ("exit", &[3], "pump 0\nlight 1", ""),
         ("exit slowly", &[3], "pump 0\nlight 1", ""),

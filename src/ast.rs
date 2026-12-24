@@ -45,6 +45,8 @@ pub enum Role {
     Sent,
     /// In a test, a motor remembers which of its rules stopped it.
     Missed,
+    /// a motor that got its `off` value from the program is not on
+    Rest,
     /// `export fn`: C code can call it when the program is built as a library.
     Export,
 }

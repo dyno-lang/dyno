@@ -45,6 +45,13 @@ int main(int argc, char **argv) {
     else printf("no level\n");
     pump_light(false);
     if (!strcmp(what, "stuck")) wait_ms(3000);
+    if (!strcmp(what, "rest")) {
+        // every motor has its `off` value, so nobody has to call
+        pump_run(0);
+        pump_light(true);
+        wait_ms(400);
+        printf("asked after a rest: %d\n", (int)pump_run(30));
+    }
     if (!strcmp(what, "exit")) exit(3);
     if (!strcmp(what, "crash")) abort();
     if (!strcmp(what, "failed")) {

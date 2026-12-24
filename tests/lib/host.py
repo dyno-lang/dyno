@@ -38,6 +38,12 @@ say("no level" if missing is None else f"missing {missing:.2f} m")
 pump.light(False)
 if what == "stuck":
     time.sleep(3)
+if what == "rest":
+    # every motor has its `off` value, so nobody has to call
+    pump.run(0)
+    pump.light(True)
+    time.sleep(0.4)
+    say(f"asked after a rest: {pump.run(30)}")
 if what.startswith("exit"):
     sys.exit(3)
 if what.startswith("raise"):
