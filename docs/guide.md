@@ -434,9 +434,9 @@ test "the pump stops when the lid opens" {
 }
 ```
 
-- `given lid_closed() = false after 2s` changes the reading later, so something
-  can go wrong in the middle of a function that the test calls. Until then the
-  sensor reads what it was given before.
+- `given lid_closed() = false after 2s` changes the reading 2 s after that
+  line, so something can go wrong in the middle of a function that the test
+  calls. Until then the sensor reads what it was given before.
 - A reading that was given isn't one reading: the sensor answers with it every
   time it is asked. So it never gets old, however long the test sleeps.
 - `given water_level() = none` is a sensor that has gone quiet, and
