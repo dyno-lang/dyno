@@ -27,24 +27,29 @@ Wine without a window has no Ctrl+Break, so there the programs are stopped with
 | | programs | broke a rule | longest wait |
 |---|---|---|---|
 | macOS, before | 1,920 | 185 | 1.2 s |
-| macOS | 1,680 | 0 | 85 ms |
-| Linux | 2,040 | 0 | 61 ms |
-| Windows (Wine) | 800 | 0 | 87 ms |
-| Windows | 960 | 0 | 61 ms |
+| macOS | 1,200 | 0 | 80 ms |
+| macOS (GitHub) | 960 | 0 | 89 ms |
+| Linux (GitHub) | 960 | 0 | 96 ms |
+| Linux on ARM (GitHub) | 960 | 0 | 60 ms |
+| Windows (GitHub) | 960 | 0 | 62 ms |
 
 "Before" looked at the rules only when a motor got a new value and in `sleep`
 and `every`. Now it does so in every loop, and a second thread stops a program
-that is stuck. The longest wait is how long a motor kept a forbidden value.
+that is stuck. The longest wait is how long a motor kept a forbidden value, and
+more than 120 ms counts as broken.
 
-These are seeds 421 and 422 on a Mac, 401 and 402 on Linux, 411 and 412 under
-Wine, 511 and 5111 on Windows (a GitHub runner), all first used when the code was finished. In the second seed of each,
-half of the programs had a stuck driver (`JAMS=0.5`). An earlier version was also
-attacked with 5,760 programs on the Mac (seeds 101 to 106), and none broke a rule.
+These are seeds 531 and 5311 on our Mac, and 521 and 5211 on GitHub. In the second
+seed of each, half of the programs had a stuck driver (`JAMS=0.5`).
 
-Linux and Windows each showed us mistakes that the Mac had hidden. A parallel loop
-in a container started a thread for every core of the host, and they kept the main
-thread from looking at the rules. On Windows we first froze a stuck program, but a
-frozen program can hold the lock that the motor driver needs. Both are fixed.
+Every new system showed us a mistake that our Mac had hidden, and all are fixed:
+
+- Linux: a parallel loop in a container started a thread for every core of the
+  host, and they kept the main thread from looking at the rules.
+- Windows: we first froze a stuck program, but a frozen program can hold the lock
+  that the motor driver needs.
+- GitHub's Macs: with seed 521, three programs that were stuck in C turned their
+  motor off too late, after up to 175 ms. The second thread counted its naps, and
+  naps can get long on a slow computer. Now it counts time.
 
 While we were working on it, the attack found a hole that we had missed: a motor
 whose driver was stuck got its `off` value first and held up the others.
@@ -64,5 +69,7 @@ benchmarks took between 0 and 9% longer.
 - A computer that is so busy that it doesn't let the program run in time. On the
   shared Linux server that we rented, even a plain C loop was paused for up to
   154 ms now and then.
+  When we made every nap of the second thread three times as long, a stuck
+  program was stopped after up to 125 ms instead of 95 ms.
 - Programs built with `--host-clock`. They look at the rules in every loop, but
   nobody stops them when C code hangs.
