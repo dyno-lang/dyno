@@ -433,7 +433,9 @@ test "the pump stops when the lid opens" {
   time it is asked. So it never gets old, however long the test sleeps.
 - `given water_level() = none` is a sensor that has gone quiet, and
   `= none after 1s` one that goes quiet later. A `fresh` sensor then still gives
-  its last reading, for as long as `fresh` says after its last answer:
+  the last reading it had, until that is as old as `fresh` says. So `sleep` that
+  long before you assert what happens without it. A test that fails tells you
+  when a sensor did this:
 
   ```
   test "the level sensor goes quiet" {
