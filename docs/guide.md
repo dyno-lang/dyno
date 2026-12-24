@@ -347,8 +347,13 @@ Arguments are borrowed. A function that changes one says `mut`, and so does the
 call: `fill(mut xs)`. A function that keeps one says `own`. Use `.copy()` if you
 need a text or a list after giving it away.
 
-Built in: `print panic now sleep abs min max sqrt sin cos tan atan2 floor ceil
-round`. `sin` and friends take an angle.
+Built in: `print panic now sleep abs min max sqrt exp ln floor ceil round`, and
+`sin cos tan asin acos atan atan2`. `sin`, `cos` and `tan` take an angle, and the
+others give one.
+
+These words can't be names: `fn let var const struct enum type machine test if
+else match while for in return break continue true false mut own within every to
+assert use unit fail`.
 
 ## Rules that must always hold
 
