@@ -1,0 +1,52 @@
+use hw
+
+type Percent = 0..=100
+
+fn main() {
+    var seen = false               // at least one temperature so far
+    var temperature = 0.0
+    var seen_at = now()
+    var too_hot = false            // off until below 60 C
+    var over = false               // current above the limit
+    var over_since = now()
+    var stuck = false              // off for the rest of the run
+
+    within 30s {
+        every 10ms {
+            if let t = read_temperature() {
+                seen = true
+                temperature = t
+                seen_at = now()
+                if t >= 85.0 {
+                    too_hot = true
+                } else if t < 60.0 {
+                    too_hot = false
+                }
+            }
+
+            if read_current() > 2.5A {
+                if !over {
+                    over = true
+                    over_since = now()
+                } else if now() - over_since > 500ms {
+                    stuck = true
+                }
+            } else {
+                over = false
+            }
+
+            var power = Percent.clamp(requested_power())
+            if temperature > 70.0 { power = Percent.clamp(min(power, 50)) }
+
+            let blind = !seen || now() - seen_at >= 1s
+            if stuck || too_hot || blind {
+                set_power(0)
+            } else {
+                set_power(power)
+            }
+        }
+    } else {
+        print("run finished")
+    }
+    set_power(0)
+}

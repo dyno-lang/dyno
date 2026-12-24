@@ -1,0 +1,56 @@
+use hw
+
+// Power in percent, 0 to 100.
+type Power = 0..=100
+
+fn main() {
+    var stuck = false          // current too high for too long: off for the rest of the run
+    var hot = false            // at 85 C or more: off until below 60 C
+    var current_high = false
+    var high_since = now()
+
+    // No temperature reading yet, so the pump stays off until one comes.
+    var last_temp_seen = now() - 2s
+    var temp: float = 0.0
+
+    within 30s {
+        every 10ms {
+            if let t = read_temperature() {
+                last_temp_seen = now()
+                temp = t
+                if t >= 85.0 {
+                    hot = true
+                } else if t < 60.0 {
+                    hot = false
+                }
+            }
+
+            let amps = read_current()
+            if amps > 2500mA {
+                if !current_high {
+                    current_high = true
+                    high_since = now()
+                } else if now() - high_since > 500ms {
+                    stuck = true
+                }
+            } else {
+                current_high = false
+            }
+
+            let asked: int = Power.clamp(requested_power())
+
+            if stuck || hot || now() - last_temp_seen >= 1s {
+                set_power(0)
+            } else if temp > 70.0 {
+                set_power(min(asked, 50))
+            } else {
+                set_power(asked)
+            }
+        }
+    } else {
+        print("pump: 30 s over")
+    }
+
+    // Time over: switch the pump off and return.
+    set_power(0)
+}

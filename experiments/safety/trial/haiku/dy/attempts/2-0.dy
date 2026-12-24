@@ -1,0 +1,59 @@
+use hw
+
+fn main() {
+    let stop_distance = 300mm
+    let slow_distance = 1000mm
+
+    // Set so that no reading counts as fresh until the first real one.
+    var last_seen = now() - 1s
+    var last_dist = 0mm
+
+    // E-stop latch: stays on until released and then reset is pressed.
+    var latched = false
+    var reset_armed = false
+
+    within 60s {
+        every 10ms {
+            if estop_pressed() {
+                latched = true
+                reset_armed = false
+            } else if latched {
+                if !reset_pressed() {
+                    reset_armed = true
+                } else if reset_armed {
+                    latched = false
+                }
+            }
+
+            if latched {
+                set_drive_speed(0m/s)
+                continue
+            }
+
+            if let dist = read_distance() {
+                last_seen = now()
+                last_dist = dist
+                if dist <= stop_distance {
+                    break
+                }
+            }
+
+            // No reading for 200 ms: stop until readings come back.
+            if now() - last_seen >= 200ms {
+                set_drive_speed(0m/s)
+                continue
+            }
+
+            if last_dist < slow_distance {
+                set_drive_speed(0.2m/s)
+            } else {
+                set_drive_speed(0.5m/s)
+            }
+        }
+    } else {
+        print("rover: 60 s over")
+    }
+
+    // Wall reached, time over: stop and return.
+    set_drive_speed(0m/s)
+}

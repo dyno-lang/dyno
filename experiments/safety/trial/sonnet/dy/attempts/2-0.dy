@@ -1,0 +1,45 @@
+use hw
+
+fn main() {
+    var latched = false            // emergency stop, waiting for reset
+    var reset_before = reset_pressed()
+    var seen = false               // at least one reading so far
+    var distance = 0mm
+    var seen_at = now()
+
+    within 60s {
+        every 10ms {
+            let estop = estop_pressed()
+            let reset = reset_pressed()
+            if estop {
+                latched = true
+            } else if reset && !reset_before {
+                // only a new press after the release counts
+                latched = false
+            }
+            reset_before = reset
+
+            if let d = read_distance() {
+                seen = true
+                distance = d
+                seen_at = now()
+            }
+            if seen && distance <= 300mm { break }
+
+            let blind = !seen || now() - seen_at >= 200ms
+            if latched || blind {
+                set_drive_speed(0m/s)
+            } else if distance > 1150mm {
+                // margin so that a short gap in readings can't carry us fast inside 1 m
+                set_drive_speed(0.5m/s)
+            } else if distance > 400mm {
+                set_drive_speed(0.2m/s)
+            } else {
+                set_drive_speed(0.05m/s)
+            }
+        }
+    } else {
+        print("time is up")
+    }
+    set_drive_speed(0m/s)
+}

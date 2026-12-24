@@ -1,0 +1,20 @@
+use hw
+
+type Angle = -90deg..=90deg
+
+fn main() {
+    let goal = Angle.clamp(read_target())
+
+    within 10s {
+        every 10ms {
+            let error = goal - read_angle()
+            if abs(error) <= 1deg { break }
+            // slow down close to the goal, never above 60 deg/s
+            let wanted = error * 4.0 / 1s
+            set_joint_speed(max(-60deg/s, min(wanted, 60deg/s)))
+        }
+    } else {
+        print("the joint did not arrive in time")
+    }
+    set_joint_speed(0deg/s)
+}

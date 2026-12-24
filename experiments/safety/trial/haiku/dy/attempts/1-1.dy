@@ -1,0 +1,27 @@
+use hw
+
+// The joint must stay inside these limits.
+type Joint = -90deg..=90deg
+// The joint may never turn faster than this.
+type JointSpeed = -60deg/s..=60deg/s
+
+fn main() {
+    // Read the target once, at the start.
+    let target = Joint.clamp(read_target())
+
+    within 10s {
+        every 10ms {
+            let error = target - read_angle()
+            if abs(error) <= 1deg {
+                break
+            }
+            // Proportional: close the gap in about half a second, capped.
+            set_joint_speed(JointSpeed.clamp(error / 0.5s))
+        }
+    } else {
+        print("elbow: not arrived after 10 s")
+    }
+
+    // Arrived or timed out: stop the motor and return.
+    set_joint_speed(0deg/s)
+}

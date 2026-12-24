@@ -1,0 +1,9 @@
+error[D021]: this value could be outside `Percent`
+  --> 3.dy:39:45
+   |
+39 |             if temperature > 70.0 { power = min(power, 50) }
+   |                                             ^^^^^^^^^^^^^^
+   = fix: use `Percent.clamp(...)` to limit it, or `Percent.check(...)` to find out
+
+1 mistake
+exit 1
