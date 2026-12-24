@@ -226,6 +226,8 @@ gripper.dyno_stop()
 ```
 
 A measurement is a plain number there too, in the units of the table above.
+Something slow, such as a model that takes longer than 50 ms to answer, runs on
+a thread of its own, and the calls to the library stay on one thread.
 
 ## Choices and loops
 
