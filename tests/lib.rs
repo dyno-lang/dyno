@@ -152,7 +152,7 @@ fn python_example() {
     std::fs::create_dir_all(&dir).unwrap();
     let (s, _, e) = run(dyno().arg("lib").arg(root.join("gripper.dy")).arg(root.join("gripper_hw.c")).arg("--python").arg("-o").arg(dir.join("gripper")));
     assert!(s == 0, "the shared library doesn't build\n{e}");
-    let (s, o, e) = run(Command::new(&py).arg(root.join("hold_egg.py")).env("PYTHONPATH", &dir));
+    let (s, o, e) = run(Command::new(&py).arg("-u").arg(root.join("hold_egg.py")).env("PYTHONPATH", &dir));
     let want = "fingers: 4.0 N\nasked for 30 N: True\nthe guard opens\nfingers: 0.0 N\nstill holding: False\nasked again: False";
     assert!(s == 0 && o == want, "{s}\n{o}\n{e}");
     let _ = std::fs::remove_dir_all(&dir);
