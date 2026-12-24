@@ -947,14 +947,16 @@ impl Gen<'_> {
             Role::Missed => {
                 // which rules of this motor have stopped it in some test
                 let rules = self.ck.funcs.keys().filter(|k| k.starts_with(&format!("{name}'when"))).count().max(1);
-                let note = if self.tests { format!("r_{name}[{}] = true;
-", args[0]) } else { String::new() };
+                let note = if self.tests { format!("r_{name}[{}] = true;\n", args[0]) } else { String::new() };
                 return (format!("static bool r_{name}[{rules}];"), format!("{note}return 0;"));
             }
             _ => {}
         }
         let plain = tys.clone();
-        let (ret, body) = if let Some(t) = f.ret.as_option() {
+        let (ret, body) = if matches!(f.role, Role::Motor(..)) {
+            // it says whether the motor got the value
+            ("void".into(), format!("x_{name}({});\nreturn true;", args.join(", ")))
+        } else if let Some(t) = f.ret.as_option() {
             tys.push(format!("{} *", self.cty(t)));
             args.push("&r.u.v0.a0".into());
             ("bool".into(), format!("{} r;\nr.tag = !x_{name}({});\nreturn r;", self.cty(&f.ret), args.join(", ")))

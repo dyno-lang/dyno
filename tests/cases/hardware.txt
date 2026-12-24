@@ -705,7 +705,7 @@ test "normal end" {
 test "nothing is sent after it" {
     hw_power(40)
     program_ends()
-    hw_power(70)
+    assert !hw_power(70)
     assert sent(hw_power) == 0
 }
 --- tests

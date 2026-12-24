@@ -398,7 +398,8 @@ impl<'a> Parser<'a> {
         let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
         let mut refuse = stop.clone();
         refuse.push(yes(false));
-        let go = e(EK::If(Box::new(rule.clone()), block(vec![call("run", arg()), yes(true)]), Some(block(refuse))));
+        // `'run` says no once the program has ended
+        let go = e(EK::If(Box::new(rule.clone()), block(vec![call("run", arg())]), Some(block(refuse))));
         out.push(make("", &f.params, TyEx::Name("bool".into(), vec![], sp), vec![Stmt::Expr(go)]));
         let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
         out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
@@ -411,7 +412,7 @@ impl<'a> Parser<'a> {
         }
         let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
         out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
-        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
+        out.push(Func { name: format!("{}'run", f.name), ret: boolean(), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())
     }
