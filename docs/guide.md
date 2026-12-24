@@ -88,7 +88,8 @@ motor fn set_pump(power: Power)
   safe at any time: `off 0rad` would swing it to zero whenever it is stopped.
   Declare it by its speed, `motor fn turn(v: Speed) ... off 0rad/s`, with a
   sensor for its angle, and let the C side turn the speed into the next place
-  to go. Then stopping means staying where it is.
+  to go. Then stopping means staying where it is. `servo.dy` in the examples
+  is such a joint.
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
   are blind, and there is no need to remember old readings yourself.
