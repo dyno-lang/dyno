@@ -1,0 +1,246 @@
+=== actions and guards
+machine Door {
+    open: bool = false
+    on push when !open { open = true }
+    on pull when open { open = false }
+}
+fn main() {
+    var d = Door()
+    print(d.pull())
+    print(d.push())
+    print(d.push())
+    print(d)
+}
+--- out
+false
+true
+false
+Door { open: true }
+=== an airlock that holds
+machine Airlock {
+    inner: bool = false
+    outer: bool = false
+    on open_inner when !outer { inner = true }
+    on open_outer when !inner { outer = true }
+    on close {
+        inner = false
+        outer = false
+    }
+    never inner && outer
+}
+fn main() { print("safe") }
+--- out
+safe
+=== an airlock that doesn't
+machine Airlock {
+    inner: bool = false
+    outer: bool = false
+    on open_inner when !outer { inner = true }
+    on open_outer { outer = true }
+    never inner && outer
+}
+fn main() {}
+--- error D030 2. open_outer -> outer = true
+=== the shortest way is shown
+type Count = 0..=9
+machine M {
+    n: Count = 0
+    on slow when n < 9 { n += 1 }
+    on fast when n < 5 { n += 4 }
+    never n == 9
+}
+fn main() {}
+--- error D030 3. slow -> n = 9
+=== a rule that is broken at the start
+machine M {
+    on_fire: bool = true
+    never on_fire
+}
+fn main() {}
+--- error D030 start: on_fire = true
+=== a field that leaves its range
+type Level = 0..=3
+machine Tank {
+    level: Level = 0
+    on fill { level += 1 }
+}
+fn main() {}
+--- error D030 `level` can become 4, but its range is 0..=3
+=== a field that stays in its range
+type Level = 0..=3
+machine Tank {
+    level: Level = 0
+    on fill when level < 3 { level += 1 }
+    on drain when level > 0 { level -= 1 }
+}
+fn main() {
+    var t = Tank()
+    for i in 0..5 { t.fill() }
+    print(t.level)
+}
+--- out
+3
+=== actions with inputs
+type Speed = 0..=5
+machine Car {
+    speed: Speed = 0
+    door_open: bool = false
+    on drive(to_speed: Speed) when !door_open { speed = to_speed }
+    on open when speed == 0 { door_open = true }
+    on close { door_open = false }
+    never door_open && speed > 0
+}
+fn main() {
+    var c = Car()
+    c.drive(3)
+    print(c.open())
+}
+--- out
+false
+=== an input that breaks a rule
+type Speed = 0..=5
+machine Car {
+    speed: Speed = 0
+    on drive(to_speed: Speed) { speed = to_speed }
+    never speed == 4
+}
+fn main() {}
+--- error D030 1. drive(4) -> speed = 4
+=== match in an action
+enum Light { Red, Green, Yellow }
+machine Lamp {
+    light: Light = Light.Red
+    on next {
+        match light {
+            Red => light = Light.Green
+            Green => light = Light.Yellow
+            Yellow => light = Light.Red
+        }
+    }
+}
+fn main() {
+    var l = Lamp()
+    l.next()
+    l.next()
+    print(l.light)
+}
+--- out
+Yellow
+=== match sees the right enum
+enum Aa { Idle, Busy }
+enum Bb { Busy, Idle }
+machine M {
+    a: Aa = Aa.Idle
+    b: Bb = Bb.Idle
+    bad: bool = false
+    on go {
+        match b {
+            Idle => {}
+            Busy => bad = true
+        }
+    }
+    never bad
+}
+fn main() { print("safe") }
+--- out
+safe
+=== two machines side by side
+machine Left {
+    x: bool = false
+    on flip { x = !x }
+}
+machine Right {
+    x: bool = true
+    on flip { x = !x }
+}
+fn main() {
+    var a = Left()
+    var b = Right()
+    a.flip()
+    b.flip()
+    print("{a.x} {b.x}")
+}
+--- out
+true false
+=== a field written from outside
+machine M {
+    x: bool = false
+    on go { x = true }
+}
+fn main() {
+    var m = M()
+    m.x = true
+}
+--- error D033 only the actions
+=== a field lent out for writing
+machine M {
+    x: bool = false
+    on go { x = true }
+}
+fn set(mut b: bool) { b = true }
+fn main() {
+    var m = M()
+    set(mut m.x)
+}
+--- error D033
+=== a machine built by hand
+machine M {
+    x: bool = false
+    on go { x = true }
+}
+fn main() { let m = M { x: true } }
+--- error D033 write `M()`
+=== a field with too many values
+machine M {
+    n: int = 0
+    on up { n += 1 }
+}
+fn main() {}
+--- error D037 too many values
+=== a call that can't be checked
+fn f() -> bool { true }
+machine M {
+    x: bool = false
+    on go { x = f() }
+}
+fn main() {}
+--- error D038
+=== a loop that can't be checked
+machine M {
+    x: bool = false
+    on go { for i in 0..3 { x = !x } }
+}
+fn main() {}
+--- error D038
+=== a new name for a field
+machine M {
+    x: bool = false
+    on go {
+        let x = true
+    }
+}
+fn main() {}
+--- error D038
+=== an assertion in an action
+machine M {
+    x: bool = false
+    on go {
+        assert !x
+        x = true
+    }
+}
+fn main() {}
+--- error D030 this assertion can fail
+=== division by zero in an action
+type Num = 0..=3
+machine M {
+    n: Num = 3
+    on down when n > 0 { n -= 1 }
+    on div { n = min(3, 3 / n) }
+}
+fn main() {}
+--- error D030 has no result
+=== a missing starting value
+machine M { x: bool }
+fn main() {}
+--- error D003 starting value

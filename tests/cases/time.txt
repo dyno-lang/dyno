@@ -1,0 +1,159 @@
+=== a limit that is kept
+fn main() {
+    let r = within 5s { "done" } else { "late" }
+    print(r)
+}
+--- out
+done
+=== a limit that runs out
+test "late" {
+    var n = 0
+    let r = within 1s {
+        while true {
+            sleep(100ms)
+            n += 1
+        }
+        "never"
+    } else { "late" }
+    assert r == "late"
+    assert n == 9
+}
+--- error D044
+=== a limit that runs out in a loop
+test "late" {
+    var n = 0
+    within 1s {
+        while true {
+            sleep(300ms)
+            n += 1
+        }
+    } else { n += 100 }
+    assert n == 103
+}
+--- tests
+=== a long pause is cut short
+test "cut" {
+    let start = now()
+    within 1s { sleep(1h) } else {}
+    assert now() - start < 1.1s
+}
+--- tests
+=== a limit frees what it leaves
+test "free" {
+    within 1s {
+        let s = "a" + "b"
+        while true {
+            let t = s + "c"
+            sleep(300ms)
+        }
+    } else {}
+}
+--- tests
+=== the outer limit wins
+test "outer" {
+    var r = ""
+    within 1s {
+        within 1h {
+            while true { sleep(100ms) }
+        } else { r = "inner" }
+    } else { r = "outer" }
+    assert r == "outer"
+}
+--- tests
+=== every keeps its pace
+test "pace" {
+    let start = now()
+    var n = 0
+    every 10ms {
+        n += 1
+        if n == 101 { break }
+    }
+    let t = now() - start
+    assert t > 0.99s && t < 1.01s
+}
+--- tests
+=== every can go on
+test "skip" {
+    var n = 0
+    var odd = 0
+    every 1s {
+        n += 1
+        if n > 10 { break }
+        if n % 2 == 0 { continue }
+        odd += 1
+    }
+    assert odd == 5
+}
+--- tests
+=== real time passes
+fn main() {
+    let t = now()
+    sleep(20ms)
+    print(now() - t >= 20ms)
+}
+--- out
+true
+=== a real limit
+fn main() {
+    let t = now()
+    within 30ms { while true {} } else { print("late") }
+    print(now() - t < 5s)
+}
+--- out
+late
+true
+=== a value given away inside a limit
+fn eat(own s: str) {}
+test "moved" {
+    let s = "a" + "b"
+    within 1s {
+        sleep(10ms)
+        eat(s)
+        sleep(1h)
+    } else {}
+}
+--- tests
+=== a value given away inside a limit is gone after it
+fn eat(own s: str) {}
+fn main() {
+    let s = "a" + "b"
+    within 1s { eat(s) } else { print(s) }
+}
+--- error D040
+=== a limit without an else
+fn main() { within 2s { print(1) } }
+--- error D031 what happens when time runs out
+=== a limit that isn't a time
+fn main() { within 5 { } else { } }
+--- error D011
+=== a period that isn't a time
+fn main() { every 5m { break } }
+--- error D011
+=== a function that can hang
+fn wait() { while true { sleep(1ms) } }
+fn main() { within 1s { wait() } else {} }
+--- error D032 `wait` can loop forever
+=== a function that can hang, two calls away
+fn wait() { while true { sleep(1ms) } }
+fn mid() { wait() }
+fn main() { within 1s { mid() } else {} }
+--- error D032
+=== a function with its own limit
+fn wait() -> bool { within 1s { while true { sleep(1ms) } } else {}
+    false
+}
+fn main() {}
+--- out
+=== recursion can hang
+fn f(n: int) { f(n) }
+fn main() { within 1s { f(1) } else {} }
+--- error D032
+=== a period of zero
+fn main() { every 0s { break } }
+--- error D009
+=== a period that turns out to be zero
+fn main() {
+    var p = 0s
+    every p { break }
+}
+--- panic longer than zero
