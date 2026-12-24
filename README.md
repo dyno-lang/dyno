@@ -91,6 +91,17 @@ within 2s {
 }
 ```
 
+A robot does several things at different speeds. They go into one block, take
+turns, and can share variables without locks:
+
+```
+together {
+    every 1ms { hold_balance() }
+    every 20ms { plan_step() }
+    every 1s { report() }
+}
+```
+
 You can write down what must never happen. Before your program ever runs, Dyno
 tries every order of events and tells you if one of them breaks the rule:
 

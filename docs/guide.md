@@ -248,6 +248,21 @@ called inside `within`.
 `break` and `return` work inside both. A `within` can also be the value itself:
 `let found = within 2s { search() } else { false }`.
 
+Loops with different periods go into one `together`:
+
+```
+together {
+    every 1ms { hold_balance() }
+    every 20ms { plan_step() }
+    every 1s { report() }
+}
+```
+
+They take turns on one thread: the one that is due first runs, and no two run at
+the same moment, so they can share variables. A round that takes long makes the
+others late, and a round that was missed isn't made up. `break` leaves all of
+them.
+
 ## Values that may be missing, and errors
 
 ```
