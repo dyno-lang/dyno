@@ -328,7 +328,8 @@ fn half(n: int) -> int ! str {      // an `int`, or an error with a text
 fn quarter(n: int) -> int ! str { half(half(n)?)? }    // `?` passes the error on
 ```
 
-`panic("...")` stops the program.
+`panic("...")` stops the program. A function that never stops calling itself
+ends the same way, with `called itself too deeply`, before the stack is full.
 
 ## Structs, enums and lists
 
