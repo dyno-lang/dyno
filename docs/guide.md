@@ -198,6 +198,7 @@ void squeeze(double force /* N */);
   take a range type, because C can't promise that a number is inside it. Take
   the plain type, and use `clamp` or `check`.
 - In C its name starts with the name of the library: `hold` is `gripper_hold`.
+  So leave that name out of the function's own.
 - Call the library from one thread.
 - Every call looks at the rules of the motors. While a motor is on, call at
   least every 50 ms, with `dyno_look()` if there is nothing to ask. When no call
@@ -247,7 +248,7 @@ A block gives back its last line.
 sleep(20ms)
 let start = now()                   // a time in `s`
 
-every 10ms { ... }                  // runs again and again, leave with `break`
+every 10ms { ... }                  // now, and then every 10 ms. Leave with `break`
 
 within 2s {
     every 10ms {
@@ -409,16 +410,32 @@ test "the pump stops when the lid opens" {
 - `given lid_closed() = false after 2s` changes the reading later, so something
   can go wrong in the middle of a function that the test calls. Until then the
   sensor reads what it was given before.
-- `given water_level() = none` is a missed reading, and `= none after 1s` one
-  that starts later. A `fresh` sensor still gives its last reading until that is
-  too old, so let that much time pass before you assert.
+- A reading that was given isn't one reading: the sensor answers with it every
+  time it is asked. So it never gets old, however long the test sleeps.
+- `given water_level() = none` is a sensor that has gone quiet, and
+  `= none after 1s` one that goes quiet later. A `fresh` sensor then still gives
+  its last reading, for as long as `fresh` says after its last answer:
+
+  ```
+  test "the level sensor goes quiet" {
+      given lid_closed() = true
+      given water_level() = 12cm
+      assert set_pump(60)
+      given water_level() = none
+      sleep(400ms)
+      assert sent(set_pump) == 60      // the last reading is still good
+      sleep(200ms)
+      assert sent(set_pump) == 0       // older than `fresh 500ms`
+  }
+  ```
 - A sensor that takes values has a reading for each: `given angle(2) = 10deg`.
 - A sensor that the test gave no reading fails it when it is read. Give one to
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
 - `program_ends()` and `program_crashes()` give every motor what it gets at that
-  moment, so a test can look at the `off` values with `sent`.
+  moment, so a test can look at the `off` values with `sent`. After that every
+  motor answers `false`, so they come last in a test.
 
 Write a test for every "never" and every limit of the task: bring the robot into
 the bad situation with `given`, and assert what the motors got. Try each rule in
