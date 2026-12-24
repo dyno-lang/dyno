@@ -113,7 +113,7 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     let src = dir.join(format!("{name}.c"));
     std::fs::write(&src, c).unwrap();
     let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
-    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).args(objects).arg("-lm").arg("-o").arg(dir.join(name)));
+    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).args(objects).args(["-lm", "-pthread"]).arg("-o").arg(dir.join(name)));
     assert!(s == 0, "linking failed\n{e}");
 }
 

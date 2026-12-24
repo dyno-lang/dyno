@@ -1,0 +1,616 @@
+=== columns: read and write
+columns struct P { on: bool, x: float, n: i32 }
+fn main() {
+    var ps: [P] = []
+    for i in 0..5 { ps.push(P { on: i > 2, x: float(i), n: i32(i) }) }
+    for mut p in ps { p.x += 0.5 }
+    ps[1].n = 40
+    print(ps)
+    print(ps[4].x)
+}
+--- out
+[P { on: false, x: 0.5, n: 0 }, P { on: false, x: 1.5, n: 40 }, P { on: false, x: 2.5, n: 2 }, P { on: true, x: 3.5, n: 3 }, P { on: true, x: 4.5, n: 4 }]
+4.5
+
+=== columns: fields that own memory
+columns struct P { name: str, tags: [str] }
+fn main() {
+    var ps = [P { name: "a{1}", tags: ["x{1}"] }, P { name: "b{2}", tags: [] }]
+    ps[1].tags.push("y{2}")
+    ps[0].name += "!"
+    ps.swap(0, 1)
+    let c = ps.copy()
+    print(c == ps)
+    ps[0] = P { name: "new{3}", tags: [] }
+    print(c == ps)
+    let p = ps.pop() else panic("empty")
+    print("{p.name} {ps.len} {c[0].tags[0]}")
+    ps.clear()
+    print(ps)
+}
+--- out
+true
+false
+a1! 1 y2
+[]
+
+=== columns: methods change the item
+columns struct P { x: float, v: float, name: str }
+fn P.step(mut self) { self.x += self.v }
+fn P.rename(mut self) { self.name = "{self.name}{self.name}" }
+fn P.reset(mut self) { self = P { x: 0.0, v: 9.0, name: "zero{0}" } }
+fn P.twice(mut self) {
+    self.step()
+    self.step()
+}
+fn far(p: P) -> bool { p.x > 3.0 }
+fn main() {
+    var ps: [P] = []
+    for i in 0..3 { ps.push(P { x: 0.0, v: float(i), name: "n{i}" }) }
+    for mut p in ps { p.twice() }
+    ps[1].rename()
+    ps[0].reset()
+    for p in ps { print("{p.name} {p.x} {p.v} {far(p)}") }
+}
+--- out
+zero0 0.0 9.0 false
+n1n1 2.0 1.0 false
+n2 4.0 2.0 true
+
+=== columns: recursion passes the item on
+columns struct P { x: int, y: int }
+fn P.down(mut self, n: int) {
+    if n == 0 { self.y = 7 } else { self.up(n - 1) }
+}
+fn P.up(mut self, n: int) {
+    self.x += 1
+    self.down(n)
+}
+fn main() {
+    var ps = [P { x: 0, y: 0 }]
+    ps[0].down(3)
+    print(ps[0])
+}
+--- out
+P { x: 3, y: 7 }
+
+=== columns: index is checked once and only when needed
+columns struct P { x: int, y: int }
+fn next(mut n: int) -> int {
+    n += 1
+    n
+}
+fn main() {
+    var ps = [P { x: 1, y: 1 }, P { x: 2, y: 2 }]
+    let q = P { x: 1, y: 1 }
+    let i = 5
+    print(i < ps.len && ps[i] == q)
+    print(i > ps.len || ps[i] == q)
+    var n = -1
+    ps[next(mut n)] = P { x: 8, y: 9 }
+    print("{n} {ps[0]}")
+}
+--- out
+false
+true
+0 P { x: 8, y: 9 }
+
+=== columns: outside
+columns struct P { x: int, y: int }
+fn main() {
+    let ps = [P { x: 1, y: 1 }]
+    let i = 1 + ps.len
+    print(ps[i].x)
+}
+--- panic index 2 is outside a list of 1
+
+=== columns: repeat, reserve and an empty struct
+columns struct P { x: int, s: str }
+columns struct None0 { }
+fn main() {
+    var ps = [P { x: 3, s: "a{1}" }; 3]
+    ps.reserve(100)
+    ps.push(P { x: 4, s: "" })
+    print("{ps.len} {ps[2].s} {ps[3].x}")
+    var es: [None0] = []
+    for i in 0..9 { es.push(None0 { }) }
+    print(es.len)
+}
+--- out
+4 a1 4
+9
+
+=== columns: nested and generic
+columns struct Pair<T> { a: T, b: [T; 2] }
+struct Box { ps: [Pair<int>] }
+fn main() {
+    var b = Box { ps: [] }
+    for i in 0..3 { b.ps.push(Pair { a: i, b: [i, i * 2] }) }
+    for mut p in b.ps { for mut x in p.b { x += 1 } }
+    var t = 0
+    for p in b.ps { for q in b.ps { t += p.a * q.b[1] } }
+    print("{b.ps[2].b[1]} {t}")
+}
+--- out
+5 27
+
+=== columns: match on a field
+columns struct P { s: str? }
+fn main() {
+    let ps = [P { s: some("hey{1}") }, P { s: none }]
+    for p in ps {
+        match p.s {
+            some(s) => print(s)
+            none => print("-")
+        }
+    }
+}
+--- out
+hey1
+-
+
+=== columns can still be a name
+fn main() {
+    let columns = 3
+    let parallel = 4
+    let arena = 5
+    print(columns + parallel + arena)
+}
+--- out
+12
+
+=== arena: gives back a number
+struct Tree { kids: [Tree] }
+fn make(d: int) -> Tree {
+    if d == 0 { return Tree { kids: [] } }
+    Tree { kids: [make(d - 1), make(d - 1)] }
+}
+fn count(t: Tree) -> int {
+    var n = 1
+    for k in t.kids { n += count(k) }
+    n
+}
+fn main() {
+    var total = 0
+    for i in 0..5 {
+        let n = arena { count(make(i)) }
+        total += n
+    }
+    print(total)
+}
+--- out
+57
+
+=== arena: nested, large and growing
+fn main() {
+    var most = 0
+    arena {
+        var a: [int] = []
+        var b: [str] = []
+        for i in 0..300000 {
+            a.push(i)
+            if i % 1000 == 0 { b.push("text {i}") }
+        }
+        let inner = arena {
+            var c = a.copy()
+            for i in 0..1000 { c.push(i) }
+            c.len
+        }
+        for i in 0..1000 { b.push("more {i}") }
+        most = inner + b.len + a[299999]
+        print(b[300])
+        print(b[0])
+    }
+    print(most)
+}
+--- out
+more 0
+text 0
+602299
+
+=== arena: left by break, continue and return
+fn f(n: int) -> int {
+    for i in 0..100 {
+        arena {
+            let s = "text {i}"
+            if i < 3 { continue }
+            if i == n { return s.len }
+            if i == 50 { break }
+        }
+    }
+    let after = "still fine {n}"
+    after.len
+}
+fn main() { print("{f(12)} {f(99)}") }
+--- out
+7 13
+
+=== arena: left when time runs out
+fn main() {
+    let r = within 5ms {
+        arena {
+            var xs: [str] = []
+            while xs.len >= 0 { xs.push("x{xs.len}") }
+        }
+        "never"
+    } else { "late" }
+    let s = "{r}{1}"
+    print(s)
+}
+--- out
+late1
+
+=== arena: numbers outside may change
+struct S { n: int, xs: [float] }
+fn main() {
+    var s = S { n: 0, xs: [1.0, 2.0] }
+    var t = "keep{1}"
+    arena {
+        let u = t.copy() + "!"
+        s.n = u.len
+        s.xs[1] = 5.0
+        for mut x in s.xs { x += 1.0 }
+    }
+    t += "."
+    print("{s} {t}")
+}
+--- out
+S { n: 6, xs: [2.0, 6.0] } keep1.
+
+=== arena: text can't leave
+fn main() {
+    let s = arena { "a{1}" }
+    print(s)
+}
+--- error D052 is freed with the arena
+
+=== arena: can't push to a list outside
+fn main() {
+    var xs: [int] = []
+    arena { xs.push(1) }
+}
+--- error D052 `xs` lives longer than the arena
+
+=== arena: can't change text outside through a loop
+fn main() {
+    var xs = ["a"]
+    arena { for mut x in xs { x = "b{1}" } }
+}
+--- error D052 lives longer than the arena
+
+=== arena: can't fill a list outside in a call
+fn fill(mut xs: [int]) { xs.push(1) }
+fn main() {
+    var xs: [int] = []
+    arena { fill(mut xs) }
+}
+--- error D052 lives longer than the arena
+
+=== arena: can't take a list from outside
+fn main() {
+    let xs = [1, 2]
+    arena { let y = xs }
+}
+--- error D052 made outside the arena
+
+=== arena: can't return text
+fn f() -> str {
+    arena { return "a{1}" }
+}
+fn main() { print(f()) }
+--- error D052 can't leave it
+
+=== arena: can't pass on an error with text
+fn g() -> int ! str { fail "bad{1}" }
+fn f() -> int ! str {
+    let n = arena { g()? }
+    n
+}
+fn main() { print(f() else 0) }
+--- error D052 can't leave it
+
+=== arena: in a test that stops inside
+test "stops" {
+    arena {
+        let s = "a{1}"
+        assert s == "b"
+    }
+}
+test "goes on" {
+    var xs: [str] = []
+    for i in 0..100 { xs.push("s{i}") }
+    assert xs[99] == "s99"
+}
+--- fails assert s == "b"
+
+=== parallel: every item once
+struct Q { n: int, out: int }
+fn main() {
+    var qs: [Q] = []
+    for i in 0..10000 { qs.push(Q { n: i, out: 0 }) }
+    let add = 3
+    let table = [10, 20, 30]
+    for round in 0..20 { parallel for mut q in qs { q.out += q.n * add + table[q.n % 3] } }
+    var t = 0
+    for q in qs { t += q.out }
+    print(t)
+}
+--- out
+3003699800
+
+=== parallel: columns, memory and structs from outside
+columns struct P { x: float, log: [str] }
+struct Setup { gain: float, name: str }
+fn P.step(mut self, s: Setup) {
+    self.x *= s.gain
+    self.log.push("{s.name}{self.x}")
+}
+fn main() {
+    var ps: [P] = []
+    for i in 0..500 { ps.push(P { x: float(i), log: [] }) }
+    let s = Setup { gain: 2.0, name: "p{1} " }
+    let list = [1.0, 2.0]
+    for k in 0..3 { parallel for mut p in ps {
+        p.step(s)
+        p.x += list[1]
+    } }
+    print(ps[499].log)
+}
+--- out
+["p1 998.0", "p1 2000.0", "p1 4004.0"]
+
+=== parallel: numbers and a fixed list
+fn main() {
+    var xs: [int; 6] = [1, 2, 3, 4, 5, 6]
+    parallel for mut x in xs { x = x * x }
+    var ys = [1.0; 1000]
+    parallel for mut y in ys {
+        if y > 5.0 { continue }
+        for i in 0..10 {
+            if i == 3 { break }
+            y += 1.0
+        }
+    }
+    print("{xs} {ys[999]}")
+}
+--- out
+[1, 4, 9, 16, 25, 36] 4.0
+
+=== parallel: inside another one and inside an arena
+struct Row { cells: [int] }
+fn bump(mut rows: [Row]) { parallel for mut r in rows { parallel for mut c in r.cells { c += 1 } } }
+fn main() {
+    var rows: [Row] = []
+    for i in 0..50 { rows.push(Row { cells: [i; 50] }) }
+    bump(mut rows)
+    let t = arena {
+        var mine = rows.copy()
+        bump(mut mine)
+        parallel for mut r in mine { r.cells.push(7) }
+        mine[49].cells[0] + mine[49].cells[50]
+    }
+    print("{rows[49].cells[49]} {t}")
+}
+--- out
+50 58
+
+=== parallel: an arena in each item
+struct Q { n: int }
+fn main() {
+    var qs = [Q { n: 5 }; 300]
+    parallel for mut q in qs {
+        let n = arena {
+            var xs: [str] = []
+            for i in 0..100 { xs.push("a{i}") }
+            xs.len + q.n
+        }
+        q.n = n
+    }
+    var t = 0
+    for q in qs { t += q.n }
+    print(t)
+}
+--- out
+31500
+
+=== parallel: a panic stops the program
+fn main() {
+    var xs = [1; 1000]
+    xs[700] = 0
+    parallel for mut x in xs { x = 10 / x }
+    print("no")
+}
+--- panic division by zero
+
+=== parallel: a failed assert fails the test
+test "one is wrong" {
+    var xs = [1; 1000]
+    xs[700] = 0
+    parallel for mut x in xs { assert x == 1 }
+}
+--- fails assert x == 1
+
+=== parallel: can't change what is shared
+fn main() {
+    var xs = [1, 2]
+    var t = 0
+    parallel for mut x in xs { t += x }
+}
+--- error D053 `t` is shared by all threads
+
+=== parallel: can't look at the list
+fn main() {
+    var xs = [1, 2]
+    parallel for mut x in xs { x = xs[0] }
+}
+--- error D053 other threads are changing this list
+
+=== parallel: can't look at the list through its owner
+struct S { xs: [int], k: int }
+fn S.get(self) -> int { self.xs[0] }
+fn S.go(mut self) { parallel for mut x in self.xs { x = self.get() } }
+fn main() {}
+--- error D053 other threads are changing this list
+
+=== parallel: other fields of the owner are fine
+struct S { xs: [int], k: int, t: [int] }
+fn S.go(mut self) { parallel for mut x in self.xs { x += self.k + self.t[x] } }
+fn main() {
+    var s = S { xs: [1, 0], k: 5, t: [7, 8] }
+    s.go()
+    print(s.xs)
+}
+--- out
+[14, 12]
+
+=== parallel: can't look at the list inside an index
+struct S { xs: [int], t: [int] }
+fn main() {
+    var s = S { xs: [1, 0], t: [7, 8] }
+    parallel for mut x in s.xs { x += s.t[s.xs[0]] }
+}
+--- error D053 other threads are changing this list
+
+=== parallel: can't be left
+fn f() -> int {
+    var xs = [1, 2]
+    parallel for mut x in xs { return x }
+    0
+}
+fn main() { print(f()) }
+--- error D053 can't be left early
+
+=== parallel: no break
+fn main() {
+    var xs = [1, 2]
+    parallel for mut x in xs { break }
+}
+--- error D053 can't be left early
+
+=== parallel: can't give away what is outside
+fn eat(own s: str) {}
+fn main() {
+    var xs = [1, 2]
+    let s = "a{1}"
+    parallel for mut x in xs { eat(s) }
+}
+--- error D053 can't give this away
+
+=== parallel: not under a time limit
+fn main() {
+    var xs = [1, 2]
+    within 1s { parallel for mut x in xs { x += 1 } } else { }
+}
+--- error D053 can't be stopped halfway
+
+=== parallel: needs mut
+fn main() {
+    let xs = [1, 2]
+    parallel for x in xs { print(x) }
+}
+--- error D053 has to change the items
+
+=== sum and dot
+type Small = 0..=9
+fn main() {
+    var xs: [float] = []
+    for i in 0..101 { xs.push(float(i)) }
+    print("{xs.sum()} {xs.dot(xs)}")
+    let e: [int] = []
+    print("{e.sum()} {[1, 2, 3].sum()}")
+    let f: [m; 3] = [1m, 2m, 3m]
+    print("{f.sum()} {f.dot([2N, 2N, 2N])}")
+    let s: [Small] = [4, 5]
+    print(s.sum())
+}
+--- out
+5050.0 338350.0
+0 6
+6 m 12 J
+9
+
+=== sum: too large
+fn main() {
+    let xs: [u8] = [200, 40]
+    let n = xs.sum()
+    print(n)
+}
+--- out
+240
+
+=== dot: different lengths
+fn main() { print([1.0].dot([1.0, 2.0])) }
+--- panic same length
+
+=== dot: whole numbers
+fn main() { print([1].dot([2])) }
+--- error D010 write the loop
+
+=== sum: not numbers
+fn main() { print(["a"].sum()) }
+--- error D017 has no method `sum`
+
+=== reserve: less than nothing
+fn main() {
+    var xs: [int] = []
+    let n = xs.len - 1
+    xs.reserve(n)
+}
+--- panic can't make room
+
+=== limits: loops at the edges
+fn main() {
+    var a: [int; 5] = [0; 5]
+    for i in 0..5 { for j in i + 1..5 { a[j] += i } }
+    for i in 0..=4 { a[4 - i] += 1 }
+    for i in 3..20 { a[i % 5] += 1 }
+    print(a)
+}
+--- out
+[4, 4, 5, 8, 11]
+
+=== limits: one past the end
+fn main() {
+    var a: [int; 5] = [0; 5]
+    for i in 0..5 { a[i + 1] = i }
+}
+--- panic index 5 is outside a list of 5
+
+=== limits: below zero
+fn main() {
+    let a: [int; 5] = [0; 5]
+    for i in 0..5 { print(a[i - 1]) }
+}
+--- panic index -1 is outside a list of 5
+
+=== list parameters that grow
+fn more(mut xs: [int], n: int) -> int {
+    if n == 0 { return xs.len }
+    xs.push(n)
+    let k = more(mut xs, n - 1)
+    xs.push(k)
+    xs.len
+}
+fn reset(mut xs: [str]) { xs = ["z{1}"] }
+fn say(mut s: str) -> int ! str {
+    s += "a{1}"
+    if s.len > 3 { fail "long" }
+    s.len
+}
+fn main() {
+    var xs: [int] = []
+    print(more(mut xs, 6))
+    print(xs)
+    var t = ["a{1}", "b{2}"]
+    reset(mut t)
+    print(t)
+    var s = ""
+    let a = say(mut s) else -1
+    let b = say(mut s) else -1
+    print("{a} {b} {s}")
+}
+--- out
+12
+[6, 5, 4, 3, 2, 1, 6, 7, 8, 9, 10, 11]
+["z1"]
+2 -1 a1a1
