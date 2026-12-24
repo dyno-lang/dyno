@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 const RUNTIME: &str = include_str!("../runtime/dyno.h");
+const GUIDE: &str = include_str!("../docs/guide.md");
 
 const HELP: &str = "\
 dyno 0.1.0
@@ -24,6 +25,7 @@ dyno 0.1.0
   dyno test file.dy           run the tests in a file
   dyno check file.dy          look for mistakes without building
   dyno emit file.dy           print the C code
+  dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
 `extern fn`.
@@ -84,6 +86,10 @@ fn main() {
             _ if a.starts_with('-') => fail(&format!("unknown option {a}\n\n{HELP}")),
             _ => rest.push(a),
         }
+    }
+    if rest.len() == 1 && rest[0] == "guide" {
+        print!("{GUIDE}");
+        return;
     }
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
