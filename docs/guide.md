@@ -1,0 +1,192 @@
+# Writing Dyno
+
+Everything you need to write a program, on one page. Files end in `.dy`.
+
+```
+fn main() {
+    let name = "arm"          // can't change
+    var count = 0             // can change
+    count += 1
+    print("{name} {count}")   // {} puts any value in a text
+}
+```
+
+A line ends the statement, there are no semicolons. `//` starts a comment.
+
+## Numbers and units
+
+`int` is a whole number of 64 bits, `float` has 64 bits. There are also `i8` to
+`i64`, `u8` to `u64` and `f32`. `int(x)` and `float(x)` convert, nothing converts
+by itself. `/` on whole numbers drops the rest, `%` gives it.
+
+A measurement is a number with a unit written against it: `20cm`, `1.5s`,
+`-90deg`, `0.2m/s`. The unit is also the type: `fn wait(t: s)`. Units of the same
+kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
+
+- `+`, `-` and comparisons need the same kind of unit on both sides
+- `*` and `/` make new ones: `10m / 2s` is a `m/s`, `5m / 2m` is a plain `float`
+- `x to mm` gives the plain number of millimetres
+- `n * 1m` turns a plain `float` into a measurement
+
+Built in: `m km cm mm um`, `kg g`, `s ms us min h`, `A mA`, `V mV`, `W mW kW`,
+`N`, `J`, `K`, `Hz`, `rad deg rev`, `rpm`, `Pa kPa bar`. More with
+`unit inch = 2.54cm`.
+
+## Limits
+
+```
+type Volume = 0..=11
+type Tilt = -30deg..=30deg
+
+let a = Volume.clamp(n)             // the nearest value inside
+let b = Volume.check(n) else 0      // `check` gives `Volume?`
+```
+
+A constant is checked when you build. A value that is only known later has to go
+through `clamp` or `check`. A `Volume` can be used wherever an `int` can.
+
+## Choices and loops
+
+```
+if a > 3 { ... } else if a == 0 { ... } else { ... }
+let size = if a > 3 { "big" } else { "small" }
+
+while a > 0 { a -= 1 }
+for i in 0..10 { ... }              // 0 to 9, `0..=10` includes 10
+for x in list { ... }
+for mut x in list { x += 1 }        // changes the items
+```
+
+`&&`, `||` and `!` work on `bool`. `break` and `continue` do what you expect.
+A block gives back its last line.
+
+## Time
+
+```
+sleep(20ms)
+let start = now()                   // a time in `s`
+
+every 10ms { ... }                  // runs again and again, leave with `break`
+
+within 2s {
+    every 10ms {
+        if arrived() { break }
+    }
+} else {
+    print("too late")               // time ran out, the block was left
+}
+```
+
+`within` always needs its `else`. When the block ends in time, the `else` is
+skipped and the program goes on after it. Time is looked at in every round of a
+loop and in every `sleep` and `every`. A function that can loop forever can't be
+called inside `within`.
+
+## Values that may be missing, and errors
+
+```
+fn first(xs: [int]) -> int? {       // an `int`, or `none`
+    if xs.len == 0 { return none }
+    xs[0]
+}
+
+let a = first(xs) else 0            // a value instead
+let b = first(xs) else { return }   // or leave
+if let c = first(xs) { print(c) } else { print("empty") }
+match first(xs) {
+    some(c) => print(c)
+    none => print("empty")
+}
+```
+
+`some(x)` and `none` make such a value; a plain `x` is turned into `some(x)` too.
+
+```
+fn half(n: int) -> int ! str {      // an `int`, or an error with a text
+    if n % 2 != 0 { fail "{n} is odd" }
+    n / 2
+}
+fn quarter(n: int) -> int ! str { half(half(n)?)? }    // `?` passes the error on
+```
+
+`panic("...")` stops the program.
+
+## Structs, enums and lists
+
+```
+struct Joint { angle: deg, speed: deg/s }
+
+fn Joint.step(mut self, dt: s) { self.angle += self.speed * dt }
+
+enum Command { Stop, Turn(deg) }
+
+fn main() {
+    var j = Joint { angle: 0deg, speed: 90deg/s }
+    j.step(10ms)
+    match Command.Turn(5deg) {
+        Command.Stop => print("stop")
+        Command.Turn(a) => print(a)
+    }
+    var xs = [1, 2, 3]
+    xs.push(4)
+    print("{xs.len} {xs[0]} {xs.sum()}")
+}
+```
+
+A `match` has to handle every case, `_ => ...` takes the rest. Lists also have
+`pop`, `clear`, `swap`, `reserve` and `copy`. `[int; 5]` has a fixed length and
+`[0; n]` repeats a value.
+
+## Functions
+
+Arguments are borrowed. A function that changes one says `mut`, and so does the
+call: `fill(mut xs)`. A function that keeps one says `own`. Use `.copy()` if you
+need a text or a list after giving it away.
+
+Built in: `print panic now sleep abs min max sqrt sin cos tan atan2 floor ceil
+round`. `sin` and friends take an angle.
+
+## Rules that must always hold
+
+A `machine` is a struct that only its own actions can change. The compiler tries
+every order of actions and stops if a `never` can become true.
+
+```
+machine Airlock {
+    inner: bool = false
+    outer: bool = false
+
+    on open_inner when !outer { inner = true }
+    on open_outer when !inner { outer = true }
+    on close {
+        inner = false
+        outer = false
+    }
+
+    never inner && outer
+}
+
+fn main() {
+    var lock = Airlock()
+    lock.open_inner()
+    let ok = lock.open_outer()      // false: its `when` doesn't hold, so nothing happened
+    print("{lock.inner} {ok}")
+}
+```
+
+Fields of a machine are `bool`, enums, or whole numbers in a range type.
+
+## Several files, tests and C
+
+`use hw` at the top brings in everything from `hw.dy` in the same folder.
+
+```
+test "steps" {
+    assert 1 + 1 == 2
+}
+```
+
+`extern fn read_angle() -> deg?` declares a function written in C.
+
+`dyno check file.dy` looks for mistakes, `dyno run file.dy` runs `main`, and
+`dyno test file.dy` runs the tests.
