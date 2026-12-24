@@ -1,0 +1,176 @@
+//! Runs every case in tests/cases. A case is a program and what it should do:
+//!
+//!   === name
+//!   fn main() { print(1) }
+//!   --- out
+//!   1
+//!
+//! The other endings are `--- error CODE text`, `--- panic text`, `--- exit
+//! text`, `--- tests` and `--- fails text`. Programs run twice: with the
+//! sanitizers and a leak check, and as an optimised build.
+//!
+//! All programs are linked into one file per build, because macOS scans every
+//! new program the first time it starts.
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+struct Case {
+    name: String,
+    code: String,
+    kind: String,
+    want: String,
+}
+
+const BUILDS: [(&str, &[&str]); 2] = [
+    ("checked", &["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]),
+    ("release", &["-O2"]),
+];
+
+fn read(dir: &Path) -> Vec<Case> {
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let mut out = vec![];
+    for f in files.iter().filter(|f| f.extension().map_or(false, |e| e == "txt")) {
+        let text = std::fs::read_to_string(f).unwrap();
+        for part in text.split("=== ").skip(1) {
+            let (name, rest) = part.split_once('\n').unwrap();
+            let (code, end) = rest.split_once("--- ").unwrap_or_else(|| panic!("{name}: no ending"));
+            let (kind, want) = end.split_once('\n').unwrap_or((end, ""));
+            out.push(Case {
+                name: format!("{}: {name}", f.file_stem().unwrap().to_str().unwrap()),
+                code: code.into(),
+                kind: kind.trim().into(),
+                want: want.trim_end().into(),
+            });
+        }
+    }
+    out
+}
+
+fn run(c: &mut Command) -> (i32, String, String) {
+    let o = c.output().unwrap();
+    let s = |b: &[u8]| String::from_utf8_lossy(b).trim_end().to_string();
+    (o.status.code().unwrap_or(-1), s(&o.stdout), s(&o.stderr))
+}
+
+fn split(kind: &str) -> (&str, &str) {
+    kind.split_once(' ').unwrap_or((kind, ""))
+}
+
+/// Checks a case that must not build, or compiles it to an object file.
+fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
+    let file = dir.join(format!("case{i}.dy"));
+    std::fs::write(&file, &c.code).unwrap();
+    let (kind, arg) = split(&c.kind);
+    let dyno = || Command::new(env!("CARGO_BIN_EXE_dyno"));
+    if kind == "error" {
+        let (code, text) = split(arg);
+        let (s, _, e) = run(dyno().arg("check").arg(&file));
+        if s == 1 && e.contains(&format!("error[{code}]")) && e.contains(text) {
+            return Ok(false);
+        }
+        return Err(format!("wanted error {code} `{text}`, got exit {s}\n{e}"));
+    }
+    for (name, flags) in BUILDS {
+        let mut d = dyno();
+        d.arg("emit").arg(&file);
+        if name == "release" {
+            d.arg("--release");
+        }
+        if matches!(kind, "tests" | "fails") {
+            d.arg("--tests");
+        }
+        let (s, code, e) = run(&mut d);
+        if s != 0 {
+            return Err(format!("{name}: doesn't build\n{e}"));
+        }
+        let src = dir.join(format!("{name}{i}.c"));
+        std::fs::write(&src, code).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).args(flags);
+        cc.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
+        let (s, _, e) = run(&mut cc);
+        if s != 0 {
+            return Err(format!("{name}: the C code is wrong\n{e}"));
+        }
+    }
+    Ok(true)
+}
+
+fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
+    let mut c = String::from("#include <stdlib.h>\n");
+    for i in ids {
+        c += &format!("int case{i}(void);\n");
+    }
+    c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
+    for i in ids {
+        c += &format!("    case {i}: return case{i}();\n");
+    }
+    c += "    }\n    return 98;\n}\n";
+    let src = dir.join(format!("{name}.c"));
+    std::fs::write(&src, c).unwrap();
+    let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
+    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).args(objects).arg("-lm").arg("-o").arg(dir.join(name)));
+    assert!(s == 0, "linking failed\n{e}");
+}
+
+fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
+    let (kind, arg) = split(&c.kind);
+    for (name, _) in BUILDS {
+        let (s, o, e) = run(Command::new(dir.join(name)).arg(i.to_string()).env("DYNO_LEAKS", "1"));
+        let good = match kind {
+            "out" => s == 0 && o == c.want,
+            "tests" => s == 0,
+            "fails" | "exit" => s == 1 && e.contains(arg),
+            "panic" => s == 101 && e.contains(arg),
+            k => panic!("{}: unknown ending `{k}`", c.name),
+        };
+        if !good {
+            return Err(format!("{name}: exit {s}\nwanted {kind} {arg}\n{}\ngot\n{o}\n{e}", c.want));
+        }
+    }
+    Ok(())
+}
+
+fn each<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let out = Mutex::new(vec![]);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    return;
+                }
+                let r = f(i);
+                out.lock().unwrap().push((i, r));
+            });
+        }
+    });
+    let mut v = out.into_inner().unwrap();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+#[test]
+fn cases() {
+    let all = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases"));
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let all: Vec<Case> = all.into_iter().filter(|c| c.name.contains(&only)).collect();
+    let dir = std::env::temp_dir().join(format!("dyno-cases-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut results = each(all.len(), |i| build(&all[i], i, &dir));
+    let ids: Vec<usize> = (0..all.len()).filter(|&i| matches!(results[i], Ok(true))).collect();
+    each(BUILDS.len(), |b| link(&dir, BUILDS[b].0, BUILDS[b].1, &ids));
+    for (k, r) in each(ids.len(), |k| start(&all[ids[k]], ids[k], &dir)).into_iter().enumerate() {
+        results[ids[k]] = r.map(|_| true);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let bad: Vec<String> = results.iter().zip(&all).filter_map(|(r, c)| r.as_ref().err().map(|e| format!("--- {}\n{e}\n", c.name))).collect();
+    println!("{} cases, {} failed", all.len(), bad.len());
+    assert!(bad.is_empty(), "\n{}\n{} of {} cases failed", bad.join("\n"), bad.len(), all.len());
+}

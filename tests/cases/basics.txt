@@ -1,0 +1,311 @@
+=== hello
+fn main() { print("hello") }
+--- out
+hello
+=== arithmetic
+fn main() { print(1 + 2 * 3 - 4 / 2) }
+--- out
+5
+=== precedence with parentheses
+fn main() { print((1 + 2) * 3) }
+--- out
+9
+=== remainder keeps the sign
+fn main() { print(-7 % 3) }
+--- out
+-1
+=== float division
+fn main() { print(7.0 / 2.0) }
+--- out
+3.5
+=== floats show a point
+fn main() { print(3.0) }
+--- out
+3.0
+=== shortest float text
+fn main() { print(0.1 + 0.2) print(0.1) }
+--- error D003 expected a new line
+=== shortest float text on two lines
+fn main() {
+    print(0.1 + 0.2)
+    print(0.1)
+}
+--- out
+0.30000000000000004
+0.1
+=== hex and separators
+fn main() { print(0xff + 1_000) }
+--- out
+1255
+=== smallest int
+fn main() { print(-9223372036854775808) }
+--- out
+-9223372036854775808
+=== bit operators
+fn main() { print((6 & 3) + (6 | 3) * 10 + (6 ^ 3) * 100) }
+--- out
+572
+=== shifts
+fn main() { print((1 << 10) + (1024 >> 3)) }
+--- out
+1152
+=== variables change
+fn main() {
+    var x = 1
+    x += 4
+    x *= 3
+    x -= 1
+    x /= 2
+    x %= 4
+    print(x)
+}
+--- out
+3
+=== if gives a value
+fn main() {
+    let x = if 2 > 1 { "yes" } else { "no" }
+    print(x)
+}
+--- out
+yes
+=== else if
+fn f(n: int) -> str {
+    if n < 0 { "minus" } else if n == 0 { "zero" } else { "plus" }
+}
+fn main() {
+    print(f(-1))
+    print(f(0))
+    print(f(1))
+}
+--- out
+minus
+zero
+plus
+=== while with break and continue
+fn main() {
+    var i = 0
+    var sum = 0
+    while true {
+        i += 1
+        if i > 10 { break }
+        if i % 2 == 0 { continue }
+        sum += i
+    }
+    print(sum)
+}
+--- out
+25
+=== for over numbers
+fn main() {
+    var a = 0
+    var b = 0
+    for i in 0..5 { a += i }
+    for i in 0..=5 { b += i }
+    print(a * 100 + b)
+}
+--- out
+1015
+=== empty loop
+fn main() {
+    for i in 5..2 { print(i) }
+    print("done")
+}
+--- out
+done
+=== recursion
+fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+fn main() { print(fib(20)) }
+--- out
+6765
+=== early return
+fn f(x: int) -> int {
+    if x > 3 { return 100 }
+    x
+}
+fn main() { print(f(5) + f(1)) }
+--- out
+101
+=== shadowing in a block
+fn main() {
+    let x = 1
+    {
+        let x = 2
+        print(x)
+    }
+    print(x)
+}
+--- out
+2
+1
+=== constants
+const SIZE = 4 * 1024
+const NAME = "dyno"
+fn main() { print("{NAME} {SIZE}") }
+--- out
+dyno 4096
+=== small number types
+fn main() {
+    let a: u8 = 200
+    let b: i16 = -300
+    print(int(a) + int(b))
+}
+--- out
+-100
+=== and stops early
+fn loud(b: bool) -> bool {
+    print("asked")
+    b
+}
+fn main() {
+    print(false && loud(true))
+    print(true || loud(true))
+    print(true && loud(false))
+}
+--- out
+false
+true
+asked
+false
+=== values are read from left to right
+fn next(mut n: int) -> int {
+    n += 1
+    n
+}
+fn main() {
+    var n = 0
+    print(n * 100 + next(mut n) * 10 + n)
+}
+--- out
+11
+=== arguments are read from left to right
+fn three(a: int, b: int, c: int) -> int { a * 100 + b * 10 + c }
+fn next(mut n: int) -> int {
+    n += 1
+    n
+}
+fn main() {
+    var n = 0
+    print(three(n, next(mut n), n))
+}
+--- out
+11
+=== a new line starts a new statement
+fn main() {
+    let a = 5
+    -a
+    print(a)
+}
+--- out
+5
+=== expressions go on after an operator
+fn main() {
+    let a = 1 +
+        2 +
+        3
+    print(a)
+}
+--- out
+6
+=== comments
+// at the top
+fn main() { // here
+    print("a // b") // there
+}
+--- out
+a // b
+=== rounding
+fn main() { print(floor(2.7) + ceil(2.1) * 10.0 + round(2.5) * 100.0) }
+--- out
+332.0
+=== min max abs
+fn main() { print(min(3, 5) + max(3, 5) * 10 + abs(-7) * 100) }
+--- out
+753
+=== float to int drops the rest
+fn main() { print(int(3.99) + int(-3.99)) }
+--- out
+0
+=== f32
+fn main() {
+    let x: f32 = 0.1
+    print(x)
+}
+--- out
+0.1
+=== overflow of i32 only
+fn main() {
+    let a: i64 = 3000000000
+    print(a)
+}
+--- out
+3000000000
+=== nested functions calls
+fn twice(x: int) -> int { x * 2 }
+fn main() { print(twice(twice(twice(1)))) }
+--- out
+8
+=== match on numbers
+fn f(n: int) -> str {
+    match n {
+        0 => "none"
+        1 | 2 => "few"
+        3..=9 => "some"
+        _ => "many"
+    }
+}
+fn main() { print("{f(0)} {f(2)} {f(9)} {f(10)} {f(-1)}") }
+--- out
+none few some many many
+=== match on text
+fn f(s: str) -> int {
+    match s {
+        "one" => 1
+        "two" => 2
+        _ => 0
+    }
+}
+fn main() { print(f("one") + f("two") * 10 + f("x") * 100) }
+--- out
+21
+=== match on bool
+fn main() {
+    let r = match 1 < 2 {
+        true => "t"
+        false => "f"
+    }
+    print(r)
+}
+--- out
+t
+=== match covers a small number type
+fn f(n: u8) -> str {
+    match n {
+        0..=99 => "low"
+        100..=255 => "high"
+    }
+}
+fn main() { print(f(99) + f(100)) }
+--- out
+lowhigh
+=== break out of a nested loop only once
+fn main() {
+    var n = 0
+    for i in 0..3 {
+        for j in 0..10 {
+            if j == 2 { break }
+            n += 1
+        }
+    }
+    print(n)
+}
+--- out
+6
+=== main can fail
+enum E { Bad(int) }
+fn main() ! E { fail E.Bad(7) }
+--- exit error: Bad(7)
+=== main can succeed
+enum E { Bad }
+fn main() ! E { print("fine") }
+--- out
+fine
