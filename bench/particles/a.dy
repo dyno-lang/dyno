@@ -1,0 +1,26 @@
+struct Particle {
+    x: float, y: float, z: float, vx: float, vy: float, vz: float
+    mass: float, radius: float, charge: float, heat: float, age: float, spin: float
+}
+
+fn main() {
+    let n = 1000000
+    var ps: [Particle] = []
+    for i in 0..n {
+        let k = float(i)
+        ps.push(Particle {
+            x: k, y: k, z: k, vx: 1.0, vy: k * 0.5, vz: 2.0
+            mass: 1.0, radius: 1.0, charge: 0.0, heat: 20.0, age: 0.0, spin: 0.0
+        })
+    }
+    let dt = 0.01
+    for step in 0..100 {
+        for mut p in ps {
+            p.vy -= 9.81 * dt
+            p.y += p.vy * dt
+        }
+    }
+    var sum = 0.0
+    for p in ps { sum += p.y }
+    print(int(sum))
+}

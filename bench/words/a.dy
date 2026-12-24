@@ -1,0 +1,22 @@
+fn main() {
+    let part = "the quick brown fox\njumps over  the lazy dog\n"
+    var text: [u8] = []
+    for i in 0..2000000 {
+        for k in 0..part.len { text.push(part[k]) }
+    }
+    var words = 0
+    var lines = 0
+    for round in 0..5 {
+        var inside = false
+        for c in text {
+            if c == 10 { lines += 1 }
+            if c == 32 || c == 10 {
+                inside = false
+            } else if !inside {
+                inside = true
+                words += 1
+            }
+        }
+    }
+    print("{words} {lines}")
+}

@@ -1,0 +1,17 @@
+struct Tree { children: [Tree] }
+
+fn make(depth: int) -> Tree {
+    if depth == 0 { return Tree { children: [] } }
+    Tree { children: [make(depth - 1), make(depth - 1)] }
+}
+
+fn count(t: Tree) -> int {
+    if t.children.len == 0 { return 1 }
+    1 + count(t.children[0]) + count(t.children[1])
+}
+
+fn main() {
+    var total = 0
+    for i in 0..400 { total += count(make(14)) }
+    print(total)
+}

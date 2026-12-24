@@ -1,0 +1,32 @@
+fn a(i: int, j: int) -> float { 1.0 / float((i + j) * (i + j + 1) / 2 + i + 1) }
+
+fn times(v: [float], mut out: [float], flip: bool) {
+    for i in 0..out.len {
+        var s = 0.0
+        for j in 0..v.len {
+            let k = if flip { a(j, i) } else { a(i, j) }
+            s += k * v[j]
+        }
+        out[i] = s
+    }
+}
+
+fn main() {
+    let n = 2500
+    var u = [1.0; n]
+    var v = [0.0; n]
+    var t = [0.0; n]
+    for k in 0..10 {
+        times(u, mut t, false)
+        times(t, mut v, true)
+        times(v, mut t, false)
+        times(t, mut u, true)
+    }
+    var uv = 0.0
+    var vv = 0.0
+    for i in 0..n {
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    print(int(sqrt(uv / vv) * 1e9))
+}

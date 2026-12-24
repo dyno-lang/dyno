@@ -1,0 +1,43 @@
+fn main() {
+    let n = 10
+    var perm1: [int; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    var perm: [int; 10] = [0; 10]
+    var count: [int; 10] = [0; 10]
+    var best = 0
+    var sum = 0
+    var sign = 1
+    var r = n
+    while true {
+        while r != 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        perm = perm1
+        var flips = 0
+        while perm[0] != 0 {
+            var i = 0
+            var j = perm[0]
+            while i < j {
+                perm.swap(i, j)
+                i += 1
+                j -= 1
+            }
+            flips += 1
+        }
+        best = max(best, flips)
+        sum += sign * flips
+        sign = -sign
+        while true {
+            if r == n {
+                print("{sum} {best}")
+                return
+            }
+            let first = perm1[0]
+            for i in 0..r { perm1[i] = perm1[i + 1] }
+            perm1[r] = first
+            count[r] -= 1
+            if count[r] > 0 { break }
+            r += 1
+        }
+    }
+}

@@ -1,0 +1,18 @@
+fn main() {
+    let n = 50000000
+    var gone = [false; n + 1]
+    var i = 2
+    while i * i <= n {
+        if !gone[i] {
+            var j = i * i
+            while j <= n {
+                gone[j] = true
+                j += i
+            }
+        }
+        i += 1
+    }
+    var found = -2
+    for g in gone { if !g { found += 1 } }
+    print(found)
+}
