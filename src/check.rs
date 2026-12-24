@@ -974,12 +974,18 @@ impl Checker {
                 if self.cx.machine.is_some() {
                     return Ok(te(E::Prim("in_range", vec![e]), t.clone(), span));
                 }
-                return err_hint(
-                    "D021",
-                    span,
-                    format!("this value could be outside `{n}`"),
-                    format!("use `{n}.clamp(...)` to limit it, or `{n}.check(...)` to find out. If it is one of a few fixed values, say its type where it is made: `let v: {n} = ...`"),
-                );
+                let mut hint = format!("use `{n}.clamp(...)` to limit it, or `{n}.check(...)` to find out");
+                // a variable of this function may have been made from fixed values
+                let made_here = |i: usize| !self.insts[self.cur].params.iter().any(|p| p.0 == i);
+                let local = match &e.kind {
+                    E::Var(i) | E::Move(i) => made_here(*i),
+                    E::Copy(x) => matches!(x.kind, E::Var(i) if made_here(i)),
+                    _ => false,
+                };
+                if local {
+                    hint.push_str(&format!(". If it is one of a few fixed values, say its type where it is made: `let v: {n} = ...`"));
+                }
+                return err_hint("D021", span, format!("this value could be outside `{n}`"), hint);
             }
         }
         if let Ty::Range(n) = &e.ty {
