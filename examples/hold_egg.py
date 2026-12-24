@@ -10,13 +10,15 @@ import time
 
 import gripper
 
-print("asked for 30 N:", gripper.hold(30))  # far too much for an egg
+# far too much for an egg
+print("asked for 30 N:", gripper.hold(30))
 for step in range(20):
     time.sleep(0.01)
     if step == 10:
         print("the guard opens")
-        gripper._lib.open_guard()  # the made-up hardware in gripper_hw.c
-    gripper.dyno_look()  # the rules are looked at here
+        # the made-up hardware in gripper_hw.c
+        gripper._lib.open_guard()
+    gripper.dyno_look()  # looks at the rules
 print("still holding:", gripper.holding())
 print("asked again:", gripper.hold(2))
 gripper.dyno_stop()
