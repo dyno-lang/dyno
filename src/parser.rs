@@ -54,6 +54,10 @@ impl<'a> Parser<'a> {
     fn is(&self, op: &str) -> bool {
         matches!(self.tok(), Tok::Op(o) if *o == op)
     }
+    /// Two words in a row. This way `columns`, `parallel` and `arena` can still be names.
+    fn is_pair(&self, a: &str, b: &str) -> bool {
+        self.is_kw(a) && matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Ident(x)) if x == b)
+    }
     fn is_kw(&self, k: &str) -> bool {
         matches!(self.tok(), Tok::Ident(o) if o == k)
     }
@@ -135,6 +139,11 @@ impl<'a> Parser<'a> {
                 Tok::Ident(k) => k.clone(),
                 _ => return err("D003", self.span(), format!("expected a declaration, found {}", self.show())),
             };
+            let columns = self.is_pair("columns", "struct");
+            if columns {
+                self.bump();
+            }
+            let k = if columns { "struct".to_string() } else { k };
             match k.as_str() {
                 "use" => {
                     self.bump();
@@ -165,7 +174,7 @@ impl<'a> Parser<'a> {
                         fields.push((f, self.ty()?, s));
                         self.list_sep()?;
                     }
-                    out.structs.push(Struct { name, generics, fields, span, machine: false });
+                    out.structs.push(Struct { name, generics, fields, span, machine: false, columns });
                 }
                 "enum" => {
                     self.bump();
@@ -558,8 +567,15 @@ impl<'a> Parser<'a> {
             let body = self.block()?;
             return Ok(Stmt::While { cond, body, span: lo });
         }
+        let parallel = self.is_pair("parallel", "for");
+        if parallel {
+            self.bump();
+        }
         if self.eat_kw("for") {
             let mutable = self.eat_kw("mut");
+            if parallel && !mutable {
+                return err_hint("D053", lo, "a parallel loop has to change the items it goes through", "write `parallel for mut x in list { ... }`");
+            }
             let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
             self.need_kw("in")?;
             let a = self.head()?;
@@ -574,7 +590,7 @@ impl<'a> Parser<'a> {
                 Iter::Items(a)
             };
             let body = self.block()?;
-            return Ok(Stmt::For { name, mutable, iter, body, span: lo });
+            return Ok(Stmt::For { name, mutable, parallel, iter, body, span: lo });
         }
         if self.eat_kw("every") {
             let period = self.head()?;
@@ -869,6 +885,10 @@ impl<'a> Parser<'a> {
                 }
                 self.bump();
                 EK::Within(Box::new(d), a, self.block()?)
+            }
+            "arena" if matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Op("{"))) && !self.no_struct => {
+                self.bump();
+                EK::Arena(self.block()?)
             }
             "match" => {
                 self.bump();

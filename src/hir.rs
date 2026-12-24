@@ -156,6 +156,7 @@ pub enum E {
     Match(Box<TE>, bool, Vec<(HP, HB)>),
     Block(HB),
     Within(Box<TE>, HB, HB),
+    Arena(HB),
     Try(Box<TE>),
     Else(Box<TE>, HB),
     Cast(Box<TE>),
@@ -178,7 +179,8 @@ pub enum HS {
     Assign(TE, Option<&'static str>, TE),
     While(TE, HB),
     ForRange(usize, TE, TE, bool, HB),
-    ForItems(usize, TE, HB),
+    /// The flag is set for loops that run on all cores.
+    ForItems(usize, TE, HB, bool),
     Every(TE, HB),
     Assert(TE),
     Expr(TE),
@@ -217,4 +219,67 @@ pub struct FnInst {
     pub vars: Vec<Var>,
     pub body: HB,
     pub test: bool,
+}
+
+/// Calls `f` on every expression in a block. `f` says whether to look inside.
+pub fn visit(b: &HB, f: &mut dyn FnMut(&TE) -> bool) {
+    for s in &b.stmts {
+        match s {
+            HS::Let(_, e) | HS::Assert(e) | HS::Expr(e) => visit_expr(e, f),
+            HS::Assign(p, _, e) => {
+                visit_expr(p, f);
+                visit_expr(e, f);
+            }
+            HS::While(e, b) | HS::ForItems(_, e, b, _) | HS::Every(e, b) => {
+                visit_expr(e, f);
+                visit(b, f);
+            }
+            HS::ForRange(_, x, y, _, b) => {
+                visit_expr(x, f);
+                visit_expr(y, f);
+                visit(b, f);
+            }
+        }
+    }
+    if let Some(e) = &b.tail {
+        visit_expr(e, f);
+    }
+}
+
+pub fn visit_expr(e: &TE, f: &mut dyn FnMut(&TE) -> bool) {
+    if !f(e) {
+        return;
+    }
+    match &e.kind {
+        E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) | E::Move(_) | E::Break | E::Continue => {}
+        E::Interp(v) => {
+            for p in v {
+                if let HPart::Value(e) = p {
+                    visit_expr(e, f);
+                }
+            }
+        }
+        E::Field(x, _) | E::Copy(x) | E::Neg(x) | E::Not(x) | E::Try(x) | E::Cast(x) | E::Retag(x) | E::Return(x) => visit_expr(x, f),
+        E::Index(x, y) | E::Bin(_, x, y) | E::Repeat(x, y) => {
+            visit_expr(x, f);
+            visit_expr(y, f);
+        }
+        E::Call(_, v) => v.iter().for_each(|a| visit_expr(&a.1, f)),
+        E::New(v) => v.iter().for_each(|a| visit_expr(&a.1, f)),
+        E::Prim(_, v) | E::Variant(_, v) | E::List(v) => v.iter().for_each(|a| visit_expr(a, f)),
+        E::If(c, a, b) | E::Within(c, a, b) => {
+            visit_expr(c, f);
+            visit(a, f);
+            visit(b, f);
+        }
+        E::Match(x, _, arms) => {
+            visit_expr(x, f);
+            arms.iter().for_each(|a| visit(&a.1, f));
+        }
+        E::Block(b) | E::Arena(b) => visit(b, f),
+        E::Else(x, b) => {
+            visit_expr(x, f);
+            visit(b, f);
+        }
+    }
 }

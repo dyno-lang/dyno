@@ -57,6 +57,10 @@ struct Ctx {
     subst: Subst,
     machine: Option<String>,
     within: u32,
+    /// Variables below this number live outside the arena we are in.
+    arena: Option<usize>,
+    /// The first variable and the depth of the parallel loop we are in.
+    par: Option<(usize, usize)>,
     is_test: bool,
 }
 
@@ -468,6 +472,11 @@ impl Checker {
             && self.variants(t).unwrap_or_default().iter().all(|v| v.1.is_empty())
     }
 
+    /// Is this a struct that lists keep in columns?
+    pub fn columns(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Named(n, _) if self.structs.get(&**n).map_or(false, |s| s.columns))
+    }
+
     pub fn is_scalar(&mut self, t: &Ty) -> bool {
         match t {
             Ty::Str | Ty::List(_) | Ty::Array(..) => false,
@@ -624,6 +633,12 @@ impl Checker {
                 format!("use `{n}.copy()`, or declare the parameter as `own {n}`"),
             );
         }
+        if self.cx.par.map_or(false, |p| v < p.0) {
+            return err_hint("D053", e.span, "a parallel loop can't give this away, every item would need it", "take a copy with `.copy()`");
+        }
+        if self.cx.arena.map_or(false, |a| v < a) {
+            return err_hint("D052", e.span, "this was made outside the arena, so it can't be given away inside it", "take a copy with `.copy()`");
+        }
         self.check_frozen(v, &[], e.span)?;
         self.cx.vars[v].moved = true;
         self.cx.flow.moved.insert(v, e.span);
@@ -632,9 +647,32 @@ impl Checker {
     }
 
     fn check_mutable(&mut self, e: &TE) -> Res<()> {
+        self.check_change(e, &e.ty)
+    }
+
+    /// `part` is the type of what really changes: a loop only changes items.
+    fn check_change(&mut self, e: &TE, part: &Ty) -> Res<()> {
         let Some((v, path)) = root(e) else {
             return err("D043", e.span, "this is not a variable, so it can't change");
         };
+        if self.cx.par.map_or(false, |p| v < p.0) {
+            let n = &self.cx.vars[v].name;
+            return err_hint(
+                "D053",
+                e.span,
+                format!("`{n}` is shared by all threads, so a parallel loop can't change it"),
+                "keep the result in the item, and collect it after the loop",
+            );
+        }
+        if self.cx.arena.map_or(false, |a| v < a) && self.needs_drop(part) {
+            let n = &self.cx.vars[v].name;
+            return err_hint(
+                "D052",
+                e.span,
+                format!("`{n}` lives longer than the arena, so it can't hold memory from it"),
+                "numbers can leave the arena, text and lists can't",
+            );
+        }
         let var = &self.cx.vars[v];
         if !var.mutable {
             let n = var.name.clone();
@@ -849,6 +887,51 @@ impl Checker {
         Ok((r, l.has_break))
     }
 
+    /// The items of a parallel loop are changing, so its body can't look at the list.
+    fn check_shared(&self, b: &HB, list: usize, path: &[Step]) -> Res<()> {
+        let mut bad = None;
+        visit(b, &mut |e| {
+            let Some((v, p)) = root(e) else { return true };
+            if v == list && path.iter().zip(&p).all(|(a, b)| a == b) {
+                bad = bad.or(Some(e.span));
+            }
+            // the places inside this one were judged with it, indexes weren't
+            let mut e = e;
+            loop {
+                match &e.kind {
+                    E::Field(b, _) => e = b,
+                    E::Index(b, i) => {
+                        if let Err(d) = self.check_shared(&HB { stmts: vec![HS::Expr((**i).clone())], tail: None }, list, path) {
+                            bad = bad.or(Some(d.span));
+                        }
+                        e = b;
+                    }
+                    _ => return false,
+                }
+            }
+        });
+        match bad {
+            Some(s) => err_hint("D053", s, "other threads are changing this list right now", "copy what you need before the loop"),
+            None => Ok(()),
+        }
+    }
+
+    /// Code in a parallel loop can't jump out of it.
+    fn check_leave(&self, span: Span) -> Res<()> {
+        if self.cx.par.is_some() {
+            return err("D053", span, "a parallel loop can't be left early");
+        }
+        Ok(())
+    }
+
+    /// A value that owns memory can't leave the arena that memory came from.
+    fn check_escape(&mut self, t: &Ty, span: Span) -> Res<()> {
+        if self.cx.arena.is_some() && self.needs_drop(t) {
+            return err_hint("D052", span, format!("this `{t}` is freed with the arena, so it can't leave it"), "numbers can leave the arena, text and lists can't");
+        }
+        Ok(())
+    }
+
     /// At the end of a round, everything the next round needs must still exist.
     fn back_edge(&self) -> Res<()> {
         let l = self.cx.loops.last().unwrap();
@@ -947,7 +1030,7 @@ impl Checker {
                 }
                 Ok(HS::While(c.unwrap(), b))
             }
-            Stmt::For { name, mutable, iter, body, .. } => match iter {
+            Stmt::For { name, mutable, parallel, iter, body, span } => match iter {
                 Iter::Range(a, b, closed) => {
                     let lit = matches!(a.kind, EK::Int(_));
                     let (a, b) = if lit {
@@ -979,9 +1062,17 @@ impl Checker {
                         t => return err("D010", e.span, format!("`for` goes through a list, found `{t}`")),
                     };
                     if *mutable {
-                        self.check_mutable(&e)?;
+                        self.check_change(&e, &t)?;
+                    }
+                    if *parallel && self.cx.within > 0 {
+                        return err("D053", *span, "a parallel loop can't be stopped halfway, so it can't be inside `within`");
                     }
                     let r = root(&e).filter(|_| is_place(&e));
+                    let list = r.clone();
+                    let par = self.cx.par;
+                    if *parallel {
+                        self.cx.par = Some((self.cx.vars.len(), self.cx.loops.len() + 1));
+                    }
                     let ptr = *mutable || !self.is_scalar(&t);
                     let mut v = 0;
                     let (body, _) = self.loop_body(body, |s| {
@@ -991,7 +1082,11 @@ impl Checker {
                         v = s.add_var(name, t, *mutable, ptr, false);
                         Ok(())
                     })?;
-                    Ok(HS::ForItems(v, e, body))
+                    self.cx.par = par;
+                    if let (true, Some((r, p))) = (*parallel, list) {
+                        self.check_shared(&body, r, &p)?;
+                    }
+                    Ok(HS::ForItems(v, e, body, *parallel))
                 }
             },
             Stmt::Every { period, body, .. } => {
@@ -1244,11 +1339,21 @@ impl Checker {
                 let t = if ta == Ty::Never { tb } else { ta };
                 ok(E::Within(Box::new(d), a, b), t)
             }
+            EK::Arena(b) => {
+                let outer = self.cx.arena.replace(self.cx.vars.len());
+                let r = self.block(b, h);
+                let (b, t) = r?;
+                self.check_escape(&t, b.tail.as_ref().map_or(span, |t| t.span))?;
+                self.cx.arena = outer;
+                ok(E::Arena(b), t)
+            }
             EK::Try(x) => {
+                self.check_leave(span)?;
                 let v = self.check(x, H::None)?;
                 let v = self.consume(v)?;
                 let ret = self.cx.ret.clone().unwrap_or(Ty::Unit);
                 let t = if let Some((t, e)) = v.ty.as_result() {
+                    self.check_escape(e, span)?;
                     match ret.as_result() {
                         Some((_, e2)) if e == e2 => t.clone(),
                         Some((_, e2)) => return err("D046", span, format!("this fails with `{e}`, but the function fails with `{e2}`")),
@@ -1280,6 +1385,8 @@ impl Checker {
             }
             EK::Return(x) => {
                 let Some(ret) = self.cx.ret.clone() else { return err("D008", span, "not allowed in a constant") };
+                self.check_leave(span)?;
+                self.check_escape(&ret, span)?;
                 let v = match x {
                     Some(x) if ret == Ty::Unit => return err("D010", x.span, "this function doesn't return a value"),
                     Some(x) => self.want(x, &ret)?,
@@ -1292,6 +1399,8 @@ impl Checker {
             }
             EK::Fail(x) => {
                 let ret = self.cx.ret.clone().unwrap_or(Ty::Unit);
+                self.check_leave(span)?;
+                self.check_escape(&ret, span)?;
                 let Some((_, e)) = ret.as_result() else {
                     return err_hint("D046", span, "this function can't fail", "declare it as `fn name() -> type ! MyError`");
                 };
@@ -1300,6 +1409,9 @@ impl Checker {
                 Ok(self.never(E::Return(Box::new(v)), span))
             }
             EK::Break => {
+                if self.cx.par.map_or(false, |p| p.1 == self.cx.loops.len()) {
+                    self.check_leave(span)?;
+                }
                 let Some(l) = self.cx.loops.last_mut() else { return err("D015", span, "`break` only works inside a loop") };
                 l.has_break = true;
                 l.exits.push(self.cx.flow.moved.clone());
@@ -1878,13 +1990,18 @@ impl Checker {
         };
         let list = matches!(recv.ty, Ty::List(_));
         let known: &[&str] = match recv.ty {
-            Ty::List(_) => &["push", "pop", "clear", "swap", "copy"],
-            Ty::Array(..) => &["swap", "copy"],
+            Ty::List(_) => &["push", "pop", "clear", "reserve", "swap", "copy", "sum", "dot"],
+            Ty::Array(..) => &["swap", "copy", "sum", "dot"],
             _ => &["slice", "copy"],
         };
+        let base = self.base(&item);
+        if let ("sum" | "dot", true, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_)) = (n, recv.ty != Ty::Str, &base) {
+            return self.total(recv, n, args, base, span);
+        }
         let want = match n {
             "push" if list => vec![item.clone()],
             "pop" | "clear" if list => vec![],
+            "reserve" if list => vec![int.clone()],
             "swap" if recv.ty != Ty::Str => vec![int.clone(), int.clone()],
             "slice" if recv.ty == Ty::Str => vec![int.clone(), int],
             _ => {
@@ -1913,10 +2030,33 @@ impl Checker {
             "push" => ("push", Ty::Unit),
             "pop" => ("pop", Ty::option(item)),
             "clear" => ("clear", Ty::Unit),
+            "reserve" => ("reserve", Ty::Unit),
             "swap" => ("swap", Ty::Unit),
             _ => ("slice", Ty::Str),
         };
         Ok(te(E::Prim(p, v), t, span))
+    }
+
+    /// `xs.sum()` and `xs.dot(ys)`.
+    fn total(&mut self, recv: TE, n: &str, args: &[(bool, Expr)], base: Ty, span: Span) -> Res<TE> {
+        if n == "sum" {
+            if !args.is_empty() {
+                return err("D018", span, format!("`sum` takes 0 values, found {}", args.len()));
+            }
+            return Ok(te(E::Prim("sum", vec![recv]), base, span));
+        }
+        let [(false, b)] = args else { return err("D018", span, format!("`dot` takes 1 values, found {}", args.len())) };
+        let b = self.check(b, H::None)?;
+        let other = match &b.ty {
+            Ty::List(t) | Ty::Array(t, _) => self.base(t),
+            t => return err("D010", b.span, format!("`dot` needs a second list, found `{t}`")),
+        };
+        // the type of one product is the type of the whole
+        let one = self.apply("*", te(E::Unit, base, span), te(E::Unit, other, b.span), span)?;
+        if !one.ty.is_float() {
+            return err_hint("D010", span, format!("`dot` needs lists of measurements, found `{}`", one.ty), "for whole numbers, write the loop");
+        }
+        Ok(te(E::Prim("dot", vec![recv, b]), one.ty, span))
     }
 
     fn prim(&mut self, n: &str, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {

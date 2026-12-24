@@ -25,6 +25,7 @@ pub fn lower(m: &Machine) -> (Struct, Vec<Func>) {
         fields: m.fields.iter().map(|(n, t, _, s)| (n.clone(), t.clone(), *s)).collect(),
         span,
         machine: true,
+        columns: false,
     };
     let mk = |name: String, params, ret, stmts, span| Func {
         name,

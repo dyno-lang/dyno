@@ -46,6 +46,8 @@ pub struct Struct {
     pub fields: Vec<(String, TyEx, Span)>,
     pub span: Span,
     pub machine: bool,
+    /// Lists keep each field in its own column.
+    pub columns: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -104,7 +106,7 @@ pub enum Stmt {
     Let { name: String, mutable: bool, ty: Option<TyEx>, value: Expr, span: Span },
     Assign { place: Expr, op: Option<&'static str>, value: Expr, span: Span },
     While { cond: Expr, body: Block, span: Span },
-    For { name: String, mutable: bool, iter: Iter, body: Block, span: Span },
+    For { name: String, mutable: bool, parallel: bool, iter: Iter, body: Block, span: Span },
     Every { period: Expr, body: Block, span: Span },
     Assert { cond: Expr, span: Span },
     Expr(Expr),
@@ -149,6 +151,7 @@ pub enum EK {
     Match(Box<Expr>, Vec<(Pat, Block)>),
     Block(Block),
     Within(Box<Expr>, Block, Block),
+    Arena(Block),
     Try(Box<Expr>),
     Else(Box<Expr>, Block),
     To(Box<Expr>, Dim, f64),
