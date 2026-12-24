@@ -339,3 +339,7 @@ fn main() { print("abc) }
 === unclosed block
 fn main() {
 --- error D003
+=== a built in name
+enum Result { A, B }
+fn main() {}
+--- error D005 `Result` is built in

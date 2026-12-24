@@ -628,6 +628,9 @@ impl<'a> Parser<'a> {
             }
             stmts.push(self.stmt()?);
             if !self.is("}") && !self.nl() && !self.eat(";") {
+                if self.is_kw("as") {
+                    return err_hint("D003", self.span(), "there is no `as`", "convert with `float(x)` or `int(x)`, and take the number out of a measurement with `x to cm`");
+                }
                 return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
             }
             while self.eat(";") {}
@@ -946,6 +949,7 @@ impl<'a> Parser<'a> {
                 Ok(self.mk(lo, EK::Block(b)))
             }
             Tok::Ident(n) => self.word(lo, &n),
+            Tok::Op("&") => err_hint("D003", lo, "there is no `&`", "a value is lent by itself. Write `mut x` at the call if the function changes it"),
             _ => err("D003", lo, format!("expected a value, found {}", self.show())),
         }
     }

@@ -106,6 +106,8 @@ pub struct Checker {
     cx: Ctx,
     cur: usize,
     finite: HashSet<Ty>,
+    /// where a `to` took the unit off a measurement
+    plain: HashSet<Span>,
     pub errors: Vec<Diag>,
 }
 
@@ -242,6 +244,7 @@ impl Checker {
             cx: Ctx::default(),
             cur: 0,
             finite: HashSet::new(),
+            plain: HashSet::new(),
             errors: vec![],
         }
     }
@@ -311,6 +314,7 @@ impl Checker {
             names.insert(n.into(), Span::default());
         }
         let mut claim = |n: &str, s: Span| match names.insert(n.to_string(), s) {
+            Some(_) if n == "Option" || n == "Result" => err_hint("D005", s, format!("`{n}` is built in"), "pick another name, such as `Outcome`"),
             Some(_) => err("D005", s, format!("`{n}` is declared twice")),
             None => Ok(()),
         };
@@ -974,7 +978,7 @@ impl Checker {
                     "D021",
                     span,
                     format!("this value could be outside `{n}`"),
-                    format!("use `{n}.clamp(...)` to limit it, or `{n}.check(...)` to find out"),
+                    format!("use `{n}.clamp(...)` to limit it, or `{n}.check(...)` to find out. If it is one of a few fixed values, say its type where it is made: `let v: {n} = ...`"),
                 );
             }
         }
@@ -1011,7 +1015,11 @@ impl Checker {
         d.hint = match (want, found) {
             (Ty::Qty(w), Ty::Int(_) | Ty::F64) => {
                 d.code = "D011";
-                Some(format!("a plain number has no unit. Write one, for example `1{}`", w.name()))
+                Some(if self.plain.contains(&span) {
+                    "`to` gives the plain number. Leave it out to keep the measurement".into()
+                } else {
+                    format!("a plain number has no unit. Write one, for example `1{}`", w.name())
+                })
             }
             (Ty::F64, Ty::Qty(f)) => {
                 d.code = "D011";
@@ -1469,6 +1477,7 @@ impl Checker {
                 let v = self.unrange(v);
                 match v.ty {
                     Ty::Qty(x) if x == *d => {
+                        self.plain.insert(span);
                         ok(E::Bin("/", Box::new(v), Box::new(te(E::Float(*k), Ty::F64, span))), Ty::F64)
                     }
                     _ => {
@@ -1726,7 +1735,12 @@ impl Checker {
         }
         let mut d = diag("D007", span, format!("there is nothing called `{n}` here"));
         let near = self.cx.scope.iter().map(|s| &s.0).chain(self.consts.keys()).filter(|c| close(c, n)).min();
-        d.hint = near.map(|c| format!("did you mean `{c}`?"));
+        d.hint = match n {
+            "null" | "nil" | "None" | "nullptr" => Some("a missing value is `none`".into()),
+            "True" | "False" => Some(format!("write `{}`", n.to_lowercase())),
+            "self" => Some("only a method has `self`: `fn Joint.step(mut self) { ... }`".into()),
+            _ => near.map(|c| format!("did you mean `{c}`?")),
+        };
         Err(d)
     }
 
@@ -2262,6 +2276,7 @@ impl Checker {
             "reserve" if list => vec![int.clone()],
             "swap" if recv.ty != Ty::Str => vec![int.clone(), int.clone()],
             "slice" if recv.ty == Ty::Str => vec![int.clone(), int],
+            "len" => return err_hint("D017", span, "`len` is not called", "write `x.len` without `()`"),
             _ => {
                 let v: Vec<String> = known.iter().map(|k| format!("`{k}`")).collect();
                 return err_hint("D017", span, format!("`{}` has no method `{n}`", recv.ty), format!("it has {}", v.join(", ")));
@@ -2325,7 +2340,11 @@ impl Checker {
             _ => 1,
         };
         if args.len() != count {
-            return err("D018", span, format!("`{n}` takes {count} values, found {}", args.len()));
+            let mut d = diag("D018", span, format!("`{n}` takes {count} value{}, found {}", if count == 1 { "" } else { "s" }, args.len()));
+            if n == "print" && args.len() > 1 {
+                d.hint = Some("put them into one text: `print(\"{a} {b}\")`".into());
+            }
+            return Err(d);
         }
         if let Some((_, a)) = args.iter().find(|a| a.0) {
             return err("D043", a.span, format!("`{n}` doesn't change this value, so leave out `mut`"));

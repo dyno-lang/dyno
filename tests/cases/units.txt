@@ -183,3 +183,7 @@ fn f(v: m/s, around: m) -> float { (v / around * 1rev) to rpm }
 fn main() { print(round(f(1m/s, 1m))) }
 --- out
 60.0
+=== a number out of `to` has no unit
+fn turns(v: m/s) -> rpm { (v / 6cm * 1rad) to rpm }
+fn main() { print(turns(1m/s) to rpm) }
+--- error D011 Leave it out
