@@ -1,6 +1,6 @@
 //! Turns the checked program into C.
 
-use crate::ast::{Mode, Role};
+use crate::ast::{Mode, Role, Stmt, EK};
 use crate::check::{is_place, Checker, Const};
 use crate::diag::{Sources, Span};
 use crate::hir::*;
@@ -280,6 +280,28 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         code.push_str("}\n");
     }
     let mut settings = String::new();
+    if tests {
+        // the rules that no test has seen stop their motor
+        let mut lines = String::new();
+        for n in &motors {
+            for k in 0.. {
+                let Some(f) = g.ck.funcs.get(&format!("{n}'when{k}")) else { break };
+                let Some(Stmt::Expr(e)) = f.body.stmts.last() else { continue };
+                if matches!(e.kind, EK::Bool(true)) {
+                    continue; // `when true` never stops anything
+                }
+                let text = &src.files[e.span.file as usize].1[e.span.lo as usize..e.span.hi as usize];
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let file = std::path::Path::new(&src.files[e.span.file as usize].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+                let at = format!("{file}:{}", src.line_col(e.span).0);
+                writeln!(lines, "if (!r_{n}[{k}]) dy_rule_untried(&any, {}, {});", c_text(&at), c_text(&format!("when {text}"))).unwrap();
+            }
+        }
+        if !lines.is_empty() {
+            settings.push_str("#define DY_RULES\n");
+            write!(code, "static void dy_rules_report(void) {{\nbool any = false;\n{lines}}}\n").unwrap();
+        }
+    }
     if g.loops > 0 {
         settings.push_str("#define DY_PARALLEL\n");
     }

@@ -143,7 +143,7 @@ fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
         let (s, o, e) = run(&mut p);
         let good = match kind {
             "out" => s == 0 && o == c.want,
-            "tests" => s == 0,
+            "tests" => s == 0 && (c.want.is_empty() || o.replace(&format!("case{i}.dy"), "case.dy") == c.want),
             "fails" | "exit" => s == 1 && e.contains(arg),
             "panic" => s == 101 && e.contains(arg) && (c.want.is_empty() || o == c.want),
             k => panic!("{}: unknown ending `{k}`", c.name),

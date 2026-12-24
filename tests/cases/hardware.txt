@@ -718,3 +718,39 @@ test "nothing to do" {
     program_crashes()
 }
 --- tests
+=== rules that no test tried are listed
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+sensor fn hw_distance() -> m? fresh 40ms
+motor fn hw_power(p: Power)
+    when p == 0 || hw_lid()
+    when p == 0
+        || hw_distance() > 1m
+    off 0
+motor fn hw_brake(on: bool) when true off true
+test "lid" {
+    given hw_lid() = false
+    assert !hw_power(50)
+}
+--- tests
+ok    lid
+
+1 passed, 0 failed
+
+no test made these rules stop their motor:
+  case.dy:6  when p == 0 || hw_distance() > 1m
+=== rules that were all tried are not listed
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+test "lid" {
+    given hw_lid() = true
+    assert hw_power(50)
+    given hw_lid() = false
+    sleep(10ms)
+    assert sent(hw_power) == 0
+}
+--- tests
+ok    lid
+
+1 passed, 0 failed
