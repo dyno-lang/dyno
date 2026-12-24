@@ -1,0 +1,35 @@
+// A thousand small robots drift towards the middle of a field.
+
+columns struct Bot {
+    x: m, y: m
+    vx: m/s, vy: m/s
+    battery: float
+    id: int
+}
+
+fn Bot.step(mut self, dt: s) {
+    self.vx -= self.x * 0.5 / 1s^2 * dt
+    self.vy -= self.y * 0.5 / 1s^2 * dt
+    self.x += self.vx * dt
+    self.y += self.vy * dt
+    self.battery -= 0.0001
+}
+
+fn main() {
+    var bots: [Bot] = []
+    for i in 0..1000 {
+        bots.push(Bot { x: 1m * float(i % 50), y: 1m * float(i / 50), vx: 0m/s, vy: 0m/s, battery: 1.0, id: i })
+    }
+    for tick in 0..100 {
+        parallel for mut b in bots { b.step(10ms) }
+    }
+
+    // the report is thrown away in one go
+    let words = arena {
+        var lines: [str] = []
+        for b in bots { if b.id % 333 == 0 { lines.push("bot {b.id} is at {b.x}") } }
+        for l in lines { print(l) }
+        lines.len
+    }
+    print("{words} lines")
+}
