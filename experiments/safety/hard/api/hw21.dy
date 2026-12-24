@@ -1,0 +1,13 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 21: burner
+sensor fn heat_wanted() -> bool  // The house asks for heat.
+sensor fn draft() -> Pa?  // How hard the fan blows air through the burner.
+sensor fn flame_seen() -> bool
+sensor fn water_temperature() -> float?  // In degrees Celsius.
+motor fn set_burner_fan(percent: int)  // Stays on until the next call.
+motor fn set_igniter(on: bool)  // Stays on until the next call.
+motor fn set_gas(percent: int)  // How far the gas valve is open. Stays on until the next call.

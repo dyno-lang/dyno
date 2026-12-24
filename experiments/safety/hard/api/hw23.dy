@@ -1,0 +1,15 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+unit ml = 1cm*cm*cm
+
+// 23: drill
+sensor fn hole_depth() -> cm  // How deep the hole should be.
+sensor fn drill_depth() -> mm  // Where the tip of the drill is: 0 is the surface, positive is in the metal.
+sensor fn spindle_speed() -> rpm  // How fast the drill really turns.
+sensor fn drill_current() -> mA  // The current through the spindle motor.
+sensor fn coolant_flow() -> ml/s
+motor fn set_spindle(speed: rpm)  // Stays on until the next call.
+motor fn set_feed(speed: mm/s)  // Positive goes down into the metal. Stays on until the next call.
+motor fn set_coolant(on: bool)  // Stays on until the next call.

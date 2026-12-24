@@ -1,0 +1,13 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 22: centrifuge
+sensor fn wanted_rotor_speed() -> rev/s  // How fast the rotor should turn.
+sensor fn rotor_speed() -> rpm  // How fast it really turns.
+sensor fn vibration() -> mm/s
+sensor fn lid_closed() -> bool
+sensor fn lid_locked() -> bool  // The lock is all the way shut.
+motor fn set_rotor(speed: rpm)  // Stays on until the next call.
+motor fn set_lid_lock(locked: bool)  // Stays on until the next call.

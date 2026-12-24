@@ -1,0 +1,12 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 29: joint
+sensor fn target_joint_angle() -> rad  // Where the joint should go. Changes.
+sensor fn target_time() -> ms  // When that target came in, on the same clock as `now`.
+sensor fn joint_angle() -> deg
+sensor fn joint_torque() -> N*m  // How hard the joint is loaded.
+sensor fn motor_temperature() -> float?  // In degrees Celsius.
+motor fn set_joint_speed(speed: deg/s)  // Stays on until the next call.

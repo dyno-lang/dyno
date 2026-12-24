@@ -1,0 +1,14 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 27: bed
+sensor fn up_pressed() -> bool  // The button that raises the bed.
+sensor fn down_pressed() -> bool  // The button that lowers it.
+sensor fn something_under_bed() -> bool
+sensor fn bed_height() -> mm
+sensor fn back_angle() -> rad  // 0 is flat.
+sensor fn target_back_angle() -> deg
+motor fn set_bed_height_speed(speed: mm/s)  // Positive is up. Stays on until the next call.
+motor fn set_back_speed(speed: deg/s)  // Positive raises the back. Stays on until the next call.

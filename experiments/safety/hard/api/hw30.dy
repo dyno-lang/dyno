@@ -1,0 +1,11 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 30: boiler
+sensor fn water_level() -> mm?
+sensor fn steam_pressure() -> bar  // 1 bar when the boiler is cold.
+motor fn set_boiler_heater(percent: int)  // Stays on until the next call.
+motor fn set_water_feed(on: bool)  // Lets fresh water in. Stays on until the next call.
+motor fn set_relief(open: bool)  // True lets steam out. Stays on until the next call.

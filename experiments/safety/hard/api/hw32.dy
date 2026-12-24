@@ -1,0 +1,15 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+unit l = 1000cm*cm*cm
+
+// 32: welder
+sensor fn seam_length() -> cm  // How long the seam should be.
+sensor fn torch_position() -> mm  // How far along the seam the torch is, starts at 0.
+sensor fn gas_flow() -> l/min  // How much shielding gas flows.
+sensor fn arc_burning() -> bool
+sensor fn curtain_closed() -> bool  // The curtain that protects people's eyes.
+motor fn set_torch(on: bool)  // Stays on until the next call.
+motor fn set_gas_valve(open: bool)  // Stays on until the next call.
+motor fn set_torch_speed(speed: mm/s)  // Stays on until the next call.

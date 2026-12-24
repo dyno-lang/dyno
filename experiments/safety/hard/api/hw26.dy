@@ -1,0 +1,13 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+unit ml = 1cm*cm*cm
+
+// 26: doser
+sensor fn ph() -> float?  // The pH of the water.
+sensor fn acid_given() -> ml  // How much acid has gone in since the start.
+sensor fn stirrer_speed() -> rpm  // How fast the stirrer really turns.
+sensor fn water_depth() -> mm
+motor fn set_acid(rate: ml/s)  // Stays on until the next call.
+motor fn set_stirrer(percent: int)  // Stays on until the next call.

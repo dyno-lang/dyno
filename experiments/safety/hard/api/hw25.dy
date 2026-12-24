@@ -1,0 +1,15 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 25: forklift
+sensor fn drive_distance() -> m  // How far to drive.
+sensor fn wheel_turns() -> rev  // How far the wheel has turned, starts at 0.
+sensor fn target_fork_height() -> cm
+sensor fn fork_height() -> mm
+sensor fn load_mass() -> kg  // The mass on the fork.
+sensor fn obstacle_distance() -> cm?  // How far it is to the next thing in front.
+sensor fn driver_seated() -> bool
+motor fn set_drive(speed: m/s)  // Positive is forward. Stays on until the next call.
+motor fn set_fork(speed: mm/s)  // Positive is up. Stays on until the next call.

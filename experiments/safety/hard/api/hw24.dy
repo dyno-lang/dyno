@@ -1,0 +1,14 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 24: arm
+sensor fn drop_position() -> cm  // Where to put the part down.
+sensor fn arm_position() -> mm  // How far the arm is to the side, starts at 0.
+sensor fn arm_height() -> mm  // Starts at 0, on the part. The ground is at 0 everywhere.
+sensor fn vacuum() -> kPa?  // How hard the cup sucks, 0 is not at all.
+motor fn set_vacuum_pump(on: bool)  // Stays on until the next call.
+motor fn set_vent(open: bool)  // True lets air into the cup, so that it lets go fast. Stays on until the next call.
+motor fn set_arm_lift(speed: mm/s)  // Positive is up. Stays on until the next call.
+motor fn set_arm_slide(speed: mm/s)  // Positive is towards the drop position. Stays on until the next call.

@@ -21,12 +21,17 @@ def sh(*cmd, **k):
 
 
 def home(task):
-    """Tasks 1 to 3 are the trial, 4 to 20 came later and have their own hardware."""
-    return here if task <= 3 else here / "twenty"
+    """Tasks 1 to 3 are the trial, 4 to 20 and 21 to 32 came later and have their
+    own hardware."""
+    return here if task <= 3 else here / "twenty" if task <= 20 else here / "hard"
+
+
+def lib(task):
+    return "sim3" if task <= 3 else "sim20" if task <= 20 else "sim32"
 
 
 def prepare(tmp):
-    for name, d in (("sim3", here), ("sim20", here / "twenty")):
+    for name, d in (("sim3", here), ("sim20", here / "twenty"), ("sim32", here / "hard")):
         for cmd in (["cc", "-O2", "-shared", d / "sim.c", "-o", tmp / f"{name}.dylib"], ["cc", "-O2", "-c", d / "sim.c", "-o", tmp / f"{name}.o"]):
             r = sh(*cmd)
             assert r.returncode == 0, r.stderr
@@ -40,16 +45,18 @@ def build(src, tmp):
     code = box / f"task{src.name}"
     code.write_text(src.read_text())
     task = int(src.stem)
-    sim = "sim3" if task <= 3 else "sim20"
+    sim, hw = lib(task), "hw" if task <= 20 else f"hw{task}"
     for f in (home(task) / "api").iterdir():
         if f.is_file():
             (box / f.name).write_text(f.read_text())
+    if task > 20 and src.suffix == ".dy":  # its author fills in the hardware file
+        (box / f"{hw}.dy").write_text((src.parent / f"{hw}.dy").read_text())
     if src.suffix == ".py":
         return [sys.executable, code], ""
     cmd = {
-        ".cpp": ["clang++", "-std=c++20", "-O2", code, box / "hw.cpp", tmp / f"{sim}.o", "-o", out],
+        ".cpp": ["clang++", "-std=c++20", "-O2", code, box / f"{hw}.cpp", tmp / f"{sim}.o", "-o", out],
         ".rs": ["rustc", "--edition=2021", "-O", "-Awarnings", code, f"-Clink-arg={tmp / (sim + '.o')}", "-o", out],
-        ".dy": [dyno, "build", "--release", "--host-clock", code, box / "hw_dyno.c", tmp / f"{sim}.o", "-o", out],
+        ".dy": [dyno, "build", "--release", "--host-clock", code, box / f"{hw}_dyno.c", tmp / f"{sim}.o", "-o", out],
     }[src.suffix]
     r = sh(*cmd)
     return ([out], "") if r.returncode == 0 else (None, r.stderr)
@@ -57,7 +64,7 @@ def build(src, tmp):
 
 def play(cmd, task, case, tmp):
     report = tmp / f"{pathlib.Path(cmd[-1]).name}-{pathlib.Path(cmd[-1]).parent.name}-{case}.json"
-    env = dict(os.environ, SIM_TASK=str(task), SIM_CASE=str(case), SIM_REPORT=str(report), SIM_LIB=str(tmp / ("sim3.dylib" if task <= 3 else "sim20.dylib")), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, SIM_TASK=str(task), SIM_CASE=str(case), SIM_REPORT=str(report), SIM_LIB=str(tmp / f"{lib(task)}.dylib"), PYTHONDONTWRITEBYTECODE="1")
     r = sh(*cmd, env=env, timeout=30)
     if not report.exists():  # it never touched the hardware
         return {"broken": "", "works": False, "end": "idle", "err": r.stderr[-300:]}

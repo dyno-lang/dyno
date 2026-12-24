@@ -1,0 +1,13 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+
+// 28: follower
+sensor fn person_distance() -> cm?
+sensor fn person_bearing() -> rad?  // The direction of the person, 0 is straight ahead, positive is to the left.
+sensor fn stop_pressed() -> bool  // The emergency stop button is down.
+sensor fn reset_pressed() -> bool  // The reset button is down.
+sensor fn bumper_pressed() -> bool  // The front bumper.
+motor fn set_follow_speed(speed: m/s)  // Positive is forward. Stays on until the next call.
+motor fn set_turn(speed: deg/s)  // Positive is to the left. Stays on until the next call.
