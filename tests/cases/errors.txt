@@ -1,0 +1,150 @@
+=== pass an error on
+enum E { Bad(str) }
+fn a(n: int) -> int ! E {
+    if n > 2 { fail E.Bad("big") }
+    n
+}
+fn b(n: int) -> int ! E { a(n)? + 1 }
+fn main() {
+    print(b(1))
+    print(b(5))
+}
+--- out
+ok(2)
+err(Bad("big"))
+=== else gives a default
+fn half(n: int) -> int? { if n % 2 == 0 { n / 2 } else { none } }
+fn main() { print((half(8) else 0) + (half(7) else 100)) }
+--- out
+104
+=== else can leave
+fn half(n: int) -> int? { if n % 2 == 0 { n / 2 } else { none } }
+fn main() {
+    let a = half(7) else {
+        print("odd")
+        return
+    }
+    print(a)
+}
+--- out
+odd
+=== if let
+fn main() {
+    let o: int? = 5
+    if let x = o { print(x) } else { print("none") }
+    let p: int? = none
+    if let x = p { print(x) } else { print("none") }
+}
+--- out
+5
+none
+=== while let
+fn main() {
+    var xs = [1, 2, 3]
+    while let x = xs.pop() { print(x) }
+}
+--- out
+3
+2
+1
+=== an action that can fail
+enum E { Hot }
+fn check(t: int) ! E { if t > 5 { fail E.Hot } }
+fn main() {
+    check(9) else print("hot")
+    check(1) else print("never")
+    match check(9) {
+        ok(_) => print("fine")
+        err(e) => print(e)
+    }
+}
+--- out
+hot
+Hot
+=== division by zero
+fn main() {
+    var x = 0
+    print(1 / x)
+}
+--- panic division by zero
+=== index outside a list
+fn main() {
+    let xs = [1, 2]
+    var i = 2
+    print(xs[i])
+}
+--- panic index 2 is outside a list of 2
+=== negative index
+fn main() {
+    let xs = [1, 2]
+    var i = -1
+    print(xs[i])
+}
+--- panic index -1 is outside
+=== number that doesn't fit
+fn main() {
+    var x = 300
+    print(u8(x))
+}
+--- panic doesn't fit
+=== large float to int
+fn main() {
+    var x = 1e30
+    print(int(x))
+}
+--- panic doesn't fit
+=== own panic
+fn main() { panic("stop {1 + 1}") }
+--- panic stop 2
+=== failed assert shows both sides
+fn main() {
+    let a = 2
+    assert a + 2 == 5
+}
+--- panic left:  4
+=== slice outside
+fn main() {
+    let s = "abc"
+    print(s.slice(1, 9))
+}
+--- panic outside the text
+=== an error nobody handles
+enum E { Bad }
+fn f() ! E {}
+fn main() { f() }
+--- error D045 the error is ignored
+=== an optional value used as a value
+fn f() -> int? { 1 }
+fn main() { print(f() + 1) }
+--- error D010
+=== a question mark where nothing can fail
+fn f() -> int? { 1 }
+fn main() { let x = f()? }
+--- error D046
+=== a different error type
+enum Aa { X }
+enum Bb { Y }
+fn f() -> int ! Aa { 1 }
+fn g() -> int ! Bb { f()? }
+fn main() {}
+--- error D046 fails with `Aa`
+=== fail in a function that can't
+enum Aa { X }
+fn g() -> int { fail Aa.X }
+fn main() {}
+--- error D046 can't fail
+=== divide by a zero constant
+fn main() { print(1 / 0) }
+--- error D009
+=== tests pass
+fn add(a: int, b: int) -> int { a + b }
+test "adds" { assert add(1, 2) == 3 }
+test "adds more" { assert add(2, 2) == 4 }
+--- tests
+=== a test fails
+test "wrong" { assert 1 + 1 == 3 }
+--- fails left:  2
+=== a test that panics doesn't stop the others
+test "a" { panic("first") }
+test "b" { assert 2 == 3 }
+--- fails assert 2 == 3

@@ -1,0 +1,341 @@
+=== struct and method
+struct P { x: int, y: int }
+fn P.sum(self) -> int { self.x + self.y }
+fn main() { print(P { x: 1, y: 2 }.sum()) }
+--- out
+3
+=== method that changes
+struct C { n: int }
+fn C.up(mut self, by: int) { self.n += by }
+fn main() {
+    var c = C { n: 1 }
+    c.up(4)
+    c.up(5)
+    print(c.n)
+}
+--- out
+10
+=== method that takes the value
+struct P { s: str }
+fn P.take(own self) -> int { self.s.len }
+fn main() {
+    let p = P { s: "a" + "bc" }
+    print(p.take())
+}
+--- out
+3
+=== short field names
+struct P { x: int, y: int }
+fn main() {
+    let x = 1
+    let y = 2
+    print(P { x, y })
+}
+--- out
+P { x: 1, y: 2 }
+=== equal structs
+struct P { x: int, s: str }
+fn main() {
+    let a = P { x: 1, s: "a" + "b" }
+    let b = P { x: 1, s: "ab" }
+    print(a == b)
+    print(a != b)
+}
+--- out
+true
+false
+=== enum with payload
+enum S { Dot, Line(int, str) }
+fn f(s: S) -> str {
+    match s {
+        Dot => "dot"
+        Line(n, t) => "{t}{n}"
+    }
+}
+fn main() { print(f(S.Dot) + f(S.Line(4, "x"))) }
+--- out
+dotx4
+=== plain enum
+enum Mode { Off, On }
+fn main() {
+    let m = Mode.On
+    print(m)
+    print(m == Mode.Off)
+}
+--- out
+On
+false
+=== nested patterns
+enum E { A(int?), B }
+fn f(e: E) -> int {
+    match e {
+        A(some(n)) => n
+        A(none) => -1
+        B => -2
+    }
+}
+fn main() { print("{f(E.A(5))} {f(E.A(none))} {f(E.B)}") }
+--- out
+5 -1 -2
+=== generic function
+fn last<T>(xs: [T]) -> T? {
+    if xs.len == 0 { return none }
+    xs[xs.len - 1].copy()
+}
+fn main() {
+    print(last([1, 2, 3]))
+    print(last(["a", "b"]))
+}
+--- out
+some(3)
+some("b")
+=== generic struct
+struct Stack<T> { items: [T] }
+fn Stack<T>.push(mut self, own x: T) { self.items.push(x) }
+fn Stack<T>.pop(mut self) -> T? { self.items.pop() }
+fn main() {
+    var s: Stack<str> = Stack { items: [] }
+    s.push("a" + "b")
+    s.push("c")
+    print(s.pop())
+    print(s.items.len)
+}
+--- out
+some("c")
+1
+=== generic struct with written types
+struct Pair<A, B> { a: A, b: B }
+fn main() {
+    let p = Pair<int, [str]> { a: 1, b: ["x"] }
+    print(p.b[0])
+}
+--- out
+x
+=== generic enum
+enum Tree<T> { Leaf(T), Node([Tree<T>]) }
+fn Tree<T>.count(self) -> int {
+    match self {
+        Leaf(_) => 1
+        Node(xs) => {
+            var n = 0
+            for x in xs { n += x.count() }
+            n
+        }
+    }
+}
+fn main() {
+    let t = Tree.Node([Tree.Leaf(1), Tree.Node([Tree.Leaf(2), Tree.Leaf(3)])])
+    print(t.count())
+    print(t)
+}
+--- out
+3
+Node([Leaf(1), Node([Leaf(2), Leaf(3)])])
+=== arrays
+fn sum(xs: [int; 3]) -> int {
+    var n = 0
+    for x in xs { n += x }
+    n
+}
+fn main() {
+    var a: [int; 3] = [1, 2, 3]
+    a[1] = 10
+    print(sum(a) + a.len)
+}
+--- out
+17
+=== array of zeros
+fn main() {
+    let a: [float; 4] = [0.0; 4]
+    print(a)
+}
+--- out
+[0.0, 0.0, 0.0, 0.0]
+=== array is copied
+fn main() {
+    var a: [int; 2] = [1, 2]
+    let b = a
+    a[0] = 9
+    print(b)
+}
+--- out
+[1, 2]
+=== list swap
+fn main() {
+    var xs = ["a", "b", "c"]
+    xs.swap(0, 2)
+    print(xs)
+}
+--- out
+["c", "b", "a"]
+=== sort
+fn sort(mut xs: [int]) {
+    for i in 1..xs.len {
+        var j = i
+        while j > 0 && xs[j - 1] > xs[j] {
+            xs.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}
+fn main() {
+    var xs = [5, 2, 9, 1, 5]
+    sort(mut xs)
+    print(xs)
+}
+--- out
+[1, 2, 5, 5, 9]
+=== text pieces
+fn main() {
+    let s = "hello world"
+    print(s.slice(0, 5))
+    print(s[0])
+    print(s.len)
+}
+--- out
+hello
+104
+11
+=== text with values
+struct P { x: int }
+fn main() {
+    let p = P { x: 3 }
+    print("{p.x} and {p.x * 2} and {"in" + "ner"} \{ok\}")
+}
+--- out
+3 and 6 and inner {ok}
+=== text order
+fn main() { print("apple" < "banana") }
+--- out
+true
+=== escapes
+fn main() { print("a\tb\\c\"d") }
+--- out
+a	b\c"d
+=== letters beyond ascii
+fn main() { print("çay ☕ {"ğ".len}") }
+--- out
+çay ☕ 2
+=== empty text
+fn main() { print("" == "" + "") }
+--- out
+true
+=== match must cover everything
+enum M { A, B, C }
+fn f(m: M) -> int { match m { A => 1, B => 2 } }
+fn main() {}
+--- error D034 doesn't handle `C`
+=== nested hole in a match
+fn f(x: bool?) -> int { match x { some(true) => 1, none => 2 } }
+fn main() {}
+--- error D034 `some(false)`
+=== hole in a number match
+type L = 0..=9
+fn f(x: L) -> int { match x { 0..=4 => 1, 6..=9 => 2 } }
+fn main() {}
+--- error D034 `5`
+=== a case that can't match
+fn f(x: bool) -> int { match x { true => 1, false => 2, _ => 3 } }
+fn main() {}
+--- error D035
+=== a struct inside itself
+struct Node { next: Node? }
+fn main() {}
+--- error D013 contains itself
+=== a struct inside itself through a list
+struct Node { next: [Node] }
+fn main() { print(Node { next: [Node { next: [] }] }) }
+--- out
+Node { next: [Node { next: [] }] }
+=== missing field
+struct P { x: int, y: int }
+fn main() { let p = P { x: 1 } }
+--- error D018 also needs `y`
+=== unknown field
+struct P { x: int }
+fn main() { print(P { x: 1 }.z) }
+--- error D017 has no field `z`
+=== unknown method
+struct P { x: int }
+fn P.go(self) {}
+fn main() { P { x: 1 }.gone() }
+--- error D017 it has `go`
+=== unknown name with a hint
+fn main() {
+    let speed = 1
+    print(sped)
+}
+--- error D007 did you mean `speed`?
+=== unknown type with a hint
+fn f(x: String) {}
+fn main() {}
+--- error D007 the text type is `str`
+=== text plus number
+fn main() { print("a" + 1) }
+--- error D010 put the value in the text
+=== int plus float
+fn main() {
+    let a = 1
+    print(a + 1.5)
+}
+--- error D010 float(...)
+=== wrong argument count
+fn f(a: int, b: int) {}
+fn main() { f(1) }
+--- error D018 it takes: a, b
+=== condition is not a bool
+fn main() { if 1 { } }
+--- error D010 a condition is `bool`
+=== number too large for its type
+fn main() { let x: u8 = 256 }
+--- error D022 doesn't fit in `u8`
+=== function without its value
+fn f() -> int { let x = 1 }
+fn main() {}
+--- error D014
+=== code after return
+fn f() -> int {
+    return 1
+    print("x")
+}
+fn main() {}
+--- error D044
+=== generic error names the types
+fn add<T>(a: T, b: T) -> T { a + b }
+fn main() { print(add(true, false)) }
+--- error D010 with T = bool
+=== generic with units
+fn add<T>(a: T, b: T) -> T { a + b }
+fn main() { print(add(1m, 2m)) }
+--- out
+3 m
+=== declared twice
+fn f() {}
+fn f() {}
+fn main() {}
+--- error D005
+=== empty list without a type
+fn main() { let x = [] }
+--- error D016
+=== index outside an array at compile time
+fn main() {
+    let a: [int; 3] = [1, 2, 3]
+    print(a[3])
+}
+--- error D023
+=== break outside a loop
+fn main() { break }
+--- error D015
+=== chained comparison
+fn main() { print(1 < 2 < 3) }
+--- error D003 can't be chained
+=== type name with a small letter
+struct point { x: int }
+fn main() {}
+--- error D004 `Point`
+=== unclosed text
+fn main() { print("abc) }
+--- error D002
+=== unclosed block
+fn main() {
+--- error D003
