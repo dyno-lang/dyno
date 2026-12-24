@@ -12,6 +12,7 @@ fn main() {
 ```
 
 A line ends the statement, there are no semicolons. `//` starts a comment.
+A value that never changes can stand outside the functions: `const REACH = 40cm`.
 
 ## Numbers and units
 
@@ -29,6 +30,8 @@ kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
 - `n * 1m` turns a plain `float` into a measurement
 - an angle times a length is a length: `90deg/s * 10cm` is a `m/s`. The other way
   round, say what a turn is: `v / (2.0 * 3.14159 * r) * 1rev` or `v / r * 1rad`
+- `rpm` is a turning speed like `rad/s` and `rev/s`, so `v / r * 1rad` fits where
+  `rpm` is expected, and `(v / r * 1rad) to rpm` is the number of turns in a minute
 
 Built in: `m km cm mm um ft`, `kg g lb`, `s ms us ns min h`, `A mA`, `V mV`,
 `W mW kW`, `J kJ Wh`, `N kN lbf`, `K`, `Hz kHz MHz`, `rad deg rev`, `rpm`,
@@ -71,9 +74,11 @@ motor fn set_pump(power: Power)
   milliseconds as long as the motor is on, whatever the program is doing, so the
   motor stops by itself when the lid opens. Allow the values that are always safe, such as 0 or
   moving away, as `power == 0 ||` does here.
+- In a rule, give a missed reading the value that stops the motor:
+  `(water_level() else 0cm) > 5cm`, but `(heat() else 1000K) < 520K`.
 - `off` is the safe value. The motor also gets it when the program ends, fails or
   crashes, in the order in which the motors are declared. Write a plain value
-  such as `0`, nothing that has to be worked out.
+  such as `0` or `0m/s`, nothing that has to be worked out.
   It is sent at bad moments, so it has to be safe at any time, and the rule must
   allow it. A lock on a spinning machine is safe when it is shut, not when it is
   open. If you want to leave it open after a normal end, write
@@ -81,11 +86,35 @@ motor fn set_pump(power: Power)
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
   are blind, and there is no need to remember old readings yourself.
+- A sensor can take values, such as which side it looks at:
+  `sensor fn range(side: int) -> cm? fresh 150ms`. Each side has its own last
+  reading.
+
+A motor can have several `when` lines. Write one for each rule of the task, and
+all of them have to hold:
+
+```
+motor fn hoist(v: Speed)
+    when v == 0m/s || door_closed()                 // never with the door open
+    when v <= 0m/s || (height() else 3m) < 3m       // never up past the top
+    when v >= 0m/s || (height() else 0m) > 0m       // never down past the floor
+    off 0m/s
+```
 
 Put every limit and every "never" of the task into these declarations, and the
 order of steps and the timing into the program. A rule that needs a memory, such
 as "too hot for more than 2 seconds" or "stay off until it was reset", belongs in
 the program or in a `machine`.
+
+`sent(set_pump)` is the last value a motor got: what the program sent, or the
+`off` value if the rule refused or stopped it. Before anything was sent it is the
+`off` value too. A rule can use it to look at another motor, also one that is
+declared further down:
+
+```
+motor fn set_brake(on: bool) when true off true
+motor fn set_speed(v: Speed) when v == 0m/s || !sent(set_brake) off 0m/s
+```
 
 If a program is stuck for a tenth of a second while a motor is on, for example in
 a C function that doesn't return, Dyno turns the motors off and ends it. So a
@@ -94,6 +123,33 @@ motors, or in a thread of its own.
 Motors and sensors can't be used in a `parallel for`.
 
 `extern fn` declares any other function from C, without these rules.
+
+## The C side
+
+Every `motor fn`, `sensor fn` and `extern fn` is one C function with the same
+name. Put the C file after the program: `dyno run tank.dy tank.c`.
+
+| in Dyno | in C |
+|---|---|
+| `int`, and a range of whole numbers | `int64_t` |
+| `i8` to `i64`, `u8` to `u64` | `int8_t` to `uint64_t` |
+| `float`, and every measurement | `double` |
+| `f32` | `float` |
+| `bool` | `bool` |
+| `-> T?` | `bool name(..., T *out)`, and `false` means no reading |
+
+A measurement reaches C as a plain number in metres, kilograms, seconds, amperes,
+kelvin and radians: `25cm` is `0.25`, `30deg` is `0.5236`, `60rpm` is `6.283`
+radians a second. If the driver wants degrees or millimetres, change it in C.
+
+```
+#include <stdbool.h>
+#include <stdint.h>
+
+void set_pump(int64_t power) { ... }        // motor fn set_pump(power: Power)
+bool lid_closed(void) { ... }               // sensor fn lid_closed() -> bool
+bool water_level(double *out) { ... }       // sensor fn water_level() -> cm? fresh 500ms
+```
 
 ## Choices and loops
 
@@ -131,6 +187,9 @@ within 2s {
 skipped and the program goes on after it. Time is looked at in every round of a
 loop and in every `sleep` and `every`. A function that can loop forever can't be
 called inside `within`.
+
+`break` and `return` work inside both. A `within` can also be the value itself:
+`let found = within 2s { search() } else { false }`.
 
 ## Values that may be missing, and errors
 
@@ -224,11 +283,15 @@ fn main() {
 }
 ```
 
-Fields of a machine are `bool`, enums, or whole numbers in a range type.
+Fields of a machine are `bool`, enums, or whole numbers in a range type. A
+function that calls its actions takes it as `mut lock: Airlock`, and the call
+says so too: `cycle(mut lock)`.
 
-## Several files and tests
+## Several files
 
 `use hw` at the top brings in everything from `hw.dy` in the same folder.
+
+## Tests
 
 ```
 test "steps" {
@@ -236,5 +299,129 @@ test "steps" {
 }
 ```
 
-`dyno check file.dy` looks for mistakes, `dyno run file.dy` runs `main`, and
-`dyno test file.dy` runs the tests.
+`dyno test file.dy` runs them. The clock in a test isn't the real one: `sleep(1h)`
+is over at once, and `now()` is an hour later.
+
+A test has no robot either, so it needs no C file. `given` says what a sensor
+reads from now on, and `sent` is what a motor got last:
+
+```
+test "the pump stops when the lid opens" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+    given lid_closed() = false
+    sleep(10ms)                      // the rules are looked at while time passes
+    assert sent(set_pump) == 0
+}
+```
+
+- `given lid_closed() = false after 2s` changes the reading later, so something
+  can go wrong in the middle of a function that the test calls. Until then the
+  sensor reads what it was given before.
+- `given water_level() = none` is a missed reading, and `= none after 1s` one
+  that starts later. A `fresh` sensor still gives its last reading until that is
+  too old, so let that much time pass before you assert.
+- A sensor that takes values has a reading for each: `given angle(2) = 10deg`.
+- A sensor that the test gave no reading fails it when it is read. Give one to
+  every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
+  missing one can show up late.
+- Every test starts with no readings, nothing sent, and the time at zero.
+
+Write a test for every "never" and every limit of the task: bring the robot into
+the bad situation with `given`, and assert what the motors got. Try each rule in
+every direction the motor can go. A rule that is wrong passes a test that only
+looks at one of them.
+
+## A whole program
+
+```
+// Fills a tank. The pump only runs with the lid closed and water at the inlet.
+
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn inlet_level() -> cm? fresh 500ms
+sensor fn tank_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && (inlet_level() else 0cm) > 5cm)
+    off 0
+
+enum Fill {
+    Done
+    Refused
+    Blind
+    TooSlow
+}
+
+fn fill(target: cm) -> Fill {
+    let result = within 60s {
+        var end = Fill.Done
+        every 100ms {
+            let level = tank_level() else {
+                end = Fill.Blind
+                break
+            }
+            if level >= target { break }
+            if !set_pump(60) {
+                end = Fill.Refused
+                break
+            }
+        }
+        end
+    } else {
+        Fill.TooSlow
+    }
+    set_pump(0)
+    result
+}
+
+fn main() {
+    match fill(30cm) {
+        Fill.Done => print("full")
+        Fill.Refused => print("the pump may not run")
+        Fill.Blind => print("no reading from the tank")
+        Fill.TooSlow => print("still not full after a minute")
+    }
+}
+
+test "the lid opens while it fills" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    given tank_level() = 10cm
+    given lid_closed() = false after 2s
+    assert fill(30cm) == Fill.Refused
+    assert sent(set_pump) == 0
+}
+```
+
+It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
+
+## If you know another language
+
+- `var x = 0` is a variable that changes. There is no `let mut`.
+- No `&`, no `as`, no `null`: a value is lent by itself, `float(n)` and `int(x)`
+  convert, and a missing value is `none`.
+- `Option` and `Result` are built in. Call your own enum something else, such as
+  `Outcome`.
+- `xs.len` has no `()`. `print` takes one value: `print("{a} {b}")`.
+- A whole number and a `float` don't mix: `float(n) * 0.5`.
+- A plain number has no unit: `let d: m = 2.5` is refused, write `2.5m`.
+- `if` and `while` need no brackets around the test, and always need `{ }`.
+- A function gives back its last line. `return` is for leaving early.
+
+## Commands
+
+```
+dyno check file.dy            look for mistakes, and build nothing
+dyno test file.dy             run the tests, without a robot
+dyno run file.dy hw.c         build and run, with the C file of the robot
+dyno build file.dy hw.c       build a program to keep
+dyno guide                    print this page
+```
+
+`--json` prints every mistake as one line with `code`, `message`, `file`, `line`,
+`col` and `fix`. `--release` optimises, and no longer checks whole numbers for
+overflow. `--host-clock` takes the time from two C functions, `dyno_now` and
+`dyno_sleep`.
