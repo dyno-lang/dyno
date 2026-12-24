@@ -13,6 +13,17 @@ struct Drop {
     ty: Ty,
     /// Set for variables that are given away on some path.
     flag: Option<String>,
+    /// Something else to do here instead of freeing a value.
+    code: Option<String>,
+}
+
+/// An item of a list that keeps its fields in columns. It has no address.
+#[derive(Clone)]
+struct Cell {
+    list: Ty,
+    p: String,
+    cap: String,
+    i: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -40,6 +51,18 @@ pub struct Gen<'a> {
     ret: Ty,
     scopes: Vec<Scope>,
     n: usize,
+    /// Loop variables that stand for an item in columns.
+    cells: HashMap<usize, Cell>,
+    /// Bodies of parallel loops, which become functions of their own.
+    extra: String,
+    loops: usize,
+    release: bool,
+    /// Variables that a call changes, so their address is needed.
+    lent: HashSet<usize>,
+    /// What is known about whole numbers that never change after they are set.
+    known: HashMap<usize, (i128, i128)>,
+    /// The fields a function uses of a parameter, if it doesn't use all.
+    touched: HashMap<(usize, usize), Option<HashSet<String>>>,
 }
 
 macro_rules! ln {
@@ -94,7 +117,7 @@ fn pure(e: &TE) -> bool {
         E::Field(a, _) | E::Neg(a) | E::Not(a) | E::Cast(a) | E::Retag(a) => pure(a),
         E::Index(a, b) => pure(a) && pure(b),
         E::Bin(_, a, b) => e.ty != Ty::Str && pure(a) && pure(b),
-        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "slice" | "check") && v.iter().all(pure),
+        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "reserve" | "slice" | "check") && v.iter().all(pure),
         _ => false,
     }
 }
@@ -111,7 +134,8 @@ fn c_name(i: usize, f: &FnInst) -> String {
     format!("f{i}_{}", if f.test { "test".into() } else { f.name.replace('.', "_") })
 }
 
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool) -> String {
+/// Gives the settings that go above the runtime, and the program itself.
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> (&'static str, String) {
     let mut g = Gen {
         ck,
         src,
@@ -125,16 +149,24 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool) -> String {
         ret: Ty::Unit,
         scopes: vec![],
         n: 0,
+        cells: HashMap::new(),
+        extra: String::new(),
+        loops: 0,
+        release,
+        lent: HashSet::new(),
+        known: HashMap::new(),
+        touched: HashMap::new(),
     };
     let insts = std::mem::take(&mut g.ck.insts);
     g.fnames = insts.iter().enumerate().map(|(i, f)| c_name(i, f)).collect();
+    g.find_touched(&insts);
     let mut protos = String::new();
     let mut code = String::new();
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
         writeln!(protos, "{sig};").unwrap();
         g.func(f);
-        writeln!(code, "{sig} {{\n{}}}\n", std::mem::take(&mut g.out)).unwrap();
+        writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
     }
     let mut end = String::new();
     if tests {
@@ -161,7 +193,8 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool) -> String {
     let helpers = g.helpers();
     let types = g.types();
     g.ck.insts = insts;
-    format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1)
+    let parallel = if g.loops > 0 { "#define DY_PARALLEL\n" } else { "" };
+    (parallel, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1))
 }
 
 impl Gen<'_> {
@@ -220,6 +253,13 @@ impl Gen<'_> {
         }
         let n = self.cty(t);
         let body = match t {
+            Ty::List(x) if self.ck.columns(x) => {
+                for (f, x, at) in self.layout(t).0 {
+                    let c = self.cty(&x);
+                    writeln!(defs, "#define {n}_{f}(p, cap) (({c} *)((p) + (cap) * (int64_t)({at})))").unwrap();
+                }
+                "char *p; int64_t len, cap;".into()
+            }
             Ty::List(x) => format!("{} *p; int64_t len, cap;", self.cty(x)),
             Ty::Array(x, k) => {
                 self.define(x, done, defs);
@@ -253,6 +293,221 @@ impl Gen<'_> {
 
     fn drops(&mut self, t: &Ty) -> bool {
         self.ck.needs_drop(t)
+    }
+
+    // ---- lists in columns ----
+
+    fn in_columns(&self, t: &Ty) -> bool {
+        matches!(t, Ty::List(x) if self.ck.columns(x))
+    }
+
+    fn align(&mut self, t: &Ty) -> u64 {
+        match t {
+            Ty::Int(k) => k.bits as u64 / 8,
+            Ty::F32 => 4,
+            Ty::Bool | Ty::Unit | Ty::Never => 1,
+            Ty::Array(x, _) => self.align(x),
+            Ty::Range(n) => {
+                let b = self.ck.ranges[&**n].base.clone();
+                self.align(&b)
+            }
+            Ty::Named(..) => {
+                let vs = self.ck.variants(t).unwrap_or_default();
+                let tag = if vs.is_empty() { 1 } else { 4 };
+                let mut parts: Vec<Ty> = vs.into_iter().flat_map(|v| v.1).collect();
+                parts.extend(self.ck.fields(t).unwrap_or_default().into_iter().map(|f| f.1));
+                parts.iter().map(|x| self.align(x)).fold(tag, u64::max)
+            }
+            _ => 8,
+        }
+    }
+
+    /// Where each column starts, in bytes per item of capacity, and the size of
+    /// a whole row. Wide fields come first, so every column is aligned.
+    fn layout(&mut self, list: &Ty) -> (Vec<(String, Ty, String)>, String) {
+        let Ty::List(x) = list else { unreachable!() };
+        let mut fs = self.ck.fields(x).unwrap_or_default();
+        fs.sort_by_key(|f| std::cmp::Reverse(self.align(&f.1)));
+        let mut at = String::from("0");
+        let mut out = vec![];
+        for (f, t) in fs {
+            let c = self.cty(&t);
+            out.push((f, t, at.clone()));
+            write!(at, " + sizeof({c})").unwrap();
+        }
+        (out, format!("(int64_t)({at})"))
+    }
+
+    /// The size of one item in a list.
+    fn item_size(&mut self, list: &Ty) -> String {
+        match list {
+            Ty::List(x) if !self.ck.columns(x) => format!("sizeof({})", self.cty(x)),
+            _ => self.layout(list).1,
+        }
+    }
+
+    /// Reads item `i` of the list `c`.
+    fn item(&mut self, list: &Ty, c: &str, i: &str) -> String {
+        if !self.in_columns(list) {
+            return format!("{c}.p[{i}]");
+        }
+        format!("{}({c}.p, {c}.cap, {i})", self.ask("get", list))
+    }
+
+    fn set_item(&mut self, list: &Ty, c: &str, i: &str, v: &str) -> String {
+        if !self.in_columns(list) {
+            return format!("{c}.p[{i}] = {v};");
+        }
+        format!("{}({c}.p, {c}.cap, {i}, {v});", self.ask("set", list))
+    }
+
+    fn grow(&mut self, list: &Ty, q: &str, n: &str) -> String {
+        if self.in_columns(list) {
+            return format!("{}({q}->p, {q}->cap, {n})", self.ask("grow", list));
+        }
+        format!("dy_grow({q}->p, {q}->cap, {n}, sizeof(*{q}->p))")
+    }
+
+    fn cell(&mut self, e: &TE) -> Option<Cell> {
+        match &e.kind {
+            E::Var(v) => self.cells.get(v).cloned(),
+            E::Index(l, i) if self.in_columns(&l.ty) => {
+                let c = self.val(l);
+                let i2 = self.val(i);
+                let loc = self.loc(i.span);
+                Some(Cell { list: l.ty.clone(), p: format!("{c}.p"), cap: format!("{c}.cap"), i: format!("dy_ix({i2}, {c}.len, {loc})") })
+            }
+            _ => None,
+        }
+    }
+
+    fn cell_field(&mut self, c: &Cell, f: &str) -> String {
+        format!("{}_{f}({}, {})[{}]", self.cty(&c.list), c.p, c.cap, c.i)
+    }
+
+    /// Copies an item, or the given fields of it, into a variable.
+    fn gather(&mut self, c: &Cell, only: Option<&HashSet<String>>) -> String {
+        let Ty::List(x) = &c.list else { unreachable!() };
+        let t = self.blank(x);
+        for (f, _, _) in self.layout(&c.list).0 {
+            if only.map_or(true, |o| o.contains(&f)) {
+                let from = self.cell_field(c, &f);
+                ln!(self, "{t}.f_{f} = {from};");
+            }
+        }
+        t
+    }
+
+    fn scatter(&mut self, c: &Cell, v: &str, only: Option<&HashSet<String>>) {
+        for (f, _, _) in self.layout(&c.list).0 {
+            if only.map_or(true, |o| o.contains(&f)) {
+                let to = self.cell_field(c, &f);
+                ln!(self, "{to} = {v}.f_{f};");
+            }
+        }
+    }
+
+    /// The smallest and largest value a whole number can have here.
+    fn limits(&self, e: &TE) -> Option<(i128, i128)> {
+        let k = match &e.ty {
+            Ty::Int(k) => *k,
+            Ty::Range(n) => match (self.ck.ranges[&**n].lo, self.ck.ranges[&**n].hi) {
+                (Const::I(a), Const::I(b)) => return Some((a, b)),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let whole = Some((k.min(), k.max()));
+        let r = match &e.kind {
+            E::Int(n) => (*n, *n),
+            E::Var(v) => return self.known.get(v).copied().or(whole),
+            E::Retag(x) => return self.limits(x),
+            E::Prim("len", _) => (0, k.max()),
+            E::Bin(op, a, b) => {
+                let ((a, b), (c, d)) = (self.limits(a)?, self.limits(b)?);
+                match *op {
+                    "+" => (a + c, b + d),
+                    "-" => (a - d, b - c),
+                    "*" => {
+                        let v = [a.checked_mul(c)?, a.checked_mul(d)?, b.checked_mul(c)?, b.checked_mul(d)?];
+                        (*v.iter().min().unwrap(), *v.iter().max().unwrap())
+                    }
+                    "/" if c > 0 && a >= 0 => (a / d, b / c),
+                    "%" if c > 0 && a >= 0 => (0, b.min(d - 1)),
+                    _ => return whole,
+                }
+            }
+            _ => return whole,
+        };
+        // a result that doesn't fit could wrap around to anything
+        if r.0 >= k.min() && r.1 <= k.max() { Some(r) } else { whole }
+    }
+
+    /// Can this sum never leave its type?
+    fn fits(&self, op: &str, t: &Ty, a: &TE, b: &TE) -> bool {
+        let (Ty::Int(k), Some((a, b)), Some((c, d))) = (t, self.limits(a), self.limits(b)) else { return false };
+        let (lo, hi) = match op {
+            "+" => (a + c, b + d),
+            "-" => (a - d, b - c),
+            _ => return false,
+        };
+        lo >= k.min() && hi <= k.max()
+    }
+
+    fn fixed(&mut self, mut c: Cell) -> Cell {
+        c.i = self.temp(&Ty::Int(INT), &c.i);
+        c
+    }
+
+    /// Finds out which fields a function needs of the items it is given, so
+    /// that a call doesn't have to visit the other columns.
+    fn find_touched(&mut self, insts: &[FnInst]) {
+        for (i, f) in insts.iter().enumerate() {
+            for (k, (v, m)) in f.params.iter().enumerate() {
+                if self.ck.columns(&f.vars[*v].ty) && *m != Mode::Own {
+                    self.touched.insert((i, k), Some(HashSet::new()));
+                }
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (i, k) in self.touched.keys().cloned().collect::<Vec<_>>() {
+                let p = insts[i].params[k].0;
+                let mut now = Some(HashSet::new());
+                let mut passed: Vec<*const TE> = vec![];
+                visit(&insts[i].body, &mut |e| {
+                    match &e.kind {
+                        E::Field(b, f) if matches!(b.kind, E::Var(v) if v == p) => {
+                            if let Some(s) = &mut now {
+                                s.insert(f.clone());
+                            }
+                            return false;
+                        }
+                        E::Call(j, args) => {
+                            for (n, (_, a)) in args.iter().enumerate() {
+                                if matches!(a.kind, E::Var(v) if v == p) {
+                                    passed.push(a);
+                                    match (self.touched.get(&(*j, n)), &mut now) {
+                                        (Some(Some(more)), Some(s)) => s.extend(more.iter().cloned()),
+                                        _ => now = None,
+                                    }
+                                }
+                            }
+                        }
+                        E::Var(v) | E::Move(v) if *v == p && !passed.contains(&(e as *const TE)) => now = None,
+                        _ => {}
+                    }
+                    true
+                });
+                if self.touched[&(i, k)] != now {
+                    self.touched.insert((i, k), now);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
     }
 
     // ---- helpers for whole values ----
@@ -326,12 +581,42 @@ impl Gen<'_> {
                 "drop" => (format!("static void drop_{n}({n} *v)"), self.drop_body(&t)),
                 "copy" => (format!("static {n} copy_{n}(const {n} *v)"), self.copy_body(&t, &n)),
                 "eq" => (format!("static bool eq_{n}(const {n} *a, const {n} *b)"), self.eq_body(&t)),
-                _ => (format!("static void show_{n}(dy_str *b, const {n} *v)"), self.show_body(&t)),
+                "show" => (format!("static void show_{n}(dy_str *b, const {n} *v)"), self.show_body(&t)),
+                _ => self.column_helper(what, &t, &n),
             };
             writeln!(protos, "{sig};").unwrap();
             writeln!(code, "{sig} {{\n{body}}}\n").unwrap();
         }
         (protos, code)
+    }
+
+    fn column_helper(&mut self, what: &str, t: &Ty, n: &str) -> (String, String) {
+        let Ty::List(x) = t else { unreachable!() };
+        let c = self.cty(x);
+        let (fs, row) = self.layout(t);
+        let mut s = String::new();
+        match what {
+            "get" => {
+                writeln!(s, "    {c} r;").unwrap();
+                for (f, _, _) in fs {
+                    writeln!(s, "    r.f_{f} = {n}_{f}(p, cap)[i];").unwrap();
+                }
+                (format!("static inline {c} get_{n}(char *p, int64_t cap, int64_t i)"), s + "    return r;\n")
+            }
+            "set" => {
+                for (f, _, _) in fs {
+                    writeln!(s, "    {n}_{f}(p, cap)[i] = v.f_{f};").unwrap();
+                }
+                (format!("static inline void set_{n}(char *p, int64_t cap, int64_t i, {c} v)"), s)
+            }
+            _ => {
+                writeln!(s, "    char *q = dy_alloc(n, {row});\n    if (cap) {{").unwrap();
+                for (f, _, _) in fs {
+                    writeln!(s, "        memcpy({n}_{f}(q, n), {n}_{f}(p, cap), (size_t)cap * sizeof(*{n}_{f}(p, cap)));").unwrap();
+                }
+                (format!("static __attribute__((noinline)) dy_room grow_{n}(char *p, int64_t cap, int64_t n)"), s + "    }\n    dy_free(p);\n    return (dy_room){q, n};\n")
+            }
+        }
     }
 
     /// Fields of a struct, or payloads per variant, as C paths.
@@ -346,10 +631,15 @@ impl Gen<'_> {
     }
 
     fn drop_body(&mut self, t: &Ty) -> String {
+        let skip = "    if (dy_arenas) return;\n";
         match t {
             Ty::List(x) => {
-                let mut s = String::new();
-                if self.drops(x) {
+                let mut s = String::from(skip);
+                if self.drops(x) && self.in_columns(t) {
+                    let (get, d) = (self.item(t, "(*v)", "i"), self.drop_call(x, "x"));
+                    let c = self.cty(x);
+                    writeln!(s, "    for (int64_t i = 0; i < v->len; i++) {{ {c} x = {get}; {d} }}").unwrap();
+                } else if self.drops(x) {
                     let d = self.drop_call(x, "v->p[i]");
                     writeln!(s, "    for (int64_t i = 0; i < v->len; i++) {d}").unwrap();
                 }
@@ -357,10 +647,10 @@ impl Gen<'_> {
             }
             Ty::Array(x, n) => {
                 let d = self.drop_call(x, "v->a[i]");
-                format!("    for (int64_t i = 0; i < {n}; i++) {d}\n")
+                format!("{skip}    for (int64_t i = 0; i < {n}; i++) {d}\n")
             }
             _ => {
-                let mut s = String::new();
+                let mut s = String::from(skip);
                 for (v, ps) in self.paths(t) {
                     let mut line = String::new();
                     for (p, x) in ps {
@@ -383,6 +673,11 @@ impl Gen<'_> {
 
     fn copy_body(&mut self, t: &Ty, n: &str) -> String {
         match t {
+            Ty::List(x) if self.in_columns(t) => {
+                let (get, c, e) = (self.item(t, "(*v)", "i"), self.copy_call(x, "x"), self.cty(x));
+                let (set, row) = (self.set_item(t, "r", "i", &c), self.item_size(t));
+                format!("    {n} r = {{dy_alloc(v->len, {row}), v->len, v->len}};\n    for (int64_t i = 0; i < v->len; i++) {{ {e} x = {get}; {set} }}\n    return r;\n")
+            }
             Ty::List(x) => {
                 let c = self.copy_call(x, "v->p[i]");
                 let e = self.cty(x);
@@ -416,6 +711,11 @@ impl Gen<'_> {
 
     fn eq_body(&mut self, t: &Ty) -> String {
         match t {
+            Ty::List(x) if self.in_columns(t) => {
+                let (g, h) = (self.item(t, "(*a)", "i"), self.item(t, "(*b)", "i"));
+                let (c, e) = (self.eq_call(x, "x", "y"), self.cty(x));
+                format!("    if (a->len != b->len) return false;\n    for (int64_t i = 0; i < a->len; i++) {{ {e} x = {g}, y = {h}; if (!{c}) return false; }}\n    return true;\n")
+            }
             Ty::List(x) => {
                 let c = self.eq_call(x, "a->p[i]", "b->p[i]");
                 format!("    if (a->len != b->len) return false;\n    for (int64_t i = 0; i < a->len; i++) if (!{c}) return false;\n    return true;\n")
@@ -450,6 +750,10 @@ impl Gen<'_> {
     fn show_body(&mut self, t: &Ty) -> String {
         let put = |s: &str| format!("dy_str_put(b, {}, {});", c_text(s), s.len());
         match t {
+            Ty::List(x) if self.in_columns(t) => {
+                let (g, c, e) = (self.item(t, "(*v)", "i"), self.show(x, "b", "x", true), self.cty(x));
+                format!("    {}\n    for (int64_t i = 0; i < v->len; i++) {{ if (i) {} {e} x = {g}; {c} }}\n    {}\n", put("["), put(", "), put("]"))
+            }
             Ty::List(x) => {
                 let c = self.show(x, "b", "v->p[i]", true);
                 format!("    {}\n    for (int64_t i = 0; i < v->len; i++) {{ if (i) {} {c} }}\n    {}\n", put("["), put(", "), put("]"))
@@ -505,8 +809,27 @@ impl Gen<'_> {
         self.vars = f.vars.clone();
         self.ret = f.ret.clone();
         self.n = 0;
+        self.cells.clear();
+        self.known.clear();
+        let mut lent = HashSet::new();
+        visit(&f.body, &mut |e| {
+            if let E::Call(_, args) = &e.kind {
+                lent.extend(args.iter().filter(|a| a.0 == Mode::Mut).filter_map(|a| if let E::Var(v) = a.1.kind { Some(v) } else { None }));
+            }
+            true
+        });
+        self.lent = lent;
         self.push(Kind::Plain);
-        for (v, _) in &f.params {
+        for (v, m) in &f.params {
+            if *m == Mode::Mut && matches!(f.vars[*v].ty, Ty::List(_) | Ty::Str) {
+                // a list that can change is kept in a variable of its own, so
+                // that writing an item can't look like writing its length
+                let (t, n) = (self.cty(&f.vars[*v].ty), format!("v{v}_{}", f.vars[*v].name));
+                ln!(self, "{t} {n}_ = *{n};");
+                self.at_end(format!("*{n} = {n}_;"));
+                self.vars[*v].ptr = false;
+                self.vars[*v].name += "_";
+            }
             self.own_var(*v);
         }
         if f.ret == Ty::Unit {
@@ -527,6 +850,11 @@ impl Gen<'_> {
         if self.vars[v].ptr { format!("(*{n})") } else { n }
     }
 
+    /// Runs a line whenever the current scope is left.
+    fn at_end(&mut self, code: String) {
+        self.scopes.last_mut().unwrap().drops.push(Drop { c: String::new(), ty: Ty::Unit, flag: None, code: Some(code) });
+    }
+
     /// Starts freeing a variable at the end of its scope.
     fn own_var(&mut self, v: usize) {
         let var = self.vars[v].clone();
@@ -536,7 +864,7 @@ impl Gen<'_> {
             if let Some(f) = &flag {
                 ln!(self, "bool {f} = true;");
             }
-            self.scopes.last_mut().unwrap().drops.push(Drop { c, ty: var.ty, flag });
+            self.scopes.last_mut().unwrap().drops.push(Drop { c, ty: var.ty, flag, code: None });
         }
     }
 
@@ -551,6 +879,10 @@ impl Gen<'_> {
 
     fn emit_drops(&mut self, d: &[Drop]) {
         for d in d.iter().rev() {
+            if let Some(c) = &d.code {
+                ln!(self, "{c}");
+                continue;
+            }
             let c = self.drop_call(&d.ty, &d.c);
             match &d.flag {
                 Some(f) => ln!(self, "if ({f}) {c}"),
@@ -574,7 +906,7 @@ impl Gen<'_> {
 
     fn hold(&mut self, c: &str, ty: &Ty) {
         if self.drops(ty) {
-            self.scopes.last_mut().unwrap().drops.push(Drop { c: c.into(), ty: ty.clone(), flag: None });
+            self.scopes.last_mut().unwrap().drops.push(Drop { c: c.into(), ty: ty.clone(), flag: None, code: None });
         }
     }
 
@@ -657,13 +989,22 @@ impl Gen<'_> {
         let mark = self.scopes.last().unwrap().drops.len();
         match s {
             HS::Let(v, e) => {
-                let t = self.cty(&self.vars[*v].ty.clone());
+                let mut t = self.cty(&self.vars[*v].ty.clone());
+                if self.vars[*v].ty == Ty::Bool && !self.lent.contains(v) {
+                    // C compilers do better with a flag that fills a register
+                    t = "int".into();
+                }
                 let c = self.own(e);
                 let n = self.var(*v);
                 if e.ty == Ty::Never {
                     ln!(self, "{t} {n};");
                 } else {
                     ln!(self, "{t} {n} = {c};");
+                }
+                if !self.vars[*v].mutable {
+                    if let Some(l) = self.limits(e) {
+                        self.known.insert(*v, l);
+                    }
                 }
                 self.end_stmt(mark);
                 self.own_var(*v);
@@ -692,6 +1033,9 @@ impl Gen<'_> {
                 let lo = self.temp(&a.ty, &c[0]);
                 let hi = self.temp(&b.ty, &c[1]);
                 let n = self.var(*v);
+                if let (Some((l, _)), Some((_, h))) = (self.limits(a), self.limits(b)) {
+                    self.known.insert(*v, (l, if *closed { h } else { h - 1 }));
+                }
                 if *closed {
                     let Ty::Int(k) = a.ty else { unreachable!() };
                     let l = self.loc(b.span);
@@ -704,13 +1048,14 @@ impl Gen<'_> {
                 self.pop();
                 ln!(self, "}}");
             }
-            HS::ForItems(v, e, body) => {
+            HS::ForItems(v, e, body, parallel) => {
                 let x = match &e.ty {
                     Ty::List(x) | Ty::Array(x, _) => (**x).clone(),
                     _ => unreachable!(),
                 };
                 let c = self.val(e);
-                let t = self.cty(&x);
+                let columns = self.in_columns(&e.ty);
+                let t = if columns { "char".to_string() } else { self.cty(&x) };
                 let var = self.vars[*v].clone();
                 let (p, i) = (self.name(), self.name());
                 let len = match &e.ty {
@@ -724,10 +1069,20 @@ impl Gen<'_> {
                         self.temp(&Ty::Int(INT), &c)
                     }
                 };
+                if columns {
+                    let cap = self.temp(&Ty::Int(INT), &format!("{c}.cap"));
+                    self.cells.insert(*v, Cell { list: e.ty.clone(), p: p.clone(), cap, i: i.clone() });
+                }
+                if *parallel {
+                    self.parallel(*v, body, &p, &t, &i, &len);
+                    self.end_stmt(mark);
+                    return;
+                }
                 ln!(self, "for (int64_t {i} = 0; {i} < {len}; {i}++) {{");
                 self.push(Kind::Loop);
                 self.checkpoint();
-                if var.ptr {
+                if columns {
+                } else if var.ptr {
                     ln!(self, "{t} *v{v}_{} = &{p}[{i}];", var.name);
                 } else {
                     ln!(self, "{t} v{v}_{} = {p}[{i}];", var.name);
@@ -779,6 +1134,76 @@ impl Gen<'_> {
         self.end_stmt(mark);
     }
 
+    /// Turns the body of a loop into a function that does a piece of it.
+    fn parallel(&mut self, v: usize, body: &HB, p: &str, t: &str, i: &str, len: &str) {
+        let k = self.loops;
+        self.loops += 1;
+        let mut used = std::collections::BTreeSet::new();
+        visit(body, &mut |e| {
+            if let E::Var(x) = e.kind {
+                if x < v {
+                    used.insert(x);
+                }
+            }
+            true
+        });
+        // type, name inside, value outside
+        let mut take: Vec<(String, String, String)> = vec![(format!("{t} *"), p.into(), p.into())];
+        if let Some(c) = self.cells.get(&v) {
+            take.push(("int64_t ".into(), c.cap.clone(), c.cap.clone()));
+        }
+        let mut back = vec![];
+        for x in used {
+            if let Some(c) = self.cells.get(&x).cloned() {
+                for (t, n) in [("char *", c.p), ("int64_t ", c.cap), ("int64_t ", c.i)] {
+                    if !take.iter().any(|t| t.1 == n) {
+                        take.push((t.into(), n.clone(), n));
+                    }
+                }
+                continue;
+            }
+            let var = self.vars[x].clone();
+            let (c, n) = (self.cty(&var.ty), format!("v{x}_{}", var.name));
+            if var.ptr {
+                take.push((format!("{c} *"), n.clone(), n));
+            } else if self.ck.by_value(&var.ty) {
+                take.push((format!("{c} "), n.clone(), n));
+            } else {
+                take.push((format!("{c} *"), n.clone(), format!("&{n}")));
+                self.vars[x].ptr = true;
+                back.push(x);
+            }
+        }
+        let out = std::mem::take(&mut self.out);
+        let scopes = std::mem::take(&mut self.scopes);
+        for (n, (t, name, _)) in take.iter().enumerate() {
+            ln!(self, "{t}{name} = c_->x{n};");
+        }
+        ln!(self, "for (int64_t {i} = lo_; {i} < hi_; {i}++) {{");
+        self.push(Kind::Loop);
+        if !self.cells.contains_key(&v) {
+            ln!(self, "{t} *v{v}_{} = &{p}[{i}];", self.vars[v].name);
+        }
+        self.block(body, None);
+        self.pop();
+        ln!(self, "}}");
+        self.scopes = scopes;
+        let code = std::mem::replace(&mut self.out, out);
+        for x in back {
+            self.vars[x].ptr = false;
+        }
+        let fields: Vec<String> = take.iter().enumerate().map(|(n, t)| format!("{}x{n};", t.0)).collect();
+        write!(
+            self.extra,
+            "typedef struct {{ {} }} par{k}_c;\nstatic void par{k}(void *a_, int64_t lo_, int64_t hi_) {{\npar{k}_c *c_ = a_;\n{code}}}\n\n",
+            fields.join(" ")
+        )
+        .unwrap();
+        let init: Vec<String> = take.iter().map(|t| format!("({}){}", t.0, t.2)).collect();
+        let init = init.iter().zip(&take).map(|(i, t)| if t.0.starts_with(|c: char| c == 'L') || t.0.starts_with("dy_str") { t.2.clone() } else { i.clone() }).collect::<Vec<_>>();
+        ln!(self, "par{k}_c c{k}_ = {{{}}};\ndy_parallel(par{k}, &c{k}_, {len});", init.join(", "));
+    }
+
     fn end_stmt(&mut self, mark: usize) {
         let d = self.scopes.last_mut().unwrap().drops.split_off(mark);
         self.emit_drops(&d);
@@ -800,6 +1225,16 @@ impl Gen<'_> {
     fn assign(&mut self, p: &TE, op: Option<&'static str>, e: &TE) {
         let Some(op) = op else {
             let v = self.own(e);
+            if let Some(c) = self.cell(p) {
+                let c = self.fixed(c);
+                if self.drops(&p.ty) {
+                    let old = self.gather(&c, None);
+                    let d = self.drop_call(&p.ty, &old);
+                    ln!(self, "{d}");
+                }
+                self.scatter(&c, &v, None);
+                return;
+            }
             if let E::Var(i) = p.kind {
                 let c = self.var(i);
                 if self.drops(&p.ty) {
@@ -879,6 +1314,9 @@ impl Gen<'_> {
                 _ => format!("({a} {op} {b})"),
             };
         }
+        if self.release && matches!(op, "+" | "-" | "*") {
+            return format!("(({})({a} {op} {b}))", self.cty(t));
+        }
         let f = match op {
             "+" => "add",
             "-" => "sub",
@@ -939,18 +1377,29 @@ impl Gen<'_> {
                 }
                 t
             }
-            E::Var(v) => self.var(*v),
+            E::Var(v) => match self.cells.get(v).cloned() {
+                Some(c) => self.gather(&c, None),
+                None => self.var(*v),
+            },
             E::Field(b, n) => {
+                if let Some(c) = self.cell(b) {
+                    return self.cell_field(&c, n);
+                }
                 let c = self.val(b);
                 format!("{c}.f_{n}")
             }
             E::Index(b, i) => {
+                if let Some(c) = self.cell(e) {
+                    let c = self.fixed(c);
+                    return self.gather(&c, None);
+                }
                 let c = self.val(b);
                 let i2 = self.val(i);
                 let loc = self.loc(i.span);
                 match &b.ty {
                     Ty::Array(_, n) => match i.kind {
                         E::Int(k) => format!("{c}.a[{k}]"),
+                        _ if self.limits(i).map_or(false, |(lo, hi)| lo >= 0 && hi < *n as i128) => format!("{c}.a[{i2}]"),
                         _ => format!("{c}.a[dy_ix({i2}, {n}, {loc})]"),
                     },
                     _ => format!("{c}.p[dy_ix({i2}, {c}.len, {loc})]"),
@@ -979,11 +1428,19 @@ impl Gen<'_> {
                 format!("(!{c})")
             }
             E::Bin(op @ ("&&" | "||"), a, b) => {
-                if pure(b) {
-                    let (a, b) = (self.val(a), self.val(b));
-                    return format!("({a} {op} {b})");
-                }
                 let a = self.val(a);
+                if pure(b) {
+                    let mark = self.out.len();
+                    let b = self.val(b);
+                    if self.out.len() == mark {
+                        return format!("({a} {op} {b})");
+                    }
+                    // `b` needs lines of its own, which must only run if it counts
+                    let lines = self.out.split_off(mark);
+                    let r = self.temp(&Ty::Bool, &a);
+                    ln!(self, "if ({}{r}) {{\n{lines}{r} = {b};\n}}", if *op == "&&" { "" } else { "!" });
+                    return r;
+                }
                 let r = self.temp(&Ty::Bool, &a);
                 ln!(self, "if ({}{r}) {{", if *op == "&&" { "" } else { "!" });
                 self.push(Kind::Plain);
@@ -1000,6 +1457,10 @@ impl Gen<'_> {
                 }
                 if e.ty == Ty::Str {
                     return self.temp(&Ty::Str, &format!("dy_str_join({}, {})", v[0], v[1]));
+                }
+                if self.fits(op, &e.ty, a, b) {
+                    let t = self.cty(&e.ty);
+                    return format!("(({t})({} {op} {}))", v[0], v[1]);
                 }
                 self.math(op, &e.ty, &v[0], &v[1], e.span)
             }
@@ -1032,12 +1493,23 @@ impl Gen<'_> {
             E::List(items) => {
                 let es: Vec<&TE> = items.iter().collect();
                 let v = self.vals(&es);
-                let at = if let Ty::List(x) = &e.ty {
+                let at = if let Ty::List(_) = &e.ty {
                     if items.is_empty() {
                         return self.temp(&e.ty, "{0}");
                     }
-                    let (n, c) = (items.len(), self.cty(x));
-                    (self.temp(&e.ty, &format!("{{dy_alloc({n}, sizeof({c})), {n}, {n}}}")), "p")
+                    let (n, c) = (items.len(), self.item_size(&e.ty));
+                    let t = self.temp(&e.ty, &format!("{{dy_alloc({n}, {c}), {n}, {n}}}"));
+                    if self.in_columns(&e.ty) {
+                        for (i, (x, c)) in items.iter().zip(&v).enumerate() {
+                            if self.drops(&x.ty) {
+                                self.release(c);
+                            }
+                            let s = self.set_item(&e.ty, &t, &i.to_string(), c);
+                            ln!(self, "{s}");
+                        }
+                        return t;
+                    }
+                    (t, "p")
                 } else {
                     (self.blank(&e.ty), "a")
                 };
@@ -1060,15 +1532,16 @@ impl Gen<'_> {
                 }
                 let (n2, l) = (self.temp(&Ty::Int(INT), &v[1]), self.loc(n.span));
                 ln!(self, "if ({n2} < 0) dy_panic({l}, \"a list can't have less than zero items\");");
-                let ct = self.cty(&x.ty);
+                let ct = self.item_size(&e.ty);
                 let x2 = if self.drops(&x.ty) { self.steady(x, &v[0]) } else { self.temp(&x.ty, &v[0]) };
                 let c = self.copy_call(&x.ty, &x2);
                 if constant(x) && matches!(x.kind, E::Int(0) | E::Bool(false)) || matches!(x.kind, E::Float(f) if f.to_bits() == 0) {
                     // zeroed pages come from the system for free
-                    return self.temp(&e.ty, &format!("{{dy_zeroed({n2}, sizeof({ct})), {n2}, {n2}}}"));
+                    return self.temp(&e.ty, &format!("{{dy_zeroed({n2}, {ct}), {n2}, {n2}}}"));
                 }
-                let t = self.temp(&e.ty, &format!("{{dy_alloc({n2}, sizeof({ct})), {n2}, {n2}}}"));
-                ln!(self, "for (int64_t i = 0; i < {n2}; i++) {t}.p[i] = {c};");
+                let t = self.temp(&e.ty, &format!("{{dy_alloc({n2}, {ct}), {n2}, {n2}}}"));
+                let s = self.set_item(&e.ty, &t, "i", &c);
+                ln!(self, "for (int64_t i = 0; i < {n2}; i++) {s}");
                 t
             }
             E::If(c, a, b) => {
@@ -1085,6 +1558,17 @@ impl Gen<'_> {
                 let r = self.result(&e.ty);
                 ln!(self, "{{");
                 self.block(b, r.as_deref());
+                ln!(self, "}}");
+                self.done(r, &e.ty)
+            }
+            E::Arena(b) => {
+                let r = self.result(&e.ty);
+                let m = self.name();
+                ln!(self, "{{\ndy_mark {m} = dy_arena_in();");
+                self.push(Kind::Plain);
+                self.at_end(format!("dy_arena_out({m});"));
+                self.block(b, r.as_deref());
+                self.pop();
                 ln!(self, "}}");
                 self.done(r, &e.ty)
             }
@@ -1219,9 +1703,21 @@ impl Gen<'_> {
 
     fn call(&mut self, i: usize, args: &[(Mode, TE)], e: &TE) -> String {
         let mut v = vec![];
+        let mut back = vec![];
         for (k, (m, a)) in args.iter().enumerate() {
-            let c = self.val(a);
             let by_ref = *m == Mode::Mut || (*m == Mode::Borrow && !self.ck.by_value(&a.ty));
+            if let (true, Some(c)) = (by_ref, self.cell(a)) {
+                // the item has no address: pass a copy, and put it back after the call
+                let c = self.fixed(c);
+                let only = self.touched.get(&(i, k)).cloned().flatten();
+                let t = self.gather(&c, only.as_ref());
+                v.push(format!("&{t}"));
+                if *m == Mode::Mut {
+                    back.push((c, t, only));
+                }
+                continue;
+            }
+            let c = self.val(a);
             if by_ref {
                 // hold on to the place, later arguments can't move it
                 if pure(a) && args[k + 1..].iter().all(|x| pure(&x.1)) {
@@ -1243,11 +1739,16 @@ impl Gen<'_> {
             }
         }
         let c = format!("{}({})", self.fnames[i], v.join(", "));
-        if e.ty == Ty::Unit {
+        let r = if e.ty == Ty::Unit {
             ln!(self, "{c};");
-            return "0".into();
+            "0".into()
+        } else {
+            self.temp(&e.ty, &c)
+        };
+        for (c, t, only) in back {
+            self.scatter(&c, &t, only.as_ref());
         }
-        self.temp(&e.ty, &c)
+        r
     }
 
     fn prim(&mut self, p: &str, args: &[TE], e: &TE) -> String {
@@ -1276,7 +1777,7 @@ impl Gen<'_> {
                 self.sleep(&c);
                 "0".into()
             }
-            "push" | "pop" | "clear" | "swap" => {
+            "push" | "pop" | "clear" | "swap" | "reserve" => {
                 let c = self.val(&args[0]);
                 let (q, t) = (self.name(), self.cty(&args[0].ty));
                 ln!(self, "{t} *{q} = &{c};");
@@ -1286,21 +1787,36 @@ impl Gen<'_> {
                 }) else {
                     unreachable!()
                 };
+                let (list, at) = (args[0].ty.clone(), format!("(*{q})"));
                 match p {
                     "push" => {
                         let v = self.own(&args[1]);
-                        ln!(self, "if ({q}->len == {q}->cap) {q}->p = dy_grow({q}->p, &{q}->cap, sizeof(*{q}->p));");
-                        ln!(self, "{q}->p[{q}->len++] = {v};");
+                        let grow = self.grow(&list, &q, &format!("{q}->cap ? {q}->cap * 2 : 4"));
+                        ln!(self, "if ({q}->len == {q}->cap) {{ dy_room g_ = {grow}; {q}->p = g_.p; {q}->cap = g_.cap; }}");
+                        let s = self.set_item(&list, &at, &format!("{q}->len"), &v);
+                        ln!(self, "{s}\n{q}->len++;");
+                        "0".into()
+                    }
+                    "reserve" => {
+                        let n = self.val(&args[1]);
+                        let n = self.temp(&Ty::Int(INT), &n);
+                        let grow = self.grow(&list, &q, &format!("{q}->len + {n}"));
+                        ln!(self, "if ({n} < 0 || {n} > (1LL << 47)) dy_panic({l}, \"can't make room for this many items\");");
+                        ln!(self, "if ({q}->cap - {q}->len < {n}) {{ dy_room g_ = {grow}; {q}->p = g_.p; {q}->cap = g_.cap; }}");
                         "0".into()
                     }
                     "pop" => {
                         let r = self.blank(&e.ty);
-                        ln!(self, "if ({q}->len) {{ {r}.tag = 0; {r}.u.v0.a0 = {q}->p[--{q}->len]; }} else {r}.tag = 1;");
+                        let g = self.item(&list, &at, &format!("{q}->len"));
+                        ln!(self, "if ({q}->len) {{ {q}->len--; {r}.tag = 0; {r}.u.v0.a0 = {g}; }} else {r}.tag = 1;");
                         self.hold(&r, &e.ty);
                         r
                     }
                     "clear" => {
-                        if self.drops(&x) {
+                        if self.drops(&x) && self.in_columns(&list) {
+                            let (g, d, t) = (self.item(&list, &at, "i"), self.drop_call(&x, "x"), self.cty(&x));
+                            ln!(self, "for (int64_t i = 0; i < {q}->len; i++) {{ {t} x = {g}; {d} }}");
+                        } else if self.drops(&x) {
                             let d = self.drop_call(&x, &format!("{q}->p[i]"));
                             ln!(self, "for (int64_t i = 0; i < {q}->len; i++) {d}");
                         }
@@ -1317,6 +1833,12 @@ impl Gen<'_> {
                         let i = self.temp(&int, &format!("dy_ix({}, {n}, {l})", v[0]));
                         let j = self.temp(&int, &format!("dy_ix({}, {n}, {l})", v[1]));
                         let t = self.cty(&x);
+                        if self.in_columns(&list) {
+                            let (a, b) = (self.item(&list, &at, &i), self.item(&list, &at, &j));
+                            let (c, d) = (self.set_item(&list, &at, &i, "b_"), self.set_item(&list, &at, &j, "a_"));
+                            ln!(self, "{{ {t} a_ = {a}, b_ = {b}; {c} {d} }}");
+                            return "0".into();
+                        }
                         ln!(self, "{{ {t} s_ = {q}->{f}[{i}]; {q}->{f}[{i}] = {q}->{f}[{j}]; {q}->{f}[{j}] = s_; }}");
                         "0".into()
                     }
@@ -1325,6 +1847,18 @@ impl Gen<'_> {
             "len" => {
                 let c = self.val(&args[0]);
                 format!("{c}.len")
+            }
+            "sum" | "dot" => {
+                let es: Vec<&TE> = args.iter().collect();
+                let v = self.vals(&es);
+                let mut a = vec![];
+                for (x, c) in args.iter().zip(&v) {
+                    a.push(match &x.ty {
+                        Ty::Array(_, n) => format!("{c}.a, {n}"),
+                        _ => format!("{c}.p, {c}.len"),
+                    });
+                }
+                format!("dy_{p}_{}({}, {l})", self.suffix(&e.ty), a.join(", "))
             }
             "byte" => {
                 let v = self.vals(&[&args[0], &args[1]]);

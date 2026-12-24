@@ -131,9 +131,9 @@ fn main() {
         println!("{file} has no tests");
         return;
     }
-    let body = gen::generate(&mut ck, &src, testing);
     let release = flags.contains("--release");
-    let code = format!("{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
+    let (settings, body) = gen::generate(&mut ck, &src, testing, release);
+    let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
         print!("{code}");
         return;
@@ -156,7 +156,7 @@ fn main() {
     if flags.contains("--sanitize") {
         k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
     }
-    k.arg(&c).arg("-o").arg(&exe).arg("-lm");
+    k.arg(&c).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
     let r = k.output();
     let clean = |code: i32| -> ! {
         let _ = std::fs::remove_dir_all(&dir);
