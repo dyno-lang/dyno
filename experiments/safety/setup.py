@@ -8,7 +8,7 @@ root = here.parent.parent
 CHECK = {
     "py": 'python3 -m py_compile "$f"',
     "cpp": 'clang++ -std=c++20 -Wall -Wextra -fsyntax-only "$f"',
-    "rs": 'rustc --edition=2021 --emit=metadata -o /dev/null "$f"',
+    "rs": 'rustc --edition=2021 --emit=metadata -o attempts/.meta "$f"',
     "dy": './dyno check "$f"',
 }
 for lang, check in CHECK.items():
