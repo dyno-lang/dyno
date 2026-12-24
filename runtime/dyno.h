@@ -46,20 +46,107 @@ static _Atomic bool dy_failed;
 #endif
 
 #ifdef DY_MOTORS
-static void dy_motors_off(bool crash); // the generated code has these three
+static void dy_motors_off(bool crash); // the generated code has these four
 static void dy_motors_check(void);
 static bool dy_motors_on(void);
-static bool dy_ended;
+static void dy_motors_reset(void);
+static volatile bool dy_due; // it is time to look at the rules again
+static volatile bool dy_ended, dy_finished;
+static bool dy_checking;
 
 /// Gives every motor that was used its `off` value, however the program ends.
-/// Some want it only after a crash.
+/// Some want it only after a crash. If one of them gets stuck or crashes, this
+/// runs again and goes on with the next one.
 static void dy_shut_down(bool crash) {
-    if (dy_ended) return;
+    if (dy_finished) return;
     dy_ended = true;
     dy_motors_off(crash);
+    dy_finished = true;
 }
+
+static void dy_check(void) {
+    if (dy_checking || dy_ended) return;
+    dy_checking = true;
+    dy_motors_check();
+    dy_checking = false;
+    dy_due = false;
+}
+
+static void dy_at_exit(void) { dy_shut_down(true); } // C code called `exit`
+
+#ifdef DY_HOST_CLOCK
+extern double dyno_now(void);
+static double dy_next_look;
+static void dy_look(void) {
+    double t = dyno_now();
+    if (t < dy_next_look && dy_next_look - t <= 0.005) return;
+    dy_next_look = t + 0.005;
+    if (dy_motors_on()) dy_check();
+}
+#define DY_LOOK() dy_look()
+static void dy_watch(void) {}
+#else
+#include <pthread.h>
+#include <unistd.h>
+static pthread_t dy_main;
+
+// Asks for a look at the rules every 5 ms. A program that doesn't come round to
+// it is stuck, maybe in C code, and is stopped from here.
+static void *dy_watcher(void *arg) {
+    struct timespec t = {0, 5000000}, now;
+    double since = 0;
+    int rounds = 0;
+    for (;;) {
+        nanosleep(&t, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double s = (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
+        if (dy_finished || !(dy_ended || dy_motors_on()) || !dy_due) {
+            since = s;
+            rounds = 0;
+            dy_due = true;
+        } else if (++rounds >= 12 && s - since > 0.09) { // rounds, because the computer may have been asleep
+            since = s;
+            rounds = 0;
+            pthread_kill(dy_main, SIGXCPU);
+        }
+    }
+    return arg;
+}
+static void dy_watch(void) {
+    sigset_t all, old;
+    pthread_t t;
+    dy_main = pthread_self();
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    if (pthread_create(&t, NULL, dy_watcher, NULL) != 0) {
+        fprintf(stderr, "can't watch over the motors, so the program doesn't start\n");
+        exit(1);
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+}
+#ifdef DY_PARALLEL
+DY_LOCAL bool dy_helper; // only the main thread looks at the rules
+#define DY_LOOK() do { if (dy_due && !dy_helper) dy_check(); } while (0)
+#else
+#define DY_LOOK() do { if (dy_due) dy_check(); } while (0)
+#endif
+#endif
+
 static void dy_killed(int s) {
+#ifndef DY_HOST_CLOCK
+    if (!pthread_equal(pthread_self(), dy_main)) {
+        pthread_kill(dy_main, s);
+        for (;;) pause();
+    }
+    static bool told;
+    if (s == SIGXCPU && !told) {
+        told = true;
+        static const char text[] = "stopped: a motor was on, and the program was stuck for a tenth of a second\n";
+        if (write(2, text, sizeof text - 1) < 0) told = true;
+    }
+#endif
     dy_shut_down(true);
+    if (s == SIGXCPU) _Exit(101);
     signal(s, SIG_DFL);
     raise(s);
 }
@@ -67,9 +154,11 @@ static void dy_begin(void) {
     static char stack[65536]; // a program that recursed too deeply has none left
     stack_t st = {.ss_sp = stack, .ss_size = sizeof stack};
     sigaltstack(&st, NULL);
-    struct sigaction a = {.sa_handler = dy_killed, .sa_flags = SA_ONSTACK};
-    int all[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
-    for (int i = 0; i < 8; i++) sigaction(all[i], &a, NULL);
+    struct sigaction a = {.sa_handler = dy_killed, .sa_flags = SA_ONSTACK | SA_NODEFER};
+    int all[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGXCPU};
+    for (int i = 0; i < 9; i++) sigaction(all[i], &a, NULL);
+    atexit(dy_at_exit);
+    dy_watch();
 }
 #else
 static void dy_begin(void) {}
@@ -461,7 +550,13 @@ extern void dyno_sleep(double seconds);
 #endif
 
 static double dy_now(void) {
-    if (dy_virtual) return dy_virtual_now += 1e-6;
+    if (dy_virtual) {
+#if defined(DY_MOTORS) && !defined(DY_HOST_CLOCK)
+        DY_LOCAL double looked;
+        if (dy_virtual_now < looked || dy_virtual_now >= looked + 0.005) looked = dy_virtual_now, dy_due = true;
+#endif
+        return dy_virtual_now += 1e-6;
+    }
 #ifdef DY_HOST_CLOCK
     return dyno_now();
 #else
@@ -494,7 +589,7 @@ static void dy_sleep(double d) {
         double end = dy_now() + d, left;
         while ((left = end - dy_now()) > 0) {
             dy_wait(left < 0.005 ? left : 0.005);
-            dy_motors_check();
+            dy_check();
         }
         return;
     }
@@ -541,6 +636,9 @@ static void dy_share(void) {
 static void *dy_worker(void *arg) {
     uint64_t round = 0;
     dy_inside = true;
+#if defined(DY_MOTORS) && !defined(DY_HOST_CLOCK)
+    dy_helper = true;
+#endif
     pthread_mutex_lock(&dy_pool.lock);
     for (;;) {
         while (round == dy_pool.round) pthread_cond_wait(&dy_pool.wake, &dy_pool.lock);
@@ -597,9 +695,25 @@ static void dy_parallel(dy_body f, void *c, int64_t n) {
     pthread_mutex_unlock(&dy_pool.lock);
     dy_inside = true;
     dy_share();
-    dy_inside = false;
     pthread_mutex_lock(&dy_pool.lock);
-    while (dy_pool.busy) pthread_cond_wait(&dy_pool.done, &dy_pool.lock);
+    while (dy_pool.busy) {
+#ifdef DY_MOTORS
+        if (!dy_virtual) { // the rules hold while the others finish
+            pthread_mutex_unlock(&dy_pool.lock);
+            DY_LOOK();
+            pthread_mutex_lock(&dy_pool.lock);
+            if (!dy_pool.busy) break;
+            struct timespec t;
+            clock_gettime(CLOCK_REALTIME, &t);
+            t.tv_nsec += 5000000;
+            if (t.tv_nsec >= 1000000000) t.tv_nsec -= 1000000000, t.tv_sec++;
+            pthread_cond_timedwait(&dy_pool.done, &dy_pool.lock, &t);
+            continue;
+        }
+#endif
+        pthread_cond_wait(&dy_pool.done, &dy_pool.lock);
+    }
+    dy_inside = false;
     dy_live += dy_pool.live;
     dy_pool.live = 0;
     if (dy_pool.now > dy_virtual_now) dy_virtual_now = dy_pool.now;
@@ -627,12 +741,17 @@ static int dy_run_tests(const dy_test *t, int n) {
     for (i = 0; i < n; i++) {
         dy_live = 0;
         dy_virtual_now = 0;
+#ifdef DY_MOTORS
+        dy_motors_reset();
+        dy_ended = dy_finished = dy_checking = dy_due = false;
+#endif
         if (dy_arenas) { // the last test stopped inside one
             dy_arenas = 1;
             dy_arena_out((dy_mark){0});
         }
         if (setjmp(dy_test_exit) == 0) {
             t[i].run();
+            dy_shut_down(false);
             if (dy_live != 0) {
                 fprintf(stderr, "  %lld blocks of memory were not freed\n", (long long)dy_live);
                 longjmp(dy_test_exit, 1);

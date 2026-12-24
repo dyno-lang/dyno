@@ -241,3 +241,145 @@ fn main() -> int ! str {
     go()?
 }
 --- exit no
+=== motor: the rule holds in a loop that never waits
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+fn main() {
+    hw_power(7)
+    let start = now()
+    var n = 0
+    while now() - start < 200ms { n = (n + 1) % 1000 }
+    hw_power(8)
+    print("still here")
+}
+--- out
+power 7
+power 0
+power 0
+still here
+power 0
+=== motor: the rule holds in a function that calls itself
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+fn wait(start: s, n: int) -> int {
+    if n == 0 || now() - start > 200ms { return 1 }
+    wait(start, n - 1) + wait(start, n - 1)
+}
+fn main() {
+    hw_power(7)
+    let n = wait(now(), 40)
+    print("back {n > 0}")
+}
+--- out
+power 7
+power 0
+back true
+power 0
+=== motor: a program that is stuck in C is stopped
+type Power = 0..=100
+extern fn hw_stuck()
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_power(7)
+    hw_stuck()
+}
+--- panic stopped: a motor was on
+=== motor: C code that ends the program
+type Power = 0..=100
+extern fn hw_exit()
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_power(7)
+    hw_exit()
+}
+--- exit
+=== motor: one that gets stuck doesn't keep the others on
+type Power = 0..=100
+motor fn hw_jam(p: Power) when true off 0
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_jam(1)
+    hw_power(7)
+}
+--- panic stopped: a motor was on
+=== motor: the safe value has to be known
+type Power = 0..=100
+fn low() -> Power { 0 }
+motor fn hw_power(p: Power) when true off low()
+fn main() { hw_power(7) }
+--- error D060 has to be fixed
+=== motor: not from a parallel loop
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+fn go() { hw_power(5) }
+fn main() {
+    var xs = [1, 2]
+    parallel for mut x in xs {
+        go()
+        x += 1
+    }
+}
+--- error D053 can't use `hw_lid`
+=== motor: looking at the rules changes nothing else
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn find(xs: [int], x: int) -> int {
+    for i in 0..xs.len { if xs[i] == x { return i } }
+    -1
+}
+fn main() {
+    hw_power(1)
+    var xs: [int] = []
+    for i in 0..=30000 { xs.push(i * 2) }
+    print("{xs.len} {find(xs, 50000)} {find(xs, 7)}")
+    var last = 0
+    for x in xs {
+        if x == 41000 { break }
+        if x % 4 == 0 { continue }
+        last = x
+    }
+    var sum = 0
+    for a in 0..100000 {
+        if a % 3 == 0 { continue }
+        if a > 90000 { break }
+        sum += a
+    }
+    let none: [int] = []
+    for i in 5..none.len { print("never {i}") }
+    for k in i8(100)..=i8(126) { sum += int(k) }
+    print("{last} {sum}")
+}
+--- out
+power 1
+30001 25000 -1
+40998 2700003051
+power 0
+=== motor: numbers are still checked
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_power(1)
+    let xs = [1, 2, 3]
+    for round in 0..2 {
+        var i = 0
+        for k in 0..3 { i += 2 }
+        print(xs[i])
+    }
+}
+--- panic index 6
+=== motor: a stuck one goes last
+type Power = 0..=100
+motor fn hw_jam(p: Power) when true off 0
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_power(7)
+    hw_jam(0)
+}
+--- panic stopped: a motor was on
+power 7
+jam 0
+power 0
+jam 0

@@ -2,7 +2,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 static int asked;
 static double at(void) {
     static double start;
@@ -18,3 +20,6 @@ void hw_brake(bool v) { printf("brake %d\n", v); }
 bool hw_lid(void) { return at() < 0.05; }   // closed for the first 50 ms
 bool hw_never(void) { return false; }
 bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; } // one reading, then none
+void hw_stuck(void) { for (;;) pause(); }                         // never comes back
+void hw_exit(void) { exit(1); }
+void hw_jam(int64_t v) { printf("jam %lld\n", (long long)v); fflush(stdout); if (v == 0) hw_stuck(); }

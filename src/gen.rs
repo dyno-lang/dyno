@@ -63,6 +63,10 @@ pub struct Gen<'a> {
     known: HashMap<usize, (i128, i128)>,
     /// The fields a function uses of a parameter, if it doesn't use all.
     touched: HashMap<(usize, usize), Option<HashSet<String>>>,
+    /// Programs that drive motors look at the rules in every round of a loop.
+    motors: bool,
+    /// How many steps a function takes at most, if that is known.
+    costs: Vec<Option<u64>>,
 }
 
 macro_rules! ln {
@@ -156,12 +160,24 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         lent: HashSet::new(),
         known: HashMap::new(),
         touched: HashMap::new(),
+        motors: false,
+        costs: vec![],
     };
     let insts = std::mem::take(&mut g.ck.insts);
+    g.motors = insts.iter().any(|f| matches!(f.role, Role::Motor(..)));
     let at_crash: Vec<String> = insts.iter().filter(|f| matches!(f.role, Role::Motor(_, _, true))).map(|f| f.name.clone()).collect();
     let insts_names: Vec<String> = insts.iter().map(|f| if f.test { String::new() } else { f.name.clone() }).collect();
     g.fnames = insts.iter().enumerate().map(|(i, f)| c_name(i, f)).collect();
     g.find_touched(&insts);
+    g.costs = vec![None; insts.len()];
+    for _ in 0..if g.motors { 5 } else { 0 } {
+        // a function needs the cost of the ones it calls, so go over them again
+        for (i, f) in insts.iter().enumerate().filter(|(_, f)| !f.ext) {
+            g.known.clear();
+            g.vars = f.vars.clone();
+            g.costs[i] = g.work(&f.body);
+        }
+    }
     let mut protos = String::new();
     let mut code = String::new();
     for (i, f) in insts.iter().enumerate() {
@@ -173,6 +189,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
             continue;
         }
         writeln!(protos, "{sig};").unwrap();
+        if g.motors && g.ck.reach(i).contains(&i) {
+            ln!(g, "DY_LOOK();"); // calling itself is a loop, too
+        }
         g.func(f);
         writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
     }
@@ -206,17 +225,22 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
     let of = |n: &str, part: &str| g.fnames[insts_names.iter().position(|x| *x == format!("{n}'{part}")).unwrap()].clone();
     if !motors.is_empty() {
         code.push_str("static void dy_motors_off(bool crash) {\n");
+        writeln!(code, "for (int late = 0; late < 2; late++) {{").unwrap(); // one that is stuck right now has to wait
         for n in &motors {
             let only = if at_crash.contains(&format!("{n}'run")) { " && crash" } else { "" };
-            writeln!(code, "if (m_{n}.used{only}) {}();", of(n, "off")).unwrap();
+            writeln!(code, "if (m_{n}.used && !m_{n}.done && m_{n}.busy <= late{only}) {{\nm_{n}.done = true;\ndy_due = false;\n{}();\n}}", of(n, "off")).unwrap();
         }
-        code.push_str("}\nstatic bool dy_motors_on(void) {\nreturn false");
+        code.push_str("}\n}\nstatic bool dy_motors_on(void) {\nreturn false");
         for n in &motors {
             write!(code, " || m_{n}.on").unwrap();
         }
         code.push_str(";\n}\nstatic void dy_motors_check(void) {\n");
         for n in &motors {
             writeln!(code, "if (m_{n}.on) {}(m_{n}.last);", of(n, "watch")).unwrap();
+        }
+        code.push_str("}\nstatic void dy_motors_reset(void) {\n");
+        for n in &motors {
+            writeln!(code, "m_{n}.used = m_{n}.done = m_{n}.on = m_{n}.busy = false;").unwrap();
         }
         code.push_str("}\n");
     }
@@ -861,10 +885,10 @@ impl Gen<'_> {
         let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
         let body = match f.role {
             Role::Motor(..) => {
-                write!(proto, "\nstatic struct {{ bool used, on; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
-                format!("m_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\n{body}", args[0])
+                write!(proto, "\nstatic struct {{ bool used, done; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
+                format!("if (dy_ended) return 0;\nm_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
             }
-            Role::Stop => format!("m_{name}.on = false;\n{body}"),
+            Role::Stop => format!("m_{name}.on = false;\nm_{name}.busy = true;\n{}", body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) => {
                 let t = self.cty(&f.ret);
                 write!(proto, "\nstatic struct {{ bool any; double at; {t} last; }} s_{name};").unwrap();
@@ -1037,6 +1061,98 @@ impl Gen<'_> {
     }
 
     /// Leaves the block if a time limit around it has passed.
+    /// Steps in a block, or `None` if there is no telling.
+    fn work(&mut self, b: &HB) -> Option<u64> {
+        let mut n = 0u64;
+        for s in &b.stmts {
+            n = n.saturating_add(match s {
+                HS::Let(v, e) => {
+                    if let (false, Some(l)) = (self.vars[*v].mutable, self.limits(e)) {
+                        self.known.entry(*v).or_insert(l);
+                    }
+                    self.steps(e)?
+                }
+                HS::Assign(p, _, e) => self.steps(p)?.saturating_add(self.steps(e)?),
+                HS::Assert(e) | HS::Expr(e) => self.steps(e)?,
+                HS::ForRange(v, a, b, closed, body) => {
+                    let n = self.rounds(*v, a, b, *closed)?;
+                    self.work(body)?.saturating_mul(n)
+                }
+                HS::ForItems(_, e, body, false) => {
+                    let Ty::Array(_, n) = e.ty else { return None };
+                    self.work(body)?.saturating_mul(n as u64)
+                }
+                _ => return None,
+            });
+        }
+        if let Some(e) = &b.tail {
+            n = n.saturating_add(self.steps(e)?);
+        }
+        Some(n.max(1))
+    }
+
+    fn rounds(&mut self, v: usize, a: &TE, b: &TE, closed: bool) -> Option<u64> {
+        let ((l, _), (_, h)) = (self.limits(a)?, self.limits(b)?);
+        let h = if closed { h } else { h - 1 };
+        self.known.entry(v).or_insert((l, h.max(l)));
+        Some((h - l + 1).clamp(0, 1 << 60) as u64)
+    }
+
+    fn steps(&mut self, e: &TE) -> Option<u64> {
+        let all = |g: &mut Self, v: &mut dyn Iterator<Item = &TE>| -> Option<u64> {
+            let mut n = 1u64;
+            for x in v {
+                n = n.saturating_add(g.steps(x)?);
+            }
+            Some(n)
+        };
+        match &e.kind {
+            E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) | E::Move(_) | E::Break | E::Continue => Some(1),
+            E::Field(a, _) | E::Neg(a) | E::Not(a) | E::Cast(a) | E::Retag(a) | E::Return(a) | E::Try(a) => all(self, &mut [&**a].into_iter()),
+            E::Copy(a) if matches!(a.ty, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Range(_)) => self.steps(a),
+            E::Index(a, b) => all(self, &mut [&**a, &**b].into_iter()),
+            E::Bin(_, a, b) if !matches!(a.ty, Ty::Str | Ty::List(_)) && e.ty != Ty::Str => all(self, &mut [&**a, &**b].into_iter()),
+            E::Prim(p, v) if matches!(*p, "len" | "sqrt" | "abs" | "byte" | "clamp" | "in_range" | "min" | "max" | "push" | "pop" | "swap") => all(self, &mut v.iter()),
+            E::New(v) => all(self, &mut v.iter().map(|x| &x.1)),
+            E::Variant(_, v) => all(self, &mut v.iter()),
+            E::Call(f, v) => Some(self.costs[*f]?.saturating_add(all(self, &mut v.iter().map(|x| &x.1))?)),
+            E::If(c, a, b) => Some(self.steps(c)?.saturating_add(self.work(a)?).saturating_add(self.work(b)?)),
+            E::Match(x, _, v) => {
+                let mut n = self.steps(x)?;
+                for (_, b) in v {
+                    n = n.saturating_add(self.work(b)?);
+                }
+                Some(n)
+            }
+            E::Block(b) => self.work(b),
+            E::Else(x, b) => Some(self.steps(x)?.saturating_add(self.work(b)?)),
+            _ => None,
+        }
+    }
+
+    /// Starts a loop from `lo` up to `hi`. In a program with motors a short one
+    /// is left alone, and a long one with little in it looks at the rules now
+    /// and then. That leaves the C compiler free to work on many rounds at once.
+    fn open_loop(&mut self, head: (&str, &str, &str, &str), rounds: Option<u64>, body: &HB) -> Option<String> {
+        const FEW: u64 = 20000; // some microseconds
+        let (t, n, lo, hi) = head;
+        let cost = if self.motors { self.work(body) } else { None };
+        let look = self.motors && !matches!((cost, rounds), (Some(c), Some(r)) if c.saturating_mul(r) <= FEW);
+        let step = cost.map_or(0, |c| FEW / c);
+        if !look || step < 8 {
+            ln!(self, "for ({t} {n} = {lo}; {n} < {hi}; {n}++) {{");
+            if look {
+                ln!(self, "DY_LOOK();");
+            }
+            return None;
+        }
+        let end = self.name();
+        ln!(self, "for ({t} {n} = {lo}; {n} < {hi};) {{\nDY_LOOK();");
+        ln!(self, "{t} {end} = (uint64_t){hi} - (uint64_t){n} > {step} ? ({t})({n} + {step}) : {hi};");
+        ln!(self, "for (; {n} < {end}; {n}++) {{");
+        Some(format!("}}\nif ({n} < {end}) break;"))
+    }
+
     fn checkpoint(&mut self) {
         for i in 0..self.scopes.len() {
             if let Kind::Within { end, label } = self.scopes[i].kind.clone() {
@@ -1086,6 +1202,9 @@ impl Gen<'_> {
             HS::While(c, b) => {
                 ln!(self, "for (;;) {{");
                 self.push(Kind::Loop);
+                if self.motors {
+                    ln!(self, "DY_LOOK();");
+                }
                 self.checkpoint();
                 if !matches!(c.kind, E::Bool(true)) {
                     let mut v = self.val(c);
@@ -1113,11 +1232,16 @@ impl Gen<'_> {
                     let l = self.loc(b.span);
                     ln!(self, "if ({hi} == {}) dy_panic({l}, \"a loop can't end at the largest number of its type\");", int(k.max(), k));
                 }
-                ln!(self, "for ({t} {n} = {lo}; {n} {} {hi}; {n}++) {{", if *closed { "<=" } else { "<" });
+                let hi = if *closed { self.temp(&b.ty, &format!("{hi} + 1")) } else { hi };
+                let rounds = self.rounds(*v, a, b, *closed);
+                let rest = self.open_loop((&t, &n, &lo, &hi), rounds, body);
                 self.push(Kind::Loop);
                 self.checkpoint();
                 self.block(body, None);
                 self.pop();
+                if let Some(r) = rest {
+                    ln!(self, "{r}");
+                }
                 ln!(self, "}}");
             }
             HS::ForItems(v, e, body, parallel) => {
@@ -1150,7 +1274,8 @@ impl Gen<'_> {
                     self.end_stmt(mark);
                     return;
                 }
-                ln!(self, "for (int64_t {i} = 0; {i} < {len}; {i}++) {{");
+                let rounds = if let Ty::Array(_, n) = &e.ty { Some(*n as u64) } else { None };
+                let rest = self.open_loop(("int64_t", &i, "0", &len), rounds, body);
                 self.push(Kind::Loop);
                 self.checkpoint();
                 if columns {
@@ -1161,6 +1286,9 @@ impl Gen<'_> {
                 }
                 self.block(body, None);
                 self.pop();
+                if let Some(r) = rest {
+                    ln!(self, "{r}");
+                }
                 ln!(self, "}}");
             }
             HS::Every(p, b) => {
@@ -1176,6 +1304,9 @@ impl Gen<'_> {
                 ln!(self, "double now = dy_now();\n{next} += {per};\nif ({next} < now) {next} = now;");
                 self.sleep(&format!("{next} - now"));
                 ln!(self, "}}");
+                if self.motors {
+                    ln!(self, "DY_LOOK();");
+                }
                 self.checkpoint();
                 self.block(b, None);
                 self.pop();
@@ -1251,13 +1382,16 @@ impl Gen<'_> {
         for (n, (t, name, _)) in take.iter().enumerate() {
             ln!(self, "{t}{name} = c_->x{n};");
         }
-        ln!(self, "for (int64_t {i} = lo_; {i} < hi_; {i}++) {{");
+        let rest = self.open_loop(("int64_t", i, "lo_", "hi_"), None, body);
         self.push(Kind::Loop);
         if !self.cells.contains_key(&v) {
             ln!(self, "{t} *v{v}_{} = &{p}[{i}];", self.vars[v].name);
         }
         self.block(body, None);
         self.pop();
+        if let Some(r) = rest {
+            ln!(self, "{r}");
+        }
         ln!(self, "}}");
         self.scopes = scopes;
         let code = std::mem::replace(&mut self.out, out);

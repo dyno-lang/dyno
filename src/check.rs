@@ -69,6 +69,8 @@ struct Hang {
     loops: bool,
     calls: Vec<usize>,
     guarded: Vec<(usize, Span)>,
+    /// Calls from a parallel loop.
+    shared: Vec<(usize, Span)>,
 }
 
 #[derive(Clone, Debug)]
@@ -281,6 +283,7 @@ impl Checker {
         }
         if self.errors.is_empty() {
             self.check_hangs();
+        self.check_threads();
             self.check_motors(p);
         }
         if self.errors.is_empty() {
@@ -602,6 +605,10 @@ impl Checker {
             let name = f.name.split('\'').next().unwrap();
             let body = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_ref().map(|t| &t.kind).or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(&e.kind) } else { None })));
             let (Some(E::If(rule, ..)), Some(E::Call(_, off))) = (body("watch"), body("off")) else { continue };
+            if fold(&off[0].1).is_none() {
+                self.errors.push(*diag_hint("D060", off[0].1.span, format!("the `off` value of `{name}` has to be fixed"), "it is needed after a crash, when nothing can be worked out any more. Write the value itself"));
+                continue;
+            }
             let E::Not(rule) = &rule.kind else { continue };
             let mut asks = false;
             visit_expr(rule, &mut |e| {
@@ -611,6 +618,32 @@ impl Checker {
             if asks && holds(rule, &off[0].1) != Some(true) {
                 let v = &f.params[0].name;
                 self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of the rule. If it's wrong after a normal end, write `off ... on crash`")));
+            }
+        }
+    }
+
+    /// Every function that `f` can end up in, with `f` itself only if it does.
+    pub fn reach(&self, f: usize) -> HashSet<usize> {
+        let (mut all, mut todo) = (HashSet::new(), vec![f]);
+        while let Some(f) = todo.pop() {
+            let h = &self.hang[f];
+            todo.extend(h.calls.iter().copied().chain(h.guarded.iter().map(|g| g.0)).filter(|g| all.insert(*g)));
+        }
+        all
+    }
+
+    /// Rules look at sensors from the main thread, so nothing else may.
+    fn check_threads(&mut self) {
+        for i in 0..self.insts.len() {
+            for (g, span) in self.hang[i].shared.clone() {
+                let mut all = self.reach(g);
+                all.insert(g);
+                let mut hw: Vec<usize> = all.into_iter().filter(|f| matches!(self.insts[*f].role, Role::Motor(..) | Role::Sensor(..))).collect();
+                hw.sort();
+                if let Some(f) = hw.first() {
+                    let n = self.insts[*f].name.split('\'').next().unwrap().to_string();
+                    self.errors.push(*diag_hint("D053", span, format!("a parallel loop can't use `{n}`, motors and sensors belong to one thread"), "work the values out in the loop, and use the motor or sensor before or after it"));
+                }
             }
         }
     }
@@ -2136,6 +2169,9 @@ impl Checker {
             }
         }
         let i = self.instance(f, targs, false)?;
+        if self.cx.par.is_some() {
+            self.hang[self.cur].shared.push((i, span));
+        }
         if self.cx.within > 0 {
             self.hang[self.cur].guarded.push((i, span));
         } else {

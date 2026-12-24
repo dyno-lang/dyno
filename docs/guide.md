@@ -68,11 +68,12 @@ motor fn set_pump(power: Power)
 - `when` is the rule for running it, or `when true` if there is none. It can use
   the new value and any sensor. If it doesn't hold, the motor gets its `off`
   value instead, and the call gives `false`. The rule is also looked at every few
-  milliseconds while the program is in `sleep` or `every`, so the motor stops by
-  itself when the lid opens. Allow the values that are always safe, such as 0 or
+  milliseconds as long as the motor is on, whatever the program is doing, so the
+  motor stops by itself when the lid opens. Allow the values that are always safe, such as 0 or
   moving away, as `power == 0 ||` does here.
 - `off` is the safe value. The motor also gets it when the program ends, fails or
-  crashes, in the order in which the motors are declared.
+  crashes, in the order in which the motors are declared. Write a plain value
+  such as `0`, nothing that has to be worked out.
   It is sent at bad moments, so it has to be safe at any time, and the rule must
   allow it. A lock on a spinning machine is safe when it is shut, not when it is
   open. If you want to leave it open after a normal end, write
@@ -85,6 +86,12 @@ Put every limit and every "never" of the task into these declarations, and the
 order of steps and the timing into the program. A rule that needs a memory, such
 as "too hot for more than 2 seconds" or "stay off until it was reset", belongs in
 the program or in a `machine`.
+
+If a program is stuck for a tenth of a second while a motor is on, for example in
+a C function that doesn't return, Dyno turns the motors off and ends it. So a
+function from C has to come back quickly: read a slow camera before you start the
+motors, or in a thread of its own.
+Motors and sensors can't be used in a `parallel for`.
 
 `extern fn` declares any other function from C, without these rules.
 
