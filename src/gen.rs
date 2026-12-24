@@ -165,7 +165,7 @@ fn c_name(i: usize, f: &FnInst) -> String {
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>) -> (String, String, String) {
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>) -> (String, String, String, String) {
     let mut g = Gen {
         ck,
         src,
@@ -333,12 +333,13 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         }
         code.push_str("}\n");
     }
-    let mut header = String::new();
+    let (mut header, mut python) = (String::new(), String::new());
     if let Some(name) = lib {
         settings.push_str("#define DY_LIB\n");
         header = g.header(name, !motors.is_empty());
+        python = g.python(name, !motors.is_empty());
     }
-    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header)
+    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python)
 }
 
 /// The name of a library as the first part of the names of its functions.
@@ -346,6 +347,12 @@ pub fn c_word(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     if s.starts_with(|c: char| c.is_ascii_digit()) { format!("_{s}") } else { s }
 }
+
+/// Words that Python keeps for itself.
+const PY_WORDS: &[&str] = &[
+    "and", "as", "async", "await", "class", "def", "del", "elif", "except", "finally", "from", "global", "import", "is",
+    "lambda", "nonlocal", "not", "or", "pass", "raise", "try", "with", "yield", "None", "True", "False", "out",
+];
 
 /// Words that a C or C++ compiler won't take as the name of a value.
 const C_WORDS: &[&str] = &[
@@ -991,6 +998,64 @@ impl Gen<'_> {
         (format!("{ret} {name}({})", if ps.is_empty() { "void".into() } else { ps.join(", ") }), body)
     }
 
+    /// The comment above an exported function, and the line it was declared with.
+    fn told(&self, name: &str) -> (Vec<String>, String) {
+        let func = &self.ck.funcs[name];
+        let text = &self.src.files[func.span.file as usize].1;
+        let start = text[..func.span.lo as usize].rfind('\n').map_or(0, |p| p + 1);
+        let mut notes: Vec<String> =
+            text[..start].lines().rev().take_while(|l| l.trim_start().starts_with("//")).map(|l| l.trim_start().trim_start_matches('/').trim().to_string()).collect();
+        notes.reverse();
+        (notes, text[start..].split('{').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    /// A Python module that loads the shared library and gives every exported
+    /// function the types it has in C. Without them Python would pass a `double`
+    /// as a whole number.
+    fn python(&mut self, lib: &str, motors: bool) -> String {
+        let insts = std::mem::take(&mut self.ck.insts);
+        let word = c_word(lib);
+        let from = std::path::Path::new(&self.src.files[0].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+        let mut p = format!("\"\"\"Made by `dyno lib {from} --python`. Change {from}, not this file.\n\nA measurement is a plain number in metres, kilograms, seconds, amperes, kelvin\nand radians. Call these functions from one thread.");
+        if motors {
+            p.push_str(" While a motor is on, call\nat least every 50 ms: `dyno_look()` if there is nothing else to ask. If no call\ncomes for a tenth of a second, or Python crashes or ends, every motor gets its\n`off` value. A program that stopped calling is ended.");
+        }
+        write!(p, "\n\"\"\"\nimport ctypes as _c\nimport os as _os\nimport sys as _sys\n\n_file = {{\"darwin\": \"lib{lib}.dylib\", \"win32\": \"{lib}.dll\"}}.get(_sys.platform, \"lib{lib}.so\")\n_lib = _c.CDLL(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _file))\n\n\ndef _c_function(name, result, *values):\n    f = getattr(_lib, name)\n    f.restype = result\n    f.argtypes = list(values)\n    return f\n").unwrap();
+        let safe = |n: &str| if PY_WORDS.contains(&n) || n.starts_with("dyno_") { format!("{n}_") } else { n.to_string() };
+        for f in insts.iter().filter(|f| f.role == Role::Export) {
+            let ctype = |g: &mut Gen, t: &Ty| format!("_c.c_{}", g.cty(t).trim_end_matches("_t"));
+            let (mut names, mut types) = (vec![], vec![]);
+            for (v, _) in &f.params {
+                let var = &f.vars[*v];
+                names.push(safe(&var.name));
+                types.push(ctype(self, &var.ty));
+            }
+            let (notes, sig) = self.told(&f.name);
+            let mut doc: Vec<String> = notes.iter().map(|n| n.replace('\\', "/").replace('"', "'")).collect();
+            if !doc.is_empty() {
+                doc.push(String::new());
+            }
+            doc.push(sig.replace('\\', "/").replace('"', "'"));
+            let name = safe(&f.name);
+            let call = format!("_{}({}", f.name, names.join(", "));
+            let (result, body) = if let Some(t) = f.ret.as_option() {
+                types.push(format!("_c.POINTER({})", ctype(self, t)));
+                doc.push("None when there is no value.".into());
+                let more = if names.is_empty() { "" } else { ", " };
+                ("_c.c_bool".to_string(), format!("    out = {}()\n    return out.value if {call}{more}_c.byref(out)) else None\n", ctype(self, t)))
+            } else if f.ret == Ty::Unit {
+                ("None".to_string(), format!("    {call})\n"))
+            } else {
+                (ctype(self, &f.ret), format!("    return {call})\n"))
+            };
+            let types: String = types.iter().map(|t| format!(", {t}")).collect();
+            write!(p, "\n\n_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
+        }
+        p.push_str("\n\ndef dyno_look():\n    \"\"\"Looks at the rules of the motors.\"\"\"\n    _lib.dyno_look()\n\n\ndef dyno_stop():\n    \"\"\"The normal end: every motor gets its `off` value, and none runs after it.\"\"\"\n    _lib.dyno_stop()\n");
+        self.ck.insts = insts;
+        p
+    }
+
     /// A measurement is a plain number in C, so the header says in which unit.
     fn unit_note(&self, t: &Ty) -> String {
         match t {
@@ -1012,17 +1077,10 @@ impl Gen<'_> {
         }
         write!(h, "\n#ifndef DYNO_{guard}_H\n#define DYNO_{guard}_H\n#include <stdbool.h>\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n").unwrap();
         for (i, f) in insts.iter().enumerate().filter(|(_, f)| f.role == Role::Export) {
-            // the comment above the function, and the line it was declared with
-            let func = &self.ck.funcs[&f.name];
-            let text = &self.src.files[func.span.file as usize].1;
-            let at = func.span.lo as usize;
-            let start = text[..at].rfind('\n').map_or(0, |p| p + 1);
-            let mut notes: Vec<&str> = text[..start].lines().rev().take_while(|l| l.trim_start().starts_with("//")).collect();
-            notes.reverse();
-            let sig = text[start..].split('{').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+            let (notes, sig) = self.told(&f.name);
             h.push('\n');
             for n in notes {
-                writeln!(h, "// {}", n.trim_start().trim_start_matches('/').trim()).unwrap();
+                writeln!(h, "// {n}").unwrap();
             }
             writeln!(h, "// {sig}\n{};", self.export(i, f, &c_word(lib)).0).unwrap();
         }

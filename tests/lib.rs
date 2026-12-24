@@ -94,6 +94,50 @@ fn library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Python that can load a library, if there is one.
+fn python() -> Option<String> {
+    let all = [std::env::var("PYTHON").unwrap_or_default(), "python3".into(), "python".into()];
+    all.into_iter().find(|p| !p.is_empty() && Command::new(p).args(["-c", "import ctypes"]).output().map_or(false, |o| o.status.success()))
+}
+
+/// The same library as a shared one, called from Python.
+#[test]
+fn from_python() {
+    let Some(py) = python() else {
+        println!("no python, so the library wasn't tried from it");
+        return;
+    };
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
+    let dir = std::env::temp_dir().join(format!("dyno-py-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(here.join("pump.dy")).arg(here.join("driver.c")).arg("--python").arg("-o").arg(dir.join("pump")));
+    assert!(s == 0, "the shared library doesn't build\n{e}");
+    let begin = "pump 100\nasked for 250: True\npower now 100\nmissing 0.30 m\nlight 0\n";
+    let mut all = vec![
+        ("plain", Some(0), "pump 0\npump 0\nasked with the lid open: False\nthird is 3\npump 0", ""),
+        ("after", Some(0), "pump 0\nasked after the end: False", ""),
+        ("exit", Some(3), "pump 0\nlight 1", ""),
+        ("raise", Some(1), "pump 0\nlight 1", "a bug in the program"),
+        ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
+        ("panic", Some(101), "pump 0\nlight 1", "index 7 is outside a list of 3"),
+    ];
+    if !windows() {
+        // Ctrl+C: the motors first, then Python gets its KeyboardInterrupt
+        all.push(("interrupt", None, "pump 0\nlight 1", "KeyboardInterrupt"));
+    }
+    for (what, code, out, err) in all {
+        let (s, o, e) = run(Command::new(&py).arg(here.join("host.py")).arg(&dir).arg(what));
+        let good = code.map_or(s != 0, |c| c == s) && o == format!("{begin}{out}") && e.contains(err);
+        assert!(good, "python: `{what}` ended with {s}\n{o}\n{e}");
+    }
+    let (s, o, e) = run(Command::new(&py).arg(here.join("host.py")).arg(&dir).arg("blind"));
+    assert!(s == 0 && o.starts_with("pump 0\nasked for 250: False\npower now 0\nno level\n"), "blind: {s}\n{o}\n{e}");
+    // without the C code of the pump there is no shared library
+    let (s, _, e) = run(dyno().arg("lib").arg(here.join("pump.dy")).arg("--shared").arg("-o").arg(dir.join("alone")));
+    assert!(s == 3 && e.contains("no C code has them"), "{s}\n{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The example in examples/gripper.cpp has to keep working.
 #[test]
 fn example() {

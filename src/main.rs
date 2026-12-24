@@ -40,6 +40,9 @@ options
                `void dyno_sleep(double seconds)` in the linked C code
   --tests      let `emit` print the test program
   --lib        let `emit` print the library
+  --shared     let `lib` build a shared library, with the C files after the
+               program in it
+  --python     the same, and a Python module that calls it
   --json       print mistakes as JSON, one per line
 ";
 
@@ -78,7 +81,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--shared" | "--python" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -155,15 +158,17 @@ fn main() {
             fail(&format!("`{}` would get a name that every library has. Give this one another name with `-o`", f.name));
         }
     }
-    if cmd == "lib" && !linked.is_empty() {
-        fail("`dyno lib` takes the program alone. Its C code is linked where the library is used");
+    // a shared library is complete, so the C code of the motors and sensors is in it
+    let shared = cmd == "lib" && (flags.contains("--shared") || flags.contains("--python"));
+    if cmd == "lib" && !shared && !linked.is_empty() {
+        fail("`dyno lib` takes the program alone. Its C code is linked where the library is used, or goes into the library with `--shared`");
     }
     if testing && program.tests.is_empty() {
         println!("{file} has no tests");
         return;
     }
     let release = flags.contains("--release");
-    let (settings, body, header) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()));
+    let (settings, body, header, python) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()));
     let settings = format!("{settings}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
@@ -178,13 +183,23 @@ fn main() {
     // also when it is built somewhere else, with CC=x86_64-w64-mingw32-gcc
     let windows = cfg!(windows) || cc.contains("mingw");
     let exe = match (cmd.as_str(), output) {
+        ("lib", _) if windows => lib_at.with_file_name(format!("{lib_name}.dll")),
+        ("lib", _) => lib_at.with_file_name(format!("lib{lib_name}.{}", if cfg!(target_os = "macos") { "dylib" } else { "so" })),
         ("build", Some(o)) => PathBuf::from(o),
         ("build", None) => PathBuf::from(format!("{}{}", path.file_stem().unwrap().to_string_lossy(), if windows { ".exe" } else { "" })),
         _ => dir.join(if windows { "main.exe" } else { "main" }),
     };
     let mut k = Command::new(&cc);
     k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
-    if cmd == "lib" {
+    let write = |name: String, text: &str| {
+        let at = lib_at.with_file_name(name);
+        if let Err(e) = std::fs::write(&at, text) {
+            eprintln!("can't write {}: {e}", at.display());
+            let _ = std::fs::remove_dir_all(&dir);
+            exit(2)
+        }
+    };
+    if cmd == "lib" && !shared {
         let clean = |code: i32| -> ! {
             let _ = std::fs::remove_dir_all(&dir);
             exit(code)
@@ -225,11 +240,7 @@ fn main() {
             }
             _ => {}
         }
-        let h = lib_at.with_file_name(format!("{lib_name}.h"));
-        if let Err(e) = std::fs::write(&h, header) {
-            eprintln!("can't write {}: {e}", h.display());
-            clean(2)
-        }
+        write(format!("{lib_name}.h"), &header);
         clean(0)
     }
     if flags.contains("--native") {
@@ -238,10 +249,22 @@ fn main() {
     if flags.contains("--sanitize") {
         k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
     }
+    if shared {
+        k.arg("-shared");
+        if !windows {
+            k.arg("-fPIC");
+        }
+        if cfg!(target_os = "linux") && !windows {
+            k.arg("-Wl,--no-undefined"); // a missing motor should show here, not when the library is loaded
+        }
+    }
     k.arg(&c).args(linked).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
     if windows {
         // nothing to install next to the program, and as much stack as elsewhere
-        k.args(["-static", "-lwinmm", "-Wl,--stack,8388608"]);
+        k.args(["-static", "-lwinmm"]);
+        if !shared {
+            k.arg("-Wl,--stack,8388608");
+        }
     }
     let r = k.output();
     let clean = |code: i32| -> ! {
@@ -270,7 +293,8 @@ fn main() {
                 if !missing.is_empty() && said.contains("ndefined") {
                     let names: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
                     eprintln!("{} {} declared here, but no C code has {}", names.join(", "), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { "it" } else { "them" });
-                    eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c`. `dyno test` needs none, there `given` says what a sensor reads");
+                    let how = if shared { " --shared" } else { "" };
+                    eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c{how}`. `dyno test` needs none, there `given` says what a sensor reads");
                     clean(3)
                 }
                 eprintln!("linking with the C code failed:\n{said}");
@@ -280,6 +304,13 @@ fn main() {
             clean(3)
         }
         _ => {}
+    }
+    if shared {
+        write(format!("{lib_name}.h"), &header);
+        if flags.contains("--python") {
+            write(format!("{lib_name}.py"), &python);
+        }
+        clean(0)
     }
     if cmd == "build" {
         clean(0)

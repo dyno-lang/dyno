@@ -1,0 +1,46 @@
+# Calls the library made from pump.dy through its Python module. The first
+# argument is the folder with the module, the second says what goes wrong.
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+import pump
+
+what = sys.argv[2]
+
+
+def say(text):
+    print(text, flush=True)
+
+
+if what == "blind":
+    pump._lib.go_blind()
+say(f"asked for 250: {pump.run(250)}")
+say(f"power now {pump.power_now()}")
+missing = pump.missing(0.40)
+say("no level" if missing is None else f"missing {missing:.2f} m")
+pump.light(False)
+if what == "stuck":
+    time.sleep(3)
+if what == "exit":
+    sys.exit(3)
+if what == "raise":
+    raise ValueError("a bug in the program")
+if what == "interrupt":
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(1)
+if what == "panic":
+    pump.third(7)
+if what == "after":
+    pump.dyno_stop()
+    say(f"asked after the end: {pump.run(40)}")
+    sys.exit(0)
+pump._lib.open_lid()
+for _ in range(4):
+    time.sleep(0.01)
+    pump.dyno_look()
+say(f"asked with the lid open: {pump.run(40)}")
+say(f"third is {pump.third(2)}")
+pump.dyno_stop()
