@@ -1,7 +1,7 @@
 # Safety experiment
 
-Does a language stop dangerous mistakes before they reach a motor? Three
-tests, in Python, C++, Rust and Dyno. A simulator plays every program through several
+Does a language stop dangerous mistakes before they reach a motor? Three tests,
+in Python, C++, Rust and Dyno. A simulator plays every program through several
 scenarios: sensors that go quiet, an emergency stop, a stuck joint. The last
 command stays on when a program crashes or returns, as it does with a real
 motor driver.
@@ -105,7 +105,7 @@ Afterwards we fixed what caused the lock to open. A rule that can refuse its own
 safe value doesn't build any more, and `off ... on crash` leaves a motor alone
 after a normal end. The new check refuses 5 of the 36 programs, the two locks and
 three drills whose spindle could be stopped inside the metal. The table above was
-made before that change.
+made before that change, with the compiler of commit `fb6e66f`.
 
 ## The rules
 
