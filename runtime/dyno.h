@@ -8,6 +8,17 @@
 #include <string.h>
 #include <time.h>
 
+// Programs with a parallel loop define DY_PARALLEL. Then every thread needs
+// its own copy of the state below.
+#ifdef DY_PARALLEL
+#include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
+#define DY_LOCAL static _Thread_local
+#else
+#define DY_LOCAL static
+#endif
+
 typedef char dy_unit;
 typedef struct { char *p; int64_t len, cap; } dy_str; // cap 0: the text is part of the program
 
@@ -16,22 +27,33 @@ typedef struct { char *p; int64_t len, cap; } dy_str; // cap 0: the text is part
 #define DY_IF_NOT(c) if (__builtin_expect(!(c), 0))
 
 static bool dy_testing, dy_virtual;
-static double dy_virtual_now;
+DY_LOCAL double dy_virtual_now;
 static jmp_buf dy_test_exit;
-static int64_t dy_live; // blocks that are allocated right now
+DY_LOCAL jmp_buf *dy_catch; // set while this thread works on a parallel loop
+DY_LOCAL int64_t dy_live;   // blocks that are allocated right now
+
+#ifdef DY_PARALLEL
+static _Atomic bool dy_failed;
+#define DY_FIRST() (!dy_catch || !atomic_exchange(&dy_failed, true))
+#else
+#define DY_FIRST() true
+#endif
 
 static DY_COLD void dy_stop(void) {
+    if (dy_catch) longjmp(*dy_catch, 1);
     if (dy_testing) longjmp(dy_test_exit, 1);
     exit(101);
 }
 
 static DY_COLD void dy_panic(const char *loc, const char *msg) {
+    if (!DY_FIRST()) dy_stop();
     fflush(stdout);
     fprintf(stderr, "%s%s: %s\n", dy_testing ? "  " : "panic at ", loc, msg);
     dy_stop();
 }
 
 static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
+    if (!DY_FIRST()) dy_stop();
     fflush(stdout);
     fprintf(stderr, "%s%s: %.*s\n", dy_testing ? "  " : "panic at ", loc, (int)s.len, s.p);
     dy_stop();
@@ -39,9 +61,84 @@ static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
 
 // ---- memory ----
 
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if __has_feature(address_sanitizer) || defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#define DY_CLOSE(p, n) ASAN_POISON_MEMORY_REGION(p, n)
+#define DY_OPEN(p, n) ASAN_UNPOISON_MEMORY_REGION(p, n)
+#else
+#define DY_CLOSE(p, n) ((void)0)
+#define DY_OPEN(p, n) ((void)0)
+#endif
+
+// Inside `arena { }` memory comes from large chunks, and nothing is freed until
+// the block ends. The checker makes sure that no value crosses its border.
+typedef struct dy_chunk { struct dy_chunk *prev; int64_t size; } dy_chunk;
+typedef struct { dy_chunk *chunk; char *top; } dy_mark;
+DY_LOCAL dy_chunk *dy_chunks, *dy_spare;
+DY_LOCAL char *dy_top, *dy_end;
+DY_LOCAL int dy_arenas; // how many arenas we are in
+
+static __attribute__((noinline)) void *dy_new_chunk(int64_t n) {
+    dy_chunk *c = dy_spare;
+    if (c && c->size >= n) {
+        dy_spare = NULL;
+    } else {
+        int64_t size = dy_chunks ? dy_chunks->size * 2 : 1 << 20;
+        if (size > 64 << 20) size = 64 << 20;
+        if (size < n) size = n;
+        c = malloc(sizeof *c + (size_t)size);
+        DY_IF_NOT(c) dy_panic("memory", "out of memory");
+        c->size = size;
+        DY_CLOSE(c + 1, (size_t)size);
+    }
+    c->prev = dy_chunks;
+    dy_chunks = c;
+    dy_top = (char *)(c + 1) + n;
+    dy_end = (char *)(c + 1) + c->size;
+    return c + 1;
+}
+
+static inline void *dy_bump(int64_t size) {
+    DY_IF_NOT(size <= INT64_MAX / 2) dy_panic("memory", "out of memory");
+    int64_t n = (size + 15) & ~(int64_t)15;
+    void *p = dy_top;
+    if (dy_end - dy_top < n) p = dy_new_chunk(n);
+    else dy_top += n;
+    DY_OPEN(p, (size_t)size);
+    return p;
+}
+
+static inline dy_mark dy_arena_in(void) {
+    dy_arenas++;
+    return (dy_mark){dy_chunks, dy_top};
+}
+
+static void dy_arena_out(dy_mark m) {
+    while (dy_chunks != m.chunk) {
+        dy_chunk *c = dy_chunks;
+        dy_chunks = c->prev;
+        DY_CLOSE(c + 1, (size_t)c->size);
+        if (!dy_spare || dy_spare->size < c->size) {
+            dy_chunk *old = dy_spare;
+            dy_spare = c;
+            c = old;
+        }
+        if (c) DY_OPEN(c + 1, (size_t)c->size);
+        free(c);
+    }
+    dy_top = m.top;
+    dy_end = m.chunk ? (char *)(m.chunk + 1) + m.chunk->size : NULL;
+    if (m.chunk) DY_CLOSE(dy_top, (size_t)(dy_end - dy_top));
+    dy_arenas--;
+}
+
 static void *dy_alloc(int64_t n, int64_t size) {
     if (n <= 0) return NULL;
     DY_IF_NOT(n <= INT64_MAX / (size ? size : 1)) dy_panic("memory", "the list is too large");
+    if (dy_arenas) return dy_bump(n * size + !size);
     void *p = malloc((size_t)(n * size) + !size);
     DY_IF_NOT(p) dy_panic("memory", "out of memory");
     dy_live++;
@@ -50,6 +147,7 @@ static void *dy_alloc(int64_t n, int64_t size) {
 
 static void *dy_zeroed(int64_t n, int64_t size) {
     if (n <= 0) return NULL;
+    if (dy_arenas) return memset(dy_alloc(n, size), 0, (size_t)(n * size));
     void *p = calloc((size_t)n, (size_t)size);
     DY_IF_NOT(p) dy_panic("memory", "out of memory");
     dy_live++;
@@ -57,17 +155,32 @@ static void *dy_zeroed(int64_t n, int64_t size) {
 }
 
 static void dy_free(void *p) {
+    if (dy_arenas) return;
     if (p) dy_live--;
     free(p);
 }
 
-static __attribute__((noinline)) void *dy_grow(void *p, int64_t *cap, int64_t size) {
-    int64_t n = *cap ? *cap * 2 : 4;
+// Gives the new place back as a value, so that a list in a variable never has
+// its address taken and can stay in registers.
+typedef struct { void *p; int64_t cap; } dy_room;
+
+static __attribute__((noinline)) dy_room dy_grow(void *p, int64_t cap, int64_t n, int64_t size) {
+    DY_IF_NOT(n <= INT64_MAX / (size ? size : 1)) dy_panic("memory", "the list is too large");
+    if (dy_arenas) {
+        int64_t have = (cap * size + 15) & ~(int64_t)15, want = (n * size + 15) & ~(int64_t)15;
+        if (p && (char *)p + have == dy_top && want - have <= dy_end - dy_top) {
+            dy_top += want - have;
+            DY_OPEN(p, (size_t)(n * size));
+            return (dy_room){p, n};
+        }
+        void *q = dy_alloc(n, size);
+        if (p) memcpy(q, p, (size_t)(cap * size));
+        return (dy_room){q, n};
+    }
     void *q = realloc(p, (size_t)(n * size) + !size);
     DY_IF_NOT(q) dy_panic("memory", "out of memory");
     if (!p) dy_live++;
-    *cap = n;
-    return q;
+    return (dy_room){q, n};
 }
 
 static DY_COLD void dy_bad_index(int64_t i, int64_t n, const char *loc) {
@@ -159,6 +272,43 @@ static inline double dy_fit_f(double v, double lo, double hi, const char *loc) {
     return v;
 }
 
+// Floats are added in eight lanes, so the last digits can differ from a loop
+// that adds them one by one. The result is the same on every machine.
+#define DY_TOTAL(T, K) \
+    static T dy_sum_##K(const T *p, int64_t n, const char *loc) { \
+        T s[8] = {0}, r = 0; \
+        int64_t i = 0; \
+        for (; i + 8 <= n; i += 8) for (int k = 0; k < 8; k++) s[k] += p[i + k]; \
+        for (; i < n; i++) r += p[i]; \
+        for (int k = 0; k < 8; k++) r += s[k]; \
+        return r; \
+    } \
+    static T dy_dot_##K(const T *p, int64_t n, const T *q, int64_t m, const char *loc) { \
+        DY_IF_NOT(n == m) dy_panic(loc, "`dot` needs two lists of the same length"); \
+        T s[8] = {0}, r = 0; \
+        int64_t i = 0; \
+        for (; i + 8 <= n; i += 8) for (int k = 0; k < 8; k++) s[k] += p[i + k] * q[i + k]; \
+        for (; i < n; i++) r += p[i] * q[i]; \
+        for (int k = 0; k < 8; k++) r += s[k]; \
+        return r; \
+    }
+#define DY_COUNT(T, K) \
+    static T dy_sum_##K(const T *p, int64_t n, const char *loc) { \
+        T r = 0; \
+        for (int64_t i = 0; i < n; i++) r = dy_add_##K(r, p[i], loc); \
+        return r; \
+    }
+DY_TOTAL(double, f64)
+DY_TOTAL(float, f32)
+DY_COUNT(int8_t, i8)
+DY_COUNT(int16_t, i16)
+DY_COUNT(int32_t, i32)
+DY_COUNT(int64_t, i64)
+DY_COUNT(uint8_t, u8)
+DY_COUNT(uint16_t, u16)
+DY_COUNT(uint32_t, u32)
+DY_COUNT(uint64_t, u64)
+
 // ---- text ----
 
 static inline void dy_str_drop(dy_str *s) {
@@ -213,8 +363,10 @@ static int dy_str_cmp(dy_str a, dy_str b) {
 }
 
 static void dy_print_str(dy_str s) {
+    flockfile(stdout); // lines from two threads must not mix
     if (s.len) fwrite(s.p, 1, (size_t)s.len, stdout);
     putchar('\n');
+    funlockfile(stdout);
 }
 
 static void dy_show_i(dy_str *b, int64_t v) {
@@ -284,9 +436,116 @@ static void dy_sleep(double d) {
     while (nanosleep(&t, &t) != 0) {}
 }
 
+// ---- parallel loops ----
+
+#ifdef DY_PARALLEL
+typedef void (*dy_body)(void *, int64_t, int64_t);
+
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t wake, done;
+    int threads, busy;
+    uint64_t round;
+    dy_body f;
+    void *c;
+    int64_t n, step, live;
+    double now;
+    _Atomic int64_t next;
+} dy_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
+DY_LOCAL bool dy_inside;
+
+// Takes pieces of the loop until none are left. A panic ends up here, and the
+// thread that started the loop passes it on.
+static void dy_share(void) {
+    jmp_buf here;
+    dy_catch = &here;
+    if (setjmp(here) == 0) {
+        while (!dy_failed) {
+            int64_t i = atomic_fetch_add(&dy_pool.next, dy_pool.step);
+            if (i >= dy_pool.n) break;
+            dy_pool.f(dy_pool.c, i, dy_pool.n - i < dy_pool.step ? dy_pool.n : i + dy_pool.step);
+        }
+    } else if (dy_arenas) {
+        dy_arenas = 1;
+        dy_arena_out((dy_mark){0});
+    }
+    dy_catch = NULL;
+}
+
+static void *dy_worker(void *arg) {
+    uint64_t round = 0;
+    dy_inside = true;
+    pthread_mutex_lock(&dy_pool.lock);
+    for (;;) {
+        while (round == dy_pool.round) pthread_cond_wait(&dy_pool.wake, &dy_pool.lock);
+        round = dy_pool.round;
+        dy_virtual_now = dy_pool.now;
+        pthread_mutex_unlock(&dy_pool.lock);
+        dy_share();
+        pthread_mutex_lock(&dy_pool.lock);
+        dy_pool.live += dy_live;
+        dy_live = 0;
+        if (dy_virtual_now > dy_pool.now) dy_pool.now = dy_virtual_now;
+        if (--dy_pool.busy == 0) pthread_cond_signal(&dy_pool.done);
+    }
+    return arg;
+}
+
+static void dy_start_workers(void) {
+    const char *e = getenv("DYNO_THREADS");
+    long n = e ? atol(e) : sysconf(_SC_NPROCESSORS_ONLN);
+    if (n > 256) n = 256;
+    dy_pool.threads = 1;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 8 << 20);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_t t;
+    while (dy_pool.threads < n && pthread_create(&t, &a, dy_worker, NULL) == 0) dy_pool.threads++;
+    pthread_attr_destroy(&a);
+}
+
+static void dy_parallel(dy_body f, void *c, int64_t n) {
+    if (n <= 0) return;
+    // memory from an arena belongs to one thread
+    if (n == 1 || dy_inside || dy_arenas) {
+        f(c, 0, n);
+        return;
+    }
+    if (!dy_pool.threads) dy_start_workers();
+    if (dy_pool.threads == 1) {
+        f(c, 0, n);
+        return;
+    }
+    pthread_mutex_lock(&dy_pool.lock);
+    dy_failed = false;
+    dy_pool.f = f;
+    dy_pool.c = c;
+    dy_pool.n = n;
+    dy_pool.step = n / (dy_pool.threads * 8) + 1;
+    dy_pool.next = 0;
+    dy_pool.now = dy_virtual_now;
+    dy_pool.busy = dy_pool.threads - 1;
+    dy_pool.round++;
+    pthread_cond_broadcast(&dy_pool.wake);
+    pthread_mutex_unlock(&dy_pool.lock);
+    dy_inside = true;
+    dy_share();
+    dy_inside = false;
+    pthread_mutex_lock(&dy_pool.lock);
+    while (dy_pool.busy) pthread_cond_wait(&dy_pool.done, &dy_pool.lock);
+    dy_live += dy_pool.live;
+    dy_pool.live = 0;
+    if (dy_pool.now > dy_virtual_now) dy_virtual_now = dy_pool.now;
+    pthread_mutex_unlock(&dy_pool.lock);
+    if (dy_failed) dy_stop();
+}
+#endif
+
 // ---- tests ----
 
 static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a, dy_str *b) {
+    if (!DY_FIRST()) dy_stop();
     fflush(stdout);
     fprintf(stderr, "%s%s: assert %s\n", dy_testing ? "  " : "panic at ", loc, text);
     if (a) fprintf(stderr, "    left:  %.*s\n    right: %.*s\n", (int)a->len, a->p, (int)b->len, b->p);
@@ -302,6 +561,10 @@ static int dy_run_tests(const dy_test *t, int n) {
     for (i = 0; i < n; i++) {
         dy_live = 0;
         dy_virtual_now = 0;
+        if (dy_arenas) { // the last test stopped inside one
+            dy_arenas = 1;
+            dy_arena_out((dy_mark){0});
+        }
         if (setjmp(dy_test_exit) == 0) {
             t[i].run();
             if (dy_live != 0) {
