@@ -455,6 +455,9 @@ test "the pump stops when the lid opens" {
 - `program_ends()` and `program_crashes()` give every motor what it gets at that
   moment, so a test can look at the `off` values with `sent`. After that every
   motor answers `false`, so they come last in a test.
+- `all_sent(set_pump)` is everything the motor got in this test, in order, as a
+  list. A value that was refused shows as the `off` value the motor got instead:
+  `assert all_sent(set_pusher) == [-1, 0]`.
 
 Write a test for every "never" and every limit of the task: bring the robot into
 the bad situation with `given`, and assert what the motors got. Try each rule in
