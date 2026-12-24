@@ -183,7 +183,7 @@ On an M4 Pro, one core, compared with C and Rust programs doing the same work:
 | particles | 146 ms | 28 ms | 147 ms | 31 ms |
 | sieve | 99 ms | | 99 ms | 99 ms |
 | spectral | 184 ms | | 149 ms | 187 ms |
-| trees | 205 ms | 32 ms | 233 ms | 31 ms |
+| trees | 194 ms | 30 ms | 219 ms | 32 ms |
 | words | 279 ms | | 329 ms | 279 ms |
 
 `particles` uses `columns` and `trees` uses `arena`. You can get the same speed
@@ -238,8 +238,7 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 ## Not there yet
 
 No files, no network, no maps, no closures. It doesn't run on microcontrollers
-yet, which is a big part of why it exists, so that's coming. Recursion that
-never ends just crashes.
+yet, which is a big part of why it exists, so that's coming.
 
 ## License
 
