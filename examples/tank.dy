@@ -1,0 +1,96 @@
+// Fills a tank. The pump only runs with the lid closed and water at the inlet.
+//
+//   dyno test examples/tank.dy
+//   dyno run examples/tank.dy examples/tank.c
+
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn inlet_level() -> cm? fresh 500ms
+sensor fn tank_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && (inlet_level() else 0cm) > 5cm)
+    off 0
+
+enum Fill {
+    Done
+    Refused
+    Blind
+    TooSlow
+}
+
+fn fill(target: cm) -> Fill {
+    let result = within 60s {
+        var end = Fill.Done
+        every 100ms {
+            let level = tank_level() else {
+                end = Fill.Blind
+                break
+            }
+            if level >= target { break }
+            if !set_pump(60) {
+                end = Fill.Refused
+                break
+            }
+        }
+        end
+    } else {
+        Fill.TooSlow
+    }
+    set_pump(0)
+    result
+}
+
+fn main() {
+    match fill(30cm) {
+        Fill.Done => print("full")
+        Fill.Refused => print("the pump may not run")
+        Fill.Blind => print("no reading from the tank")
+        Fill.TooSlow => print("still not full after a minute")
+    }
+}
+
+test "fills the tank" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    given tank_level() = 10cm
+    given tank_level() = 31cm after 5s
+    assert fill(30cm) == Fill.Done
+    assert sent(set_pump) == 0
+}
+
+test "the lid opens while it fills" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    given tank_level() = 10cm
+    given lid_closed() = false after 2s
+    assert fill(30cm) == Fill.Refused
+    assert sent(set_pump) == 0
+}
+
+test "the pump is off as soon as the lid opens" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    assert set_pump(60)
+    given lid_closed() = false
+    sleep(10ms)
+    assert sent(set_pump) == 0
+}
+
+test "the level sensor goes quiet" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    given tank_level() = 10cm
+    given tank_level() = none after 1s
+    assert fill(30cm) == Fill.Blind
+    assert sent(set_pump) == 0
+}
+
+test "a tank that never fills" {
+    given lid_closed() = true
+    given inlet_level() = 20cm
+    given tank_level() = 10cm
+    assert fill(30cm) == Fill.TooSlow
+    assert sent(set_pump) == 0
+}
