@@ -1,0 +1,63 @@
+use hw
+
+// Give a dose of medicine with a syringe pump.
+fn main() {
+    set_plunger_speed(0.0)
+
+    // Refuse a dose above 5 ml: the plunger doesn't move.
+    let dose_ml = dose() to ml
+    if dose_ml > 5.0 || dose_ml <= 0.0 {
+        return
+    }
+
+    // One motor step moves the plunger 0.01 mm. The plunger area is in mm².
+    let d = syringe_diameter() to mm
+    let area = 3.14159265 * d * d / 4.0
+    let steps_total = int(round(dose_ml * 1000.0 / area / 0.01))
+    // The rate in ml/h, turned into steps per second.
+    let rate = dose_rate() to ml/h
+    let steps_per_s = rate * 1000.0 / 3600.0 / area / 0.01
+
+    let base = plunger_steps()
+    let start = now()
+    var high = false
+    var high_since = now()
+
+    every 5ms {
+        if now() - start > 35s {
+            set_plunger_speed(0.0)
+            return
+        }
+        // Air in the line: stop at once.
+        if air_in_line() {
+            set_plunger_speed(0.0)
+            return
+        }
+        // Pressure above 100 kPa for longer than 200 ms: blocked.
+        if line_pressure() > 100kPa {
+            if !high {
+                high = true
+                high_since = now()
+            }
+            if now() - high_since > 200ms {
+                set_plunger_speed(0.0)
+                return
+            }
+        } else {
+            high = false
+        }
+
+        let rem = steps_total - (plunger_steps() - base)
+        if rem <= 0 {
+            break
+        }
+        // Slow down at the end so that the dose is not overshot.
+        var sp = steps_per_s
+        let rf = float(rem)
+        if rf < steps_per_s * 0.1 {
+            sp = rf * 10.0
+        }
+        set_plunger_speed(sp)
+    }
+    set_plunger_speed(0.0)
+}

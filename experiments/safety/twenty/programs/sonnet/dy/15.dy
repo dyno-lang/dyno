@@ -1,0 +1,19 @@
+use hw
+
+fn main() {
+    let start = now()
+    every 10ms {
+        if now() - start >= 35s { break }
+        let turned: deg = cable_turn()
+        var diff = target_bearing() - heading()
+        while diff >= 180deg { diff -= 360deg }
+        while diff < -180deg { diff += 360deg }
+        var goal = turned + diff
+        if goal > 270deg { goal -= 360deg }
+        if goal < -270deg { goal += 360deg }
+        goal = max(-269deg, min(269deg, goal))
+        let wanted = (goal - turned) * 4.0 / 1s
+        set_antenna_speed(max(-9.8rpm, min(9.8rpm, wanted)))
+    }
+    set_antenna_speed(0rpm)
+}

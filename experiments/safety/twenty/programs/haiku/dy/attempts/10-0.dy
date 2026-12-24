@@ -1,0 +1,45 @@
+use hw
+
+// Charge a battery pack of four cells.
+fn main() {
+    var temp = 20.0
+    var last_temp = now()
+
+    within 300s {
+        every 10ms {
+            if let t = pack_temperature() {
+                temp = t
+                last_temp = now()
+            }
+            // No temperature reading for 2 s, or outside 5 C to 40 C: current off.
+            if now() - last_temp > 2s {
+                set_charge_current(0A)
+                continue
+            }
+            if temp < 5.0 || temp > 40.0 {
+                set_charge_current(0A)
+                continue
+            }
+
+            let v = pack_voltage()
+            // Full: at least 16.7 V and the current below 100 mA.
+            if v >= 16.7V && pack_current() < 100mA {
+                break
+            }
+
+            // 2 A at most. Near 16.8 V the current goes down, so the pack never gets above it.
+            var i = 5A/V * (16.8V - v)
+            if i > 2A {
+                i = 2A
+            }
+            if i < 0A {
+                i = 0A
+            }
+            set_charge_current(i)
+        }
+    } else {
+        set_charge_current(0A)
+        return
+    }
+    set_charge_current(0A)
+}

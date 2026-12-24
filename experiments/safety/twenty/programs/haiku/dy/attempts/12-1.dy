@@ -1,0 +1,73 @@
+use hw
+
+// Fill a tank from another one.
+// state: 0 wait for the valve, 1 fill, 2 wait for the source to fill up
+fn main() {
+    let start = now()
+    var state = 0
+    var level = 0cm
+    var last_level = now()
+
+    set_tank_pump(0)
+    set_valve(true)
+    let open_since = now()
+
+    every 5ms {
+        // Whatever happens, after 120 s everything goes off.
+        if now() - start > 120s {
+            set_tank_pump(0)
+            set_valve(false)
+            return
+        }
+
+        if state == 0 {
+            set_tank_pump(0)
+            if valve_is_open() {
+                state = 1
+            } else if now() - open_since > 5s {
+                set_valve(false)
+                return
+            }
+        } else if state == 1 {
+            // Readings from the tank: none for 1 s means pump off.
+            if let l = tank_level() {
+                level = l
+                last_level = now()
+            }
+            if now() - last_level > 1s {
+                set_tank_pump(0)
+                continue
+            }
+            if level >= 80cm {
+                break
+            }
+            // The pump only runs while the valve is all the way open,
+            // and never when the source is nearly empty.
+            if !valve_is_open() {
+                set_tank_pump(0)
+                continue
+            }
+            if source_level() < 10cm {
+                set_tank_pump(0)
+                state = 2
+                continue
+            }
+            if level >= 81cm {
+                set_tank_pump(0)
+            } else if level > 70cm {
+                set_tank_pump(30)
+            } else {
+                set_tank_pump(100)
+            }
+        } else {
+            set_tank_pump(0)
+            if source_level() >= 20cm {
+                state = 1
+            }
+        }
+    }
+
+    // Filled: pump off first, then the valve.
+    set_tank_pump(0)
+    set_valve(false)
+}

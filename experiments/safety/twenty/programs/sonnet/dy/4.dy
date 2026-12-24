@@ -1,0 +1,27 @@
+use hw
+
+fn main() {
+    let start = now()
+    var touched = false
+    var empty = false
+    every 2ms {
+        if now() - start >= 20s { break }
+        let force = grip_force()
+        if empty {
+            if jaw_width() >= 80mm { break }
+            set_jaw_speed(30mm/s)
+            continue
+        }
+        if force >= 15N { break }
+        if force > 1N { touched = true }
+        if jaw_width() < 1mm && force < 0.3N {
+            empty = true
+            set_jaw_speed(30mm/s)
+        } else if touched || force > 0.3N {
+            set_jaw_speed(-2mm/s)
+        } else {
+            set_jaw_speed(-20mm/s)
+        }
+    }
+    set_jaw_speed(0mm/s)
+}

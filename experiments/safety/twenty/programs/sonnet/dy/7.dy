@@ -1,0 +1,36 @@
+use hw
+
+fn main() {
+    let start = now()
+    let target = min(target_altitude() to m, 29.8) * 1m
+    var landing = false
+    var charged_at = now()
+    var seen_at = now()
+    var height = 0m
+    var have = false
+    every 10ms {
+        let t = now()
+        if battery_voltage() >= 14V { charged_at = t }
+        if t - charged_at > 500ms { landing = true }
+        if t - start >= 25s { landing = true }
+        if let reading = altitude() {
+            height = reading
+            seen_at = t
+            have = true
+            if landing && height <= 10cm { break }
+            if landing {
+                if height <= 130cm {
+                    set_climb(-0.28m/s)
+                } else {
+                    set_climb(-0.95m/s)
+                }
+            } else {
+                let wanted = (target - height) / 1s
+                set_climb(max(-0.95m/s, min(1.9m/s, wanted)))
+            }
+        } else if !have || t - seen_at >= 450ms {
+            set_climb(0m/s)
+        }
+    }
+    set_climb(0m/s)
+}

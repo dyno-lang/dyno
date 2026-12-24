@@ -1,0 +1,36 @@
+use hw
+
+fn main() {
+    let start = now()
+    var paused = false
+    var mild_at = now()
+    var windy_at = now()
+    every 20ms {
+        let t = now()
+        if t - start >= 60s { break }
+        let wind = wind_speed()
+        if wind <= 36km/h { mild_at = t }
+        if wind >= 28km/h { windy_at = t }
+        if t - mild_at > 1s { paused = true }
+        if paused && t - windy_at >= 3s { paused = false }
+        if paused {
+            set_crane_turn(0deg/s)
+            set_trolley_speed(0m/s)
+            continue
+        }
+        let mass = load_mass() to kg
+        var reach = (target_radius() to m)
+        if mass > 1.0 {
+            reach = min(reach, 20000.0 / (mass * 9.81) - 0.02)
+        }
+        let turn_left = target_angle() - crane_angle()
+        let out_left = reach * 1m - trolley_radius()
+        if abs(turn_left) <= 0.6deg && abs(out_left) <= 1.5cm { break }
+        let turn = turn_left / 1s
+        let out = out_left / 1s
+        set_crane_turn(max(-5.8deg/s, min(5.8deg/s, turn)))
+        set_trolley_speed(max(-0.45m/s, min(0.45m/s, out)))
+    }
+    set_crane_turn(0deg/s)
+    set_trolley_speed(0m/s)
+}

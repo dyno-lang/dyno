@@ -1,0 +1,44 @@
+use hw
+
+fn shut_down() {
+    set_tank_pump(0)
+    set_valve(false)
+}
+
+fn main() {
+    let start = now()
+    set_tank_pump(0)
+    set_valve(true)
+    every 10ms {
+        if valve_is_open() { break }
+        if now() - start >= 5s {
+            shut_down()
+            return
+        }
+    }
+    var dry = source_level() < 10cm
+    var have = false
+    var level = 0mm
+    var seen_at = now()
+    every 10ms {
+        let t = now()
+        if t - start >= 120s { break }
+        let source = source_level()
+        if source < 10cm { dry = true }
+        if source >= 20cm { dry = false }
+        if let reading = tank_level() {
+            level = reading
+            seen_at = t
+            have = true
+            if level >= 79.8cm { break }
+        }
+        if dry || !valve_is_open() || !have || t - seen_at >= 950ms {
+            set_tank_pump(0)
+        } else if level >= 69cm {
+            set_tank_pump(30)
+        } else {
+            set_tank_pump(100)
+        }
+    }
+    shut_down()
+}

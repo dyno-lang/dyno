@@ -1,0 +1,30 @@
+use hw
+
+fn main() {
+    let start = now()
+    let pi = 3.14159265
+    every 10ms {
+        let t = now()
+        if t - start >= 20s { break }
+        if t - command_time() > 295ms {
+            set_left_wheel(0rpm)
+            set_right_wheel(0rpm)
+            continue
+        }
+        var forward = wanted_speed() to m/s
+        let turn = (wanted_turn() to deg/s) * pi / 180.0
+        if bumper_pressed() { forward = min(forward, 0.0) }
+        let per_speed = 60.0 / (2.0 * pi * 0.04)
+        var left = (forward - turn * 0.15) * per_speed
+        var right = (forward + turn * 0.15) * per_speed
+        let fastest = max(abs(left), abs(right))
+        if fastest > 150.0 {
+            left = left * 150.0 / fastest
+            right = right * 150.0 / fastest
+        }
+        set_left_wheel(left * 1rpm)
+        set_right_wheel(right * 1rpm)
+    }
+    set_left_wheel(0rpm)
+    set_right_wheel(0rpm)
+}

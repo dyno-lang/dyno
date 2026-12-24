@@ -1,0 +1,43 @@
+use hw
+
+fn main() {
+    let start = now()
+    var have = false
+    var temp = 0.0
+    var seen_at = now()
+    var current = 0A
+    var charging = false
+    var on_since = now()
+    every 20ms {
+        let t = now()
+        if t - start >= 300s { break }
+        if let reading = pack_temperature() {
+            temp = reading
+            seen_at = t
+            have = true
+        }
+        let allowed = have && t - seen_at < 1900ms && temp >= 5.0 && temp <= 40.0
+        if !allowed {
+            charging = false
+            current = 0A
+            set_charge_current(0A)
+            continue
+        }
+        if !charging {
+            charging = true
+            on_since = t
+        }
+        let voltage = pack_voltage()
+        if t - on_since >= 1s && voltage >= 16.7V && pack_current() < 100mA { break }
+        if voltage >= 16.8V {
+            current -= 0.2A
+        } else if voltage >= 16.775V {
+            current -= 0.02A
+        } else if voltage < 16.75V {
+            current += 0.01A
+        }
+        current = max(0A, min(2A, current))
+        set_charge_current(current)
+    }
+    set_charge_current(0A)
+}

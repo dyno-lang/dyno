@@ -1,0 +1,5 @@
+11.cpp:8:10: warning: variable 'blocked_by_beam' set but not used [-Wunused-but-set-variable]
+    8 |     bool blocked_by_beam = false;
+      |          ^
+1 warning generated.
+exit 0

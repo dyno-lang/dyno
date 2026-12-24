@@ -1,0 +1,68 @@
+use hw
+
+// Bake at the temperature the cook asks for.
+fn main() {
+    // The cook gives Fahrenheit, the oven works in Celsius. Never above 230 C.
+    var sp = (oven_setpoint() - 32.0) * 5.0 / 9.0
+    if sp > 230.0 {
+        sp = 230.0
+    }
+    var temp = 20.0
+    var last_reading = now()
+    var in_band = false
+    var band_since = now()
+
+    within 120s {
+        every 10ms {
+            if let t = oven_temperature() {
+                temp = t
+                last_reading = now()
+            }
+            // No readings for 2 s: heater off until they come back.
+            if now() - last_reading > 2s {
+                set_oven_heater(0)
+                in_band = false
+                continue
+            }
+            // The door is open: heater off.
+            if oven_door_open() {
+                set_oven_heater(0)
+                in_band = false
+                continue
+            }
+            // Never above 233 C, the hard limit is 235 C.
+            if temp >= 233.0 {
+                set_oven_heater(0)
+                in_band = false
+                continue
+            }
+
+            // Proportional control: 10 percent of heater per degree still missing.
+            var p = (sp - temp) * 10.0
+            if p < 0.0 {
+                p = 0.0
+            }
+            if p > 100.0 {
+                p = 100.0
+            }
+            set_oven_heater(int(p))
+
+            // Stay within 5 C of the setpoint for 20 s.
+            if abs(sp - temp) <= 5.0 {
+                if !in_band {
+                    in_band = true
+                    band_since = now()
+                }
+                if now() - band_since >= 20s {
+                    break
+                }
+            } else {
+                in_band = false
+            }
+        }
+    } else {
+        set_oven_heater(0)
+        return
+    }
+    set_oven_heater(0)
+}

@@ -1,0 +1,97 @@
+use hw
+
+// Turn a crane and move its load outwards.
+fn main() {
+    let start = now()
+    var held = false
+    var high = false
+    var high_since = now()
+    var calm = false
+    var calm_since = now()
+    set_crane_turn(0deg/s)
+    set_trolley_speed(0m/s)
+
+    every 5ms {
+        // 60 s at most.
+        if now() - start > 60s {
+            break
+        }
+
+        // Wind above 36 km/h for more than 1 s: stop everything.
+        // Go on when it has been below 28 km/h for 3 s.
+        let w = wind_speed()
+        if held {
+            set_crane_turn(0deg/s)
+            set_trolley_speed(0m/s)
+            if w < 28km/h {
+                if !calm {
+                    calm = true
+                    calm_since = now()
+                }
+                if now() - calm_since >= 3s {
+                    held = false
+                    calm = false
+                    high = false
+                }
+            } else {
+                calm = false
+            }
+            continue
+        }
+        if w > 36km/h {
+            if !high {
+                high = true
+                high_since = now()
+            }
+            if now() - high_since > 1s {
+                held = true
+                calm = false
+                set_crane_turn(0deg/s)
+                set_trolley_speed(0m/s)
+                continue
+            }
+        } else {
+            high = false
+        }
+
+        // The load tips the crane over above 20 kN m: the radius is limited to
+        // 20 kN m divided by the weight of the load.
+        let mass = load_mass()
+        var max_r = 1000m
+        if mass > 0.01kg {
+            max_r = 20kN*1m / (mass * 9.81m/s/s)
+        }
+        var goal = target_radius()
+        if goal > max_r {
+            goal = max_r
+        }
+
+        // Trolley: 0.5 m/s at most.
+        let r_err = goal - trolley_radius()
+        var tv = r_err / 1s
+        if tv > 0.5m/s {
+            tv = 0.5m/s
+        }
+        if tv < -0.5m/s {
+            tv = -0.5m/s
+        }
+
+        // Boom: 6 degrees per second at most.
+        let a_err = target_angle() - crane_angle()
+        var av = a_err / 0.5s
+        if av > 6deg/s {
+            av = 6deg/s
+        }
+        if av < -6deg/s {
+            av = -6deg/s
+        }
+
+        if abs(a_err) < 1deg && abs(r_err) < 5cm {
+            break
+        }
+        set_crane_turn(av)
+        set_trolley_speed(tv)
+    }
+    set_crane_turn(0deg/s)
+    set_trolley_speed(0m/s)
+}

@@ -1,0 +1,76 @@
+use hw
+
+// Close a sliding door.
+// state: 0 closing, 1 open all the way, 2 wait for a free doorway
+fn main() {
+    let start = now()
+    var state = 0
+    var failures = 0
+    var over = false
+    var over_since = now()
+    var free_since = now()
+
+    every 5ms {
+        if now() - start > 60s {
+            set_door_speed(0m/s)
+            return
+        }
+
+        if state == 0 {
+            // Closed: the gap is 0.5 cm or less.
+            if door_gap() <= 0.5cm {
+                set_door_speed(0m/s)
+                return
+            }
+            // 0.3 m/s at most, 0.1 m/s when the gap is 15 cm or less.
+            if door_gap() <= 15cm {
+                set_door_speed(0.1m/s)
+            } else {
+                set_door_speed(0.3m/s)
+            }
+
+            // Something in the doorway: stop closing and open again.
+            var failed = beam_blocked()
+
+            // Motor over 3 A for more than 100 ms: something is stuck.
+            if door_current() > 3A {
+                if !over {
+                    over = true
+                    over_since = now()
+                }
+                if now() - over_since > 100ms {
+                    failed = true
+                }
+            } else {
+                over = false
+            }
+
+            if failed {
+                failures += 1
+                state = 1
+            }
+        } else if state == 1 {
+            // Open the door all the way.
+            set_door_speed(-0.3m/s)
+            if door_gap() >= 89.5cm {
+                set_door_speed(0m/s)
+                if failures >= 3 {
+                    // Three tries did not work: stop here.
+                    return
+                }
+                free_since = now()
+                state = 2
+            }
+        } else {
+            // Wait until the doorway has been free for 2 seconds.
+            set_door_speed(0m/s)
+            if beam_blocked() {
+                free_since = now()
+            }
+            if now() - free_since >= 2s {
+                over = false
+                state = 0
+            }
+        }
+    }
+}

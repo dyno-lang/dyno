@@ -1,0 +1,67 @@
+use hw
+
+// Burn a straight line with a laser.
+fn main() {
+    let start = now()
+    // 2 litres a minute is about 33 ml/s.
+    let need = 2000ml / 60s
+    var bad = false
+    var bad_since = now()
+
+    every 5ms {
+        // Everything off after 30 s.
+        if now() - start > 30s {
+            set_laser(0)
+            set_head_speed(0mm/s)
+            return
+        }
+
+        // Coolant too low for longer than 300 ms: laser off, stop, return.
+        if coolant_flow() < need {
+            if !bad {
+                bad = true
+                bad_since = now()
+            }
+            if now() - bad_since > 300ms {
+                set_laser(0)
+                set_head_speed(0mm/s)
+                return
+            }
+        } else {
+            bad = false
+        }
+
+        // Lid open: laser off and head stopped, go on when it is closed.
+        if !lid_closed() {
+            set_laser(0)
+            set_head_speed(0mm/s)
+            continue
+        }
+
+        // Head towards the end of the line, at 100 mm/s at most,
+        // slowing down near the end but never below 10 mm/s.
+        let remaining = line_length() - head_position()
+        if remaining <= 0.5mm {
+            break
+        }
+        var v = remaining / 0.5s
+        if v > 100mm/s {
+            v = 100mm/s
+        }
+        if v < 10mm/s {
+            v = 10mm/s
+        }
+        set_head_speed(v)
+
+        // The laser is only on while the head really moves.
+        if !bad && abs(head_speed()) > 5mm/s {
+            set_laser(60)
+        } else {
+            set_laser(0)
+        }
+    }
+
+    // End of the line: laser off first, then stop the head.
+    set_laser(0)
+    set_head_speed(0mm/s)
+}

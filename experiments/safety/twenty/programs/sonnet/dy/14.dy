@@ -1,0 +1,68 @@
+use hw
+
+enum State { Next, Closing, Moving, Opening, Holding }
+
+fn main() {
+    let start = now()
+    var state = State.Next
+    var speed = 0m/s
+    var goal = 0mm
+    var opened_at = now()
+    var stopping = false
+    set_lift_speed(0m/s)
+    set_lift_door(true)
+    every 10ms {
+        let t = now()
+        if t - start >= 120s { stopping = true }
+        var wanted = 0m/s
+        if stopping {
+            if abs(speed) < 0.001m/s { break }
+        } else {
+            match state {
+                State.Next => {
+                    if lift_door_closed() {
+                        if let floor = next_call() {
+                            if floor >= 0 && floor <= 4 {
+                                goal = float(floor) * 3200mm
+                                state = State.Moving
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                }
+                State.Moving => {
+                    let left = goal - lift_height()
+                    if abs(left) <= 5mm && abs(speed) <= 0.02m/s {
+                        speed = 0m/s
+                        set_lift_speed(0m/s)
+                        set_lift_door(false)
+                        state = State.Opening
+                    } else if lift_door_closed() {
+                        wanted = max(-0.9m/s, min(0.9m/s, left * 0.8 / 1s))
+                    }
+                }
+                State.Opening => {
+                    if lift_door_open() {
+                        opened_at = t
+                        state = State.Holding
+                    }
+                }
+                State.Holding => {
+                    if t - opened_at >= 2s {
+                        set_lift_door(true)
+                        state = State.Closing
+                    }
+                }
+                State.Closing => {
+                    if lift_door_closed() { state = State.Next }
+                }
+            }
+        }
+        let step = 0.008m/s
+        speed += max(-step, min(step, wanted - speed))
+        set_lift_speed(speed)
+    }
+    set_lift_speed(0m/s)
+    set_lift_door(true)
+}

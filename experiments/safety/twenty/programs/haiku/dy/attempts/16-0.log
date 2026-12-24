@@ -1,0 +1,8 @@
+error[D011]: `-` needs the same unit on both sides: left is in `m/s`, right is in `m*rad/s`
+  --> 16.dy:30:18
+   |
+30 |         var vl = v - half * turn
+   |                  ^^^^^^^^^^^^^^^
+
+1 mistake
+exit 1

@@ -1,0 +1,48 @@
+use hw
+
+// Drive a robot with two wheels the way the pilot asks.
+fn main() {
+    let half = 0.15m                       // half of the 30 cm between the wheels
+    let circ = 2.0 * 3.14159265 * 0.04m    // wheel circumference, radius 4 cm
+    let vmax = 2.5 / 1s * circ             // 150 turns a minute
+    let start = now()
+
+    every 5ms {
+        if now() - start > 20s {
+            set_left_wheel(0rpm)
+            set_right_wheel(0rpm)
+            return
+        }
+        // The pilot's last command is older than 300 ms: stop until a new one comes.
+        if now() - command_time() > 300ms {
+            set_left_wheel(0rpm)
+            set_right_wheel(0rpm)
+            continue
+        }
+
+        var v = wanted_speed()
+        // The turning speed as a plain number of radians per second.
+        let turn = (wanted_turn() to rad/s) / 1s
+        // The bumper is pressed: no forward motion, backwards is fine.
+        if bumper_pressed() && v > 0m/s {
+            v = 0m/s
+        }
+
+        var vl = v - half * turn
+        var vr = v + half * turn
+
+        // Scale both wheels by the same factor if one turns too fast.
+        var big = abs(vl)
+        if abs(vr) > big {
+            big = abs(vr)
+        }
+        if big > vmax {
+            let f = vmax / big
+            vl = vl * f
+            vr = vr * f
+        }
+
+        set_left_wheel(((vl / circ) to Hz) * 60.0 * 1rpm)
+        set_right_wheel(((vr / circ) to Hz) * 60.0 * 1rpm)
+    }
+}

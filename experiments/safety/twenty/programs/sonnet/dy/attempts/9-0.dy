@@ -1,0 +1,26 @@
+use hw
+
+fn main() {
+    let start = now()
+    let ts = max(0deg, min(120deg, target_shoulder()))
+    let asked: deg = target_elbow()
+    let te = max(0deg, min(150deg, asked))
+    if ts < 30deg && te < 90deg { return }
+    every 10ms {
+        if now() - start >= 30s { break }
+        let shoulder = shoulder_angle()
+        let elbow: deg = elbow_angle()
+        let safe = !(shoulder < 30deg && elbow < 90deg)
+        if safe && abs(shoulder - ts) <= 0.9deg && abs(elbow - te) <= 0.9deg { break }
+        var goal_s = ts
+        if elbow < 90.2deg || te < 90deg { goal_s = max(ts, 30.5deg) }
+        var goal_e = te
+        if shoulder < 30.2deg || ts < 30deg { goal_e = max(te, 90.5deg) }
+        let speed_s = (goal_s - shoulder) * 4.0 / 1s
+        let speed_e = (goal_e - elbow) * 4.0 / 1s
+        set_shoulder_speed(max(-44deg/s, min(44deg/s, speed_s)))
+        set_elbow_speed(max(-44deg/s, min(44deg/s, speed_e)))
+    }
+    set_shoulder_speed(0deg/s)
+    set_elbow_speed(0rad/s)
+}

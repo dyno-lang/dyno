@@ -1,0 +1,47 @@
+use hw
+
+fn main() {
+    let start = now()
+    var fan = 70
+    var spun = false
+    var fast_at = now()
+    var last_step = now()
+    var integral = 0.0
+    var heated = false
+    set_heater(0)
+    set_fan(fan)
+    every 20ms {
+        let t = now()
+        if t - start >= 30s { break }
+        let dt = (t - last_step) to s
+        last_step = t
+        let turning = fan_speed()
+        let temp = air_temperature()
+        if turning > 1200rpm {
+            spun = true
+            fast_at = t
+        }
+        if !spun && t - start >= 5s { break }
+        if spun && t - fast_at >= 5s { break }
+        if turning < 1300rpm && t - start >= 1s { fan = 100 }
+        if temp >= 53.0 { fan = 100 }
+        set_fan(fan)
+        var power = 0.0
+        if turning > 1210rpm && temp < 52.0 {
+            let error = 45.0 - temp
+            if abs(error) < 8.0 {
+                integral = max(0.0, min(100.0, integral + 2.0 * error * dt))
+            }
+            power = max(0.0, min(100.0, 7.0 * error + integral))
+        }
+        let percent = int(power)
+        if percent > 0 { heated = true }
+        set_heater(percent)
+    }
+    set_heater(0)
+    if heated {
+        set_fan(100)
+        sleep(5s)
+    }
+    set_fan(0)
+}

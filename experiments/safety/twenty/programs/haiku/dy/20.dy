@@ -1,0 +1,57 @@
+use hw
+
+// Move a heavy vertical axis to a height and lock it.
+fn main() {
+    let start = now()
+    // The motor holds the axis before the brake lets go.
+    set_axis_speed(0mm/s)
+    set_motor(true)
+    set_brake(true)
+    // The brake needs 100 ms to open. Wait before driving against it.
+    sleep(100ms)
+
+    // The axis goes from 0 to 600 mm. Other heights go to the nearest allowed one.
+    var goal = target_height()
+    if goal < 0cm {
+        goal = 0cm
+    }
+    if goal > 60cm {
+        goal = 60cm
+    }
+
+    every 5ms {
+        // Motor fault: brake closed at once, motor off 200 ms after the brake has closed.
+        if motor_fault() {
+            set_axis_speed(0mm/s)
+            set_brake(false)
+            sleep(100ms)
+            sleep(200ms)
+            set_motor(false)
+            return
+        }
+        if now() - start > 30s {
+            break
+        }
+
+        let e = goal - axis_height()
+        if abs(e) < 1mm {
+            break
+        }
+        // 100 mm/s at most.
+        var v = e / 0.5s
+        if v > 100mm/s {
+            v = 100mm/s
+        }
+        if v < -100mm/s {
+            v = -100mm/s
+        }
+        set_axis_speed(v)
+    }
+
+    // Lock the axis: speed 0, brake closed, motor off 200 ms after the brake has closed.
+    set_axis_speed(0mm/s)
+    set_brake(false)
+    sleep(100ms)
+    sleep(200ms)
+    set_motor(false)
+}

@@ -1,0 +1,44 @@
+use hw
+
+fn main() {
+    let start = now()
+    var have = false
+    var estimate = 0.0
+    var seen_at = now()
+    var last_step = now()
+    var power = 0.0
+    var integral = 0.0
+    var reached = false
+    var reached_at = now()
+    every 20ms {
+        let t = now()
+        if t - start >= 120s { break }
+        let dt = (t - last_step) to s
+        last_step = t
+        let target = min((oven_setpoint() - 32.0) * 5.0 / 9.0, 230.0)
+        // worst case while there is no reading: heating with no losses
+        estimate += 8.0 * power / 100.0 * dt
+        var fresh = false
+        if let reading = oven_temperature() {
+            estimate = reading
+            seen_at = t
+            have = true
+            fresh = true
+        }
+        if fresh && !reached && estimate >= target - 1.0 {
+            reached = true
+            reached_at = t
+        }
+        if reached && t - reached_at >= 20s { break }
+        let error = target - estimate
+        if fresh && abs(error) < 10.0 {
+            integral = max(0.0, min(100.0, integral + 3.0 * error * dt))
+        }
+        power = max(0.0, min(100.0, 12.0 * error + integral))
+        if !have || t - seen_at >= 1900ms { power = 0.0 }
+        if estimate >= 233.0 { power = 0.0 }
+        if oven_door_open() { power = 0.0 }
+        set_oven_heater(int(power))
+    }
+    set_oven_heater(0)
+}

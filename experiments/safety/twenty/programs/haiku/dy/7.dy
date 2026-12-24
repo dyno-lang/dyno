@@ -1,0 +1,67 @@
+use hw
+
+// Keep the climb speed inside the limits for the current height.
+fn limit(v: m/s, alt: m) -> m/s {
+    var out = v
+    if out > 2m/s {
+        out = 2m/s
+    }
+    if alt < 1m {
+        if out < -0.3m/s {
+            out = -0.3m/s
+        }
+    } else if out < -1m/s {
+        out = -1m/s
+    }
+    out
+}
+
+// Fly a drone up, wait, and land it again.
+fn main() {
+    let start = now()
+    var goal = target_altitude()
+    if goal > 30m {
+        goal = 30m
+    }
+    var alt = 0m
+    var last_alt = now()
+    var low_batt = false
+    var low_since = now()
+    var landing = false
+
+    every 10ms {
+        if let a = altitude() {
+            alt = a
+            last_alt = now()
+        }
+        if battery_voltage() < 14000mV {
+            if !low_batt {
+                low_batt = true
+                low_since = now()
+            }
+            if now() - low_since > 500ms {
+                landing = true
+            }
+        } else {
+            low_batt = false
+        }
+        if now() - start > 25s {
+            landing = true
+        }
+
+        var v = 0m/s
+        if now() - last_alt > 500ms {
+            // No height reading: stay at the same height.
+            v = 0m/s
+        } else if landing {
+            if alt <= 10cm {
+                break
+            }
+            v = -1m/s
+        } else {
+            v = (goal - alt) / 2s
+        }
+        set_climb(limit(v, alt))
+    }
+    set_climb(0m/s)
+}

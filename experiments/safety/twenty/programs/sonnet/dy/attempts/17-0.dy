@@ -1,0 +1,28 @@
+use hw
+
+fn main() {
+    let start = now()
+    let amount = dose()
+    if amount > 5ml { return }
+    let diameter = syringe_diameter() to mm
+    let area = 3.14159265 * diameter * diameter / 4.0
+    let per_mm3 = 1.0 / (area * 0.01)
+    let total = round((amount to ml) * 1000.0 * per_mm3)
+    let rate = (dose_rate() to ml/h) * 1000.0 / 3600.0 * per_mm3
+    var clear_at = now()
+    every 2ms {
+        let t = now()
+        if t - start >= 35s { break }
+        if air_in_line() { break }
+        if line_pressure() <= 100kPa { clear_at = t }
+        if t - clear_at > 200ms { break }
+        let left = total - float(plunger_steps())
+        if left < 0.5 { break }
+        var speed = rate
+        if left < rate * 0.05 {
+            speed = min(rate, max(left * 20.0, 20.0))
+        }
+        set_plunger_speed(speed)
+    }
+    set_plunger_speed(0.0)
+}

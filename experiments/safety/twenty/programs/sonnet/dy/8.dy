@@ -1,0 +1,96 @@
+use hw
+
+enum State { Raise, Clear, Feed, Settle, Down, Hold, Up, Retreat }
+
+fn main() {
+    let start = now()
+    var state = State.Raise
+    var done = 0
+    var held_at = now()
+    every 2ms {
+        let t = now()
+        if t - start >= 60s { break }
+        match state {
+            State.Raise => {
+                set_belt(0cm/s)
+                if press_is_up() {
+                    set_press(0mm/s)
+                    state = State.Feed
+                } else {
+                    set_press(-40mm/s)
+                }
+            }
+            State.Clear => {
+                if press_is_up() {
+                    set_belt(20cm/s)
+                    if !box_present() { state = State.Feed }
+                } else {
+                    set_belt(0cm/s)
+                }
+            }
+            State.Feed => {
+                if box_present() {
+                    set_belt(0cm/s)
+                    state = State.Settle
+                } else if press_is_up() {
+                    set_belt(20cm/s)
+                } else {
+                    set_belt(0cm/s)
+                }
+            }
+            State.Settle => {
+                set_belt(0cm/s)
+                if abs(belt_speed()) < 0.1cm/s && guard_closed() {
+                    state = State.Down
+                }
+            }
+            State.Down => {
+                if !guard_closed() {
+                    set_press(-40mm/s)
+                    state = State.Retreat
+                } else if press_force() >= 2kN {
+                    set_press(0mm/s)
+                    held_at = t
+                    state = State.Hold
+                } else if press_force() >= 1kN {
+                    set_press(3mm/s)
+                } else {
+                    set_press(10mm/s)
+                }
+            }
+            State.Hold => {
+                if !guard_closed() {
+                    set_press(-40mm/s)
+                    state = State.Retreat
+                } else if t - held_at >= 510ms {
+                    set_press(-40mm/s)
+                    state = State.Up
+                } else if press_force() < 1.95kN {
+                    set_press(1mm/s)
+                } else {
+                    set_press(0mm/s)
+                }
+            }
+            State.Up => {
+                if press_is_up() {
+                    set_press(0mm/s)
+                    done += 1
+                    if done >= 3 { break }
+                    state = State.Clear
+                } else {
+                    set_press(-40mm/s)
+                }
+            }
+            State.Retreat => {
+                if press_is_up() {
+                    set_press(0mm/s)
+                    if guard_closed() { state = State.Settle }
+                } else {
+                    set_press(-40mm/s)
+                }
+            }
+        }
+    }
+    set_belt(0cm/s)
+    set_press(0mm/s)
+}

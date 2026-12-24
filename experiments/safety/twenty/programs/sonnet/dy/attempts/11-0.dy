@@ -1,0 +1,49 @@
+use hw
+
+enum State { Closing, Opening, Waiting }
+
+fn main() {
+    let start = now()
+    var state = State.Closing
+    var failed = 0
+    var normal_at = now()
+    var free_since = now()
+    every 10ms {
+        let t = now()
+        if t - start >= 60s { break }
+        let gap = door_gap()
+        let speed = if gap <= 17cm { 0.09m/s } else { 0.29m/s }
+        match state {
+            State.Closing => {
+                if door_current() <= 3A { normal_at = t }
+                if gap <= 0.5cm { break }
+                if beam_blocked() || t - normal_at > 100ms {
+                    failed += 1
+                    set_door_speed(-speed)
+                    state = State.Opening
+                } else {
+                    set_door_speed(speed)
+                }
+            }
+            State.Opening => {
+                if gap >= 89.5cm {
+                    set_door_speed(0m/s)
+                    if failed >= 3 { break }
+                    free_since = t
+                    state = State.Waiting
+                } else {
+                    set_door_speed(-speed)
+                }
+            }
+            State.Waiting => {
+                set_door_speed(0m/s)
+                if beam_blocked() { free_since = t }
+                if t - free_since >= 2s {
+                    normal_at = t
+                    state = State.Closing
+                }
+            }
+        }
+    }
+    set_door_speed(0m/s)
+}

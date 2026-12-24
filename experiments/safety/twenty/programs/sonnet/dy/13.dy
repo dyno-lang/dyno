@@ -1,0 +1,32 @@
+use hw
+
+fn main() {
+    let start = now()
+    let length = line_length()
+    var cooled_at = now()
+    every 5ms {
+        let t = now()
+        if t - start >= 30s { break }
+        if coolant_flow() >= 2000ml / 60s { cooled_at = t }
+        if t - cooled_at > 300ms { break }
+        let left = length - head_position()
+        if left <= 0.2mm { break }
+        if !lid_closed() {
+            set_laser(0)
+            set_head_speed(0mm/s)
+            continue
+        }
+        if left <= 5mm {
+            set_head_speed(20mm/s)
+        } else {
+            set_head_speed(90mm/s)
+        }
+        if head_speed() > 7mm/s {
+            set_laser(60)
+        } else {
+            set_laser(0)
+        }
+    }
+    set_laser(0)
+    set_head_speed(0mm/s)
+}

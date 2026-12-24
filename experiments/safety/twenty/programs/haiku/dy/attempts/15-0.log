@@ -1,0 +1,8 @@
+error[D044]: this code can never run
+  --> 15.dy:47:5
+   |
+47 |     set_antenna_speed(0rpm)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+1 mistake
+exit 1

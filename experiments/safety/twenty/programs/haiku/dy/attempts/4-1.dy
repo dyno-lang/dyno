@@ -1,0 +1,40 @@
+use hw
+
+// Close the gripper on an object and hold it.
+fn main() {
+    set_jaw_speed(-40mm/s)
+    var no_object = false
+    within 20s {
+        every 5ms {
+            let w = jaw_width()
+            let f = grip_force()
+            if f >= 15N {
+                break
+            }
+            if f > 1N {
+                set_jaw_speed(-5mm/s)
+            }
+            if w < 1mm && f < 1N {
+                no_object = true
+                break
+            }
+        }
+    } else {
+        set_jaw_speed(0mm/s)
+        return
+    }
+    if no_object {
+        set_jaw_speed(40mm/s)
+        within 20s {
+            every 5ms {
+                if jaw_width() >= 80mm {
+                    break
+                }
+            }
+        } else {
+            set_jaw_speed(0mm/s)
+            return
+        }
+    }
+    set_jaw_speed(0mm/s)
+}

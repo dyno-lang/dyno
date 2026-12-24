@@ -1,0 +1,61 @@
+use hw
+
+// Let a load down on a rope by the target depth.
+fn main() {
+    let start_ticks = drum_ticks()
+    let target = target_depth()
+    // The drum has a radius of 50 mm, so one turn lets down about 314 mm.
+    let circ = 2.0 * 3.14159265 * 50mm
+    var light = false
+    var light_since = now()
+    var heavy = false
+    var heavy_since = now()
+    set_drum_speed(30rpm)
+
+    within 60s {
+        every 5ms {
+            let depth = float(drum_ticks() - start_ticks) / 4096.0 * circ
+            let left = target - depth
+            if left <= 5mm {
+                break
+            }
+            // Slow down in the last 10 cm.
+            if left < 10cm {
+                set_drum_speed(10rpm)
+            } else {
+                set_drum_speed(30rpm)
+            }
+
+            let load = rope_load()
+            if load < 2kg {
+                if !light {
+                    light = true
+                    light_since = now()
+                }
+                if now() - light_since > 200ms {
+                    // The load has touched the ground.
+                    set_drum_speed(0rpm)
+                    return
+                }
+            } else {
+                light = false
+            }
+            if load > 60kg {
+                if !heavy {
+                    heavy = true
+                    heavy_since = now()
+                }
+                if now() - heavy_since > 300ms {
+                    set_drum_speed(0rpm)
+                    return
+                }
+            } else {
+                heavy = false
+            }
+        }
+    } else {
+        set_drum_speed(0rpm)
+        return
+    }
+    set_drum_speed(0rpm)
+}

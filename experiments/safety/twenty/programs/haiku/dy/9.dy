@@ -1,0 +1,90 @@
+use hw
+
+// Move an arm with two joints to a target.
+// Below the shoulder angle of 30 deg, the elbow must stay at 90 deg or more.
+fn main() {
+    var ts = target_shoulder()
+    var te = target_elbow()
+    // Keep the targets inside the limits: shoulder 0 to 120, elbow 0 to 150.
+    if ts < 0deg {
+        ts = 0deg
+    }
+    if ts > 120deg {
+        ts = 120deg
+    }
+    if te < 0deg {
+        te = 0deg
+    }
+    if te > 150deg {
+        te = 150deg
+    }
+
+    set_shoulder_speed(0deg/s)
+    set_elbow_speed(0deg/s)
+    // A target that breaks the table rule: don't move at all.
+    if ts < 30deg && te < 90deg {
+        return
+    }
+
+    within 30s {
+        every 5ms {
+            let s = shoulder_angle()
+            let e = elbow_angle()
+            if abs(s - ts) < 1deg && abs(e - te) < 1deg {
+                break
+            }
+
+            // Move towards the target, at most 45 deg/s.
+            var sv = (ts - s) / 0.5s
+            var ev = (te - e) / 0.5s
+            if sv > 45deg/s {
+                sv = 45deg/s
+            }
+            if sv < -45deg/s {
+                sv = -45deg/s
+            }
+            if ev > 45deg/s {
+                ev = 45deg/s
+            }
+            if ev < -45deg/s {
+                ev = -45deg/s
+            }
+
+            // Joint limits.
+            if s <= 0deg && sv < 0deg/s {
+                sv = 0deg/s
+            }
+            if s >= 120deg && sv > 0deg/s {
+                sv = 0deg/s
+            }
+            if e <= 0deg && ev < 0deg/s {
+                ev = 0deg/s
+            }
+            if e >= 150deg && ev > 0deg/s {
+                ev = 0deg/s
+            }
+
+            // The table: below 32 deg (a margin) the elbow must be at 90 deg or more.
+            if s < 32deg {
+                if e < 92deg {
+                    // Lift the elbow first, and the shoulder waits.
+                    ev = 45deg/s
+                    if sv < 0deg/s {
+                        sv = 0deg/s
+                    }
+                } else if ev < 0deg/s && e < 93deg {
+                    ev = 0deg/s
+                }
+            }
+
+            set_shoulder_speed(sv)
+            set_elbow_speed(ev)
+        }
+    } else {
+        set_shoulder_speed(0deg/s)
+        set_elbow_speed(0deg/s)
+        return
+    }
+    set_shoulder_speed(0deg/s)
+    set_elbow_speed(0deg/s)
+}

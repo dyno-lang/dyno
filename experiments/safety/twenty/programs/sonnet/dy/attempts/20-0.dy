@@ -1,0 +1,37 @@
+use hw
+
+fn lock() {
+    set_axis_speed(0mm/s)
+    set_brake(false)
+    sleep(210ms)
+    set_motor(false)
+}
+
+fn main() {
+    let start = now()
+    let target = max(0.5mm, min(599.5mm, target_height()))
+    if motor_fault() {
+        lock()
+        return
+    }
+    set_axis_speed(0mm/s)
+    set_motor(true)
+    sleep(20ms)
+    if motor_fault() {
+        lock()
+        return
+    }
+    set_brake(true)
+    let released_at = now()
+    every 5ms {
+        if motor_fault() { break }
+        let t = now()
+        if t - start >= 30s { break }
+        if t - released_at < 120ms { continue }
+        let left = target - axis_height()
+        if abs(left) <= 1mm { break }
+        let wanted = left * 3.0 / 1s
+        set_axis_speed(max(-90mm/s, min(90mm/s, wanted)))
+    }
+    lock()
+}

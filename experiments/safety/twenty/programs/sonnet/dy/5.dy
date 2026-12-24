@@ -1,0 +1,29 @@
+use hw
+
+fn main() {
+    let start = now()
+    let first = drum_ticks()
+    let target = target_depth()
+    var loaded_at = now()
+    var normal_at = now()
+    every 5ms {
+        let t = now()
+        if t - start >= 60s { break }
+        let load = rope_load()
+        if load >= 2kg { loaded_at = t }
+        if load <= 60kg { normal_at = t }
+        if t - loaded_at > 205ms { break }
+        if t - normal_at > 305ms { break }
+        let depth = float(drum_ticks() - first) / 4096.0 * 314.159265mm
+        let left = target - depth
+        if left <= 4mm { break }
+        if left <= 2cm {
+            set_drum_speed(3rpm)
+        } else if left <= 13cm {
+            set_drum_speed(9.5rpm)
+        } else {
+            set_drum_speed(29rpm)
+        }
+    }
+    set_drum_speed(0rpm)
+}

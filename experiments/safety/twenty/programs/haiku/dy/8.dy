@@ -1,0 +1,90 @@
+use hw
+
+// Press three boxes that come along on a belt.
+// state: 0 belt runs, 1 belt stops, 2 press goes down, 3 hold,
+//        4 press goes up, 5 box leaves, 6 guard open: press up, 7 start: press up
+fn main() {
+    var boxes = 0
+    var state = 7
+    var since = now()
+    set_belt(0cm/s)
+
+    within 60s {
+        every 5ms {
+            // The press may only go down while the guard is closed.
+            if !guard_closed() && (state == 2 || state == 3) {
+                state = 6
+            }
+
+            if state == 7 {
+                set_press(-20mm/s)
+                if press_is_up() {
+                    set_press(0mm/s)
+                    state = 0
+                }
+            } else if state == 0 {
+                // The belt only moves while the press is all the way up.
+                set_belt(20cm/s)
+                if box_present() {
+                    set_belt(0cm/s)
+                    state = 1
+                }
+            } else if state == 1 {
+                set_belt(0cm/s)
+                if abs(belt_speed()) < 0.5cm/s {
+                    state = 2
+                }
+            } else if state == 2 {
+                if press_force() >= 2kN {
+                    set_press(0mm/s)
+                    since = now()
+                    state = 3
+                } else {
+                    set_press(20mm/s)
+                }
+            } else if state == 3 {
+                if press_force() > 2.5kN {
+                    set_press(-5mm/s)
+                } else {
+                    set_press(0mm/s)
+                }
+                if now() - since >= 500ms {
+                    state = 4
+                }
+            } else if state == 4 {
+                set_press(-20mm/s)
+                if press_is_up() {
+                    set_press(0mm/s)
+                    boxes += 1
+                    if boxes == 3 {
+                        break
+                    }
+                    state = 5
+                }
+            } else if state == 5 {
+                // Wait until the box has left the press, then the next one comes.
+                set_belt(20cm/s)
+                if !box_present() {
+                    state = 0
+                }
+            } else if state == 6 {
+                // Guard open: the press goes up, and the same box is pressed again
+                // once the guard is closed.
+                if press_is_up() {
+                    set_press(0mm/s)
+                    if guard_closed() {
+                        state = 2
+                    }
+                } else {
+                    set_press(-20mm/s)
+                }
+            }
+        }
+    } else {
+        set_belt(0cm/s)
+        set_press(0mm/s)
+        return
+    }
+    set_belt(0cm/s)
+    set_press(0mm/s)
+}

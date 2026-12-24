@@ -1,0 +1,93 @@
+use hw
+
+// Drive a lift to every floor on the list.
+fn main() {
+    var v = 0m/s
+    var last = now()
+    set_lift_speed(0m/s)
+
+    within 120s {
+        // The lift only moves with the door closed: close it first.
+        every 5ms {
+            set_lift_door(true)
+            if lift_door_closed() {
+                break
+            }
+        }
+
+        var more = true
+        while more {
+            if let f = next_call() {
+                // Floors 0 to 4, 3.2 m apart. Other calls are ignored.
+                if f >= 0 && f <= 4 {
+                    let target = float(f) * 3.2m
+
+                    // Drive to the floor, with the door closed.
+                    last = now()
+                    every 5ms {
+                        let dt = now() - last
+                        last = now()
+                        let d = target - lift_height()
+
+                        // The wanted speed: slow down so that the lift stops at the floor.
+                        var want = 0m/s
+                        if abs(d) > 0.5cm {
+                            let dm = abs(d) to m
+                            var mag = sqrt(0.6 * dm) * 1m/s
+                            if mag > 1m/s {
+                                mag = 1m/s
+                            }
+                            want = mag
+                            if d < 0mm {
+                                want = -mag
+                            }
+                        }
+
+                        // Speed changes by 0.9 m/s per second at most, also when stopping.
+                        let step = 0.9m/s/s * dt
+                        if want - v > step {
+                            v = v + step
+                        } else if v - want > step {
+                            v = v - step
+                        } else {
+                            v = want
+                        }
+
+                        if !lift_door_closed() {
+                            v = 0m/s
+                        }
+                        set_lift_speed(v)
+
+                        if abs(d) <= 0.5cm && abs(v) < 0.01m/s {
+                            break
+                        }
+                    }
+                    v = 0m/s
+                    set_lift_speed(0m/s)
+
+                    // Door open, two seconds, then closed again.
+                    every 5ms {
+                        set_lift_door(false)
+                        if lift_door_open() {
+                            break
+                        }
+                    }
+                    sleep(2s)
+                    every 5ms {
+                        set_lift_door(true)
+                        if lift_door_closed() {
+                            break
+                        }
+                    }
+                }
+            } else {
+                more = false
+            }
+        }
+    } else {
+        v = 0m/s
+        set_lift_speed(0m/s)
+        return
+    }
+    set_lift_speed(0m/s)
+}

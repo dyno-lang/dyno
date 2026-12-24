@@ -1,0 +1,8 @@
+error[D011]: `Hz` can't be shown in `rad/s`
+  --> 16.dy:45:24
+   |
+45 |         set_left_wheel(((vl / circ) to rpm) * 1rpm)
+   |                        ^^^^^^^^^^^^^^^^^^^^
+
+1 mistake
+exit 1

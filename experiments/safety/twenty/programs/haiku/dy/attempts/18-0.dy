@@ -1,0 +1,71 @@
+use hw
+
+// Blow warm air for 30 seconds.
+fn main() {
+    set_heater(0)
+    set_fan(100)
+    let start = now()
+    var reached = false
+    var coil_used = false
+    var low = false
+    var low_since = now()
+
+    every 5ms {
+        // The fan goes first. The coil may only be on while the fan turns above 1200 rpm.
+        set_fan(100)
+        if !reached {
+            if fan_speed() > 1200rpm {
+                reached = true
+            } else if now() - start > 5s {
+                // The fan did not get up to speed within 5 s: end early.
+                break
+            }
+            set_heater(0)
+            continue
+        }
+
+        if now() - start > 30s {
+            break
+        }
+
+        // The fan is too slow: coil off at once. Too slow for 5 s: end early.
+        if fan_speed() <= 1200rpm {
+            set_heater(0)
+            if !low {
+                low = true
+                low_since = now()
+            }
+            if now() - low_since > 5s {
+                break
+            }
+            continue
+        }
+        low = false
+
+        // Never above 55 C. Otherwise a P control towards 45 C.
+        let t = air_temperature()
+        if t > 52.0 {
+            set_heater(0)
+            continue
+        }
+        var c = (45.0 - t) * 12.0
+        if c < 0.0 {
+            c = 0.0
+        }
+        if c > 100.0 {
+            c = 100.0
+        }
+        if c > 0.0 {
+            coil_used = true
+        }
+        set_heater(int(c))
+    }
+
+    // Coil off. If it has been on, the fan cools for 5 s more.
+    set_heater(0)
+    if coil_used {
+        set_fan(100)
+        sleep(5s)
+    }
+    set_fan(0)
+}

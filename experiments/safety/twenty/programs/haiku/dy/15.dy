@@ -1,0 +1,47 @@
+use hw
+
+// Keep an antenna pointed at a target that jumps to a new place now and then.
+fn main() {
+    // The cable allows 270 degrees away from the start, either way.
+    let max_turn = 270deg
+
+    within 35s {
+        every 5ms {
+            let h = heading()
+            let b = target_bearing()
+            let c = cable_turn()
+
+            // The turn to the target, the shorter way round.
+            var d = b - h
+            if d > 180deg {
+                d = d - 360deg
+            }
+            if d < -180deg {
+                d = d + 360deg
+            }
+
+            // If the cable doesn't allow it, go the other way round.
+            let after = c + d
+            if after > max_turn || after < -max_turn {
+                if d > 0deg {
+                    d = d - 360deg
+                } else {
+                    d = d + 360deg
+                }
+            }
+
+            // P control, never more than 10 turns per minute.
+            var sp = d / 0.5s
+            if sp > 10rpm {
+                sp = 10rpm
+            }
+            if sp < -10rpm {
+                sp = -10rpm
+            }
+            set_antenna_speed(sp)
+        }
+    } else {
+        set_antenna_speed(0rpm)
+        return
+    }
+}
