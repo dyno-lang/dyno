@@ -187,7 +187,25 @@ fn main() {
         }
         Ok(r) if !r.status.success() => {
             if !linked.is_empty() || program.funcs.iter().any(|f| f.ext) {
-                eprintln!("linking with the C code failed:\n{}", String::from_utf8_lossy(&r.stderr));
+                let said = String::from_utf8_lossy(&r.stderr);
+                // the usual reason: the C file with the motors and sensors wasn't given
+                let mut missing: Vec<&str> = program.funcs.iter().filter(|f| f.ext).filter_map(|f| f.name.split('\'').next()).collect();
+                missing.sort();
+                missing.dedup();
+                // `"_name"` on a Mac, `name' with GNU ld, `symbol: name` with lld
+                missing.retain(|n| {
+                    ["\"_", "`", ": "].iter().any(|q| {
+                        let at = format!("{q}{n}");
+                        said.match_indices(&at).any(|(i, _)| !said[i + at.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+                    })
+                });
+                if !missing.is_empty() && said.contains("ndefined") {
+                    let names: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
+                    eprintln!("{} {} declared here, but no C code has {}", names.join(", "), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { "it" } else { "them" });
+                    eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c`. `dyno test` needs none, there `given` says what a sensor reads");
+                    clean(3)
+                }
+                eprintln!("linking with the C code failed:\n{said}");
                 clean(3)
             }
             eprintln!("the C compiler rejected the generated code. This is a bug in dyno:\n{}", String::from_utf8_lossy(&r.stderr));
