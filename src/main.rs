@@ -148,21 +148,27 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("can't write to {}: {e}", dir.display())));
     let c = dir.join("main.c");
     std::fs::write(&c, code).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", c.display())));
+    let cc = std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into());
+    // also when it is built somewhere else, with CC=x86_64-w64-mingw32-gcc
+    let windows = cfg!(windows) || cc.contains("mingw");
     let exe = match (cmd.as_str(), output) {
         ("build", Some(o)) => PathBuf::from(o),
-        ("build", None) => PathBuf::from(path.file_stem().unwrap()),
-        _ => dir.join("main"),
+        ("build", None) => PathBuf::from(format!("{}{}", path.file_stem().unwrap().to_string_lossy(), if windows { ".exe" } else { "" })),
+        _ => dir.join(if windows { "main.exe" } else { "main" }),
     };
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     let mut k = Command::new(&cc);
     k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
     if flags.contains("--native") {
-        k.arg("-mcpu=native");
+        k.arg(if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=native" });
     }
     if flags.contains("--sanitize") {
         k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
     }
     k.arg(&c).args(linked).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
+    if windows {
+        // nothing to install next to the program, and as much stack as elsewhere
+        k.args(["-static", "-lwinmm", "-Wl,--stack,8388608"]);
+    }
     let r = k.output();
     let clean = |code: i32| -> ! {
         let _ = std::fs::remove_dir_all(&dir);

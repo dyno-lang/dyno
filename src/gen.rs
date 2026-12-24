@@ -228,9 +228,13 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         writeln!(code, "for (int late = 0; late < 2; late++) {{").unwrap(); // one that is stuck right now has to wait
         for n in &motors {
             let only = if at_crash.contains(&format!("{n}'run")) { " && crash" } else { "" };
-            writeln!(code, "if (m_{n}.used && !m_{n}.done && m_{n}.busy <= late{only}) {{\nm_{n}.done = true;\ndy_due = false;\n{}();\n}}", of(n, "off")).unwrap();
+            writeln!(code, "if (m_{n}.used && !m_{n}.done && m_{n}.busy <= late{only}) {{\nm_{n}.busy = m_{n}.done = true;\ndy_due = false;\n{}();\n}}", of(n, "off")).unwrap();
         }
-        code.push_str("}\n}\nstatic bool dy_motors_on(void) {\nreturn false");
+        code.push_str("if (!late) dy_wait_for_driver(0.05);\n}\n}\nstatic bool dy_motors_busy(void) {\nreturn false");
+        for n in &motors {
+            write!(code, " || m_{n}.busy").unwrap();
+        }
+        code.push_str(";\n}\nstatic bool dy_motors_on(void) {\nreturn false");
         for n in &motors {
             write!(code, " || m_{n}.on").unwrap();
         }
@@ -886,7 +890,7 @@ impl Gen<'_> {
         let body = match f.role {
             Role::Motor(..) => {
                 write!(proto, "\nstatic struct {{ bool used, done; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
-                format!("if (dy_ended) return 0;\nm_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
+                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
             }
             Role::Stop => format!("m_{name}.on = false;\nm_{name}.busy = true;\n{}", body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) => {

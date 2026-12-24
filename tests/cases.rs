@@ -24,10 +24,17 @@ struct Case {
     want: String,
 }
 
-const BUILDS: [(&str, &[&str]); 2] = [
-    ("checked", &["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]),
-    ("release", &["-O2"]),
-];
+const BUILDS: [(&str, &[&str]); 2] = [("checked", &["-O1", "-g"]), ("release", &["-O2"])];
+
+/// The C compiler for Windows has no sanitizers.
+fn sanitizers(name: &str) -> &'static [&'static str] {
+    if name == "checked" && !windows() { &["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"] } else { &[] }
+}
+
+/// `CC=x86_64-w64-mingw32-gcc RUN=wine64 cargo test` tests Windows from Linux.
+fn windows() -> bool {
+    cfg!(windows) || cc().contains("mingw")
+}
 
 fn read(dir: &Path) -> Vec<Case> {
     let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -48,6 +55,11 @@ fn read(dir: &Path) -> Vec<Case> {
         }
     }
     out
+}
+
+/// `CC=clang cargo test` uses another C compiler.
+fn cc() -> String {
+    std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into())
 }
 
 fn run(c: &mut Command) -> (i32, String, String) {
@@ -89,10 +101,10 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         }
         let src = dir.join(format!("{name}{i}.c"));
         std::fs::write(&src, code).unwrap();
-        let mut cc = Command::new("cc");
-        cc.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).args(flags);
-        cc.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
-        let (s, _, e) = run(&mut cc);
+        let mut c = Command::new(cc());
+        c.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).args(flags).args(sanitizers(name));
+        c.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
+        let (s, _, e) = run(&mut c);
         if s != 0 {
             return Err(format!("{name}: the C code is wrong\n{e}"));
         }
@@ -113,14 +125,22 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     let src = dir.join(format!("{name}.c"));
     std::fs::write(&src, c).unwrap();
     let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
-    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(objects).args(["-lm", "-pthread"]).arg("-o").arg(dir.join(name)));
+    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(objects).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
     assert!(s == 0, "linking failed\n{e}");
 }
 
 fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
     let (kind, arg) = split(&c.kind);
     for (name, _) in BUILDS {
-        let (s, o, e) = run(Command::new(dir.join(name)).arg(i.to_string()).env("DYNO_LEAKS", "1"));
+        // DYNO_LEAKS counts what is left at a normal end. The sanitizer on Linux
+        // would also count after a panic, where nothing is freed on purpose.
+        let exe = dir.join(name).with_extension(if windows() { "exe" } else { "" });
+        let mut p = if let Ok(r) = std::env::var("RUN") { Command::new(r) } else { Command::new(&exe) };
+        if std::env::var("RUN").is_ok() {
+            p.arg(&exe);
+        }
+        p.arg(i.to_string()).env("DYNO_LEAKS", "1").env("ASAN_OPTIONS", "detect_leaks=0");
+        let (s, o, e) = run(&mut p);
         let good = match kind {
             "out" => s == 0 && o == c.want,
             "tests" => s == 0,

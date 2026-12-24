@@ -10,6 +10,11 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <pthread.h>
+#include <windows.h>
+#define pause() Sleep(1000)
+#endif
 
 static struct { double t, v; } plan[4][16];
 static int steps[4], out, jam = -1;
@@ -20,9 +25,28 @@ static double now(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
+#ifndef O_BINARY
+#define O_BINARY 0
+#else
+// Nobody can send a signal here, so the program gets its Ctrl+Break from inside.
+// The notes say when it was still running.
+static void *alive(void *arg) {
+    double end = getenv("END") ? atof(getenv("END")) : 1e9;
+    for (bool sent = false;; Sleep(2)) {
+        char b[64];
+        write(out, b, (size_t)snprintf(b, sizeof b, "alive %.6f\n", now()));
+        if (!sent && now() - start > end) {
+            sent = true;
+            if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, getenv("GROUP") ? GetCurrentProcessId() : 0)) raise(SIGTERM); // Wine without a window has no Ctrl+Break
+        }
+    }
+    return arg;
+}
+#endif
+
 // "sensor time value;sensor time value;..."
 __attribute__((constructor)) static void begin(void) {
-    out = open(getenv("LOG"), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    out = open(getenv("LOG"), O_WRONLY | O_CREAT | O_APPEND | O_BINARY, 0600);
     for (const char *p = getenv("PLAN"); p && *p; p = strchr(p, ';') + 1) {
         int s;
         double t, v;
@@ -34,6 +58,10 @@ __attribute__((constructor)) static void begin(void) {
     start = now();
     char b[64];
     write(out, b, (size_t)snprintf(b, sizeof b, "start %.6f\n", start));
+#ifdef _WIN32
+    pthread_t t;
+    pthread_create(&t, NULL, alive, NULL);
+#endif
 }
 static double sensor(int s) {
     double t = now() - start, v = 0;

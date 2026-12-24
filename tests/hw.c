@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#define pause() Sleep(1000)
+#endif
 static int asked;
 static double at(void) {
     static double start;

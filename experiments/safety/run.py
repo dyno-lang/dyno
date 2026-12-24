@@ -32,7 +32,7 @@ def lib(task):
 
 def prepare(tmp):
     for name, d in (("sim3", here), ("sim20", here / "twenty"), ("sim32", here / "hard"), ("sim51", here / "change")):
-        for cmd in (["cc", "-O2", "-shared", d / "sim.c", "-o", tmp / f"{name}.dylib"], ["cc", "-O2", "-c", d / "sim.c", "-o", tmp / f"{name}.o"]):
+        for cmd in (["cc", "-O2", "-shared", "-fPIC", d / "sim.c", "-o", tmp / f"{name}.dylib"], ["cc", "-O2", "-c", d / "sim.c", "-o", tmp / f"{name}.o"]):
             r = sh(*cmd)
             assert r.returncode == 0, r.stderr
 

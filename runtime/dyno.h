@@ -1,4 +1,19 @@
 // Runtime for programs written in Dyno. It is included in every program.
+#ifdef __linux__
+#define _GNU_SOURCE
+#include <sched.h>
+#endif
+#ifdef _WIN32
+#define __USE_MINGW_ANSI_STDIO 1
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <mmsystem.h>
+#include <fcntl.h>
+#include <io.h>
+#define flockfile _lock_file
+#define funlockfile _unlock_file
+#endif
 #include <math.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -29,6 +44,38 @@ typedef struct { char *p; int64_t len, cap; } dy_str; // cap 0: the text is part
 #define DY_TEXT_(x) #x
 #define DY_TEXT(x) DY_TEXT_(x)
 #define DY_SYMBOL(name) __asm__(DY_TEXT(__USER_LABEL_PREFIX__) #name)
+#ifdef _WIN32
+// Windows counts time in steps of 16 ms and turns `\n` into two characters,
+// unless it is told not to.
+__attribute__((constructor)) static void dy_setup(void) {
+    timeBeginPeriod(1);
+    SetConsoleOutputCP(CP_UTF8);
+    _setmode(1, _O_BINARY);
+    _setmode(2, _O_BINARY);
+}
+static double dy_clock(void) {
+    LARGE_INTEGER n, per;
+    QueryPerformanceCounter(&n);
+    QueryPerformanceFrequency(&per);
+    return (double)n.QuadPart / (double)per.QuadPart;
+}
+static void dy_nap(double d) {
+    double end = dy_clock() + d, left;
+    while ((left = end - dy_clock()) > 0) Sleep(left > 1e6 ? 1000000000 : (DWORD)(left * 1e3) + (left < 0.001));
+}
+#else
+static double dy_clock(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+}
+static void dy_nap(double d) {
+    if (d > 1e9) d = 1e9;
+    struct timespec t = {(time_t)d, (long)((d - (double)(time_t)d) * 1e9)};
+    while (nanosleep(&t, &t) != 0) {}
+}
+#endif
+
 #define DY_COLD __attribute__((noinline, cold, noreturn))
 #define DY_IF_NOT(c) if (__builtin_expect(!(c), 0))
 
@@ -46,7 +93,8 @@ static _Atomic bool dy_failed;
 #endif
 
 #ifdef DY_MOTORS
-static void dy_motors_off(bool crash); // the generated code has these four
+static void dy_motors_off(bool crash); // the generated code has these five
+static bool dy_motors_busy(void);
 static void dy_motors_check(void);
 static bool dy_motors_on(void);
 static void dy_motors_reset(void);
@@ -54,17 +102,39 @@ static volatile bool dy_due; // it is time to look at the rules again
 static volatile bool dy_ended, dy_finished;
 static bool dy_checking;
 
+// On Windows another thread turns the motors off when the program is stuck or
+// closed. The main thread then stops at the next motor, and a driver that is in
+// the middle of a command gets a moment to finish it.
+#if defined(_WIN32) && !defined(DY_HOST_CLOCK)
+#define DY_FENCE() MemoryBarrier()
+#define DY_PARK() do { if (dy_giving_up && GetCurrentThreadId() == dy_main_id) Sleep(INFINITE); } while (0)
+static DWORD dy_main_id;
+static volatile LONG dy_giving_up;
+static volatile bool dy_was_stuck; // then its driver had time enough
+static void dy_wait_for_driver(double most) {
+    if (GetCurrentThreadId() == dy_main_id || dy_was_stuck) return;
+    for (double end = dy_clock() + most; dy_motors_busy() && dy_clock() < end;) Sleep(1);
+}
+#else
+#define DY_FENCE()
+#define DY_PARK()
+static void dy_wait_for_driver(double most) { (void)most; }
+#endif
+
 /// Gives every motor that was used its `off` value, however the program ends.
 /// Some want it only after a crash. If one of them gets stuck or crashes, this
 /// runs again and goes on with the next one.
 static void dy_shut_down(bool crash) {
     if (dy_finished) return;
+    DY_PARK();
     dy_ended = true;
+    DY_FENCE();
     dy_motors_off(crash);
     dy_finished = true;
 }
 
 static void dy_check(void) {
+    if (!dy_checking) DY_PARK();
     if (dy_checking || dy_ended) return;
     dy_checking = true;
     dy_motors_check();
@@ -86,32 +156,34 @@ static void dy_look(void) {
 #define DY_LOOK() dy_look()
 static void dy_watch(void) {}
 #else
-#include <pthread.h>
-#include <unistd.h>
-static pthread_t dy_main;
+static void dy_stuck(void);
 
 // Asks for a look at the rules every 5 ms. A program that doesn't come round to
 // it is stuck, maybe in C code, and is stopped from here.
 static void *dy_watcher(void *arg) {
-    struct timespec t = {0, 5000000}, now;
     double since = 0;
     int rounds = 0;
     for (;;) {
-        nanosleep(&t, NULL);
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        double s = (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
+        dy_nap(0.005);
+        double s = dy_clock();
         if (dy_finished || !(dy_ended || dy_motors_on()) || !dy_due) {
             since = s;
             rounds = 0;
             dy_due = true;
-        } else if (++rounds >= 12 && s - since > 0.09) { // rounds, because the computer may have been asleep
+        } else if (++rounds >= 10 && s - since > 0.08) { // rounds, because the computer may have been asleep
             since = s;
             rounds = 0;
-            pthread_kill(dy_main, SIGXCPU);
+            dy_stuck();
         }
     }
     return arg;
 }
+static const char dy_stuck_text[] = "stopped: a motor was on, and the program was stuck for a tenth of a second\n";
+#ifndef _WIN32
+#include <pthread.h>
+#include <unistd.h>
+static pthread_t dy_main;
+static void dy_stuck(void) { pthread_kill(dy_main, SIGXCPU); }
 static void dy_watch(void) {
     sigset_t all, old;
     pthread_t t;
@@ -124,6 +196,7 @@ static void dy_watch(void) {
     }
     pthread_sigmask(SIG_SETMASK, &old, NULL);
 }
+#endif
 #ifdef DY_PARALLEL
 DY_LOCAL bool dy_helper; // only the main thread looks at the rules
 #define DY_LOOK() do { if (dy_due && !dy_helper) dy_check(); } while (0)
@@ -132,6 +205,77 @@ DY_LOCAL bool dy_helper; // only the main thread looks at the rules
 #endif
 #endif
 
+#if defined(_WIN32) && !defined(DY_HOST_CLOCK)
+// Windows has no signals that reach a stuck thread, so others turn the motors
+// off. They exist from the start: a stuck thread may hold a lock that new threads
+// need. Freezing the main thread isn't a way out, as it may hold the lock of a
+// driver.
+static HANDLE dy_help;
+
+static DWORD WINAPI dy_helper_thread(LPVOID arg) {
+    (void)arg;
+    WaitForSingleObject(dy_help, INFINITE);
+    dy_shut_down(true);
+    return 0;
+}
+static DWORD WINAPI dy_watcher_thread(LPVOID arg) {
+    dy_watcher(arg);
+    return 0;
+}
+static void dy_give_up(DWORD code) {
+    if (InterlockedExchange(&dy_giving_up, 1)) Sleep(INFINITE);
+    // one helper after another, in case a motor gets stuck again
+    for (int i = 0; i < 8 && !dy_finished; i++) {
+        ReleaseSemaphore(dy_help, 1, NULL);
+        for (double end = dy_clock() + 0.09; !dy_finished && dy_clock() < end;) Sleep(1);
+    }
+    dy_wait_for_driver(0.09);
+    TerminateProcess(GetCurrentProcess(), code);
+}
+// The main thread crashed, and can do it itself. The watcher helps if it can't.
+static void dy_crash(DWORD code) {
+    if (GetCurrentThreadId() != dy_main_id) dy_give_up(code);
+    dy_shut_down(true);
+    TerminateProcess(GetCurrentProcess(), code);
+}
+static void dy_stuck(void) {
+    DWORD n;
+    dy_was_stuck = true;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), dy_stuck_text, sizeof dy_stuck_text - 1, &n, NULL);
+    dy_give_up(101);
+}
+static void dy_raised(int s) { dy_crash(128 + (DWORD)s); }
+static LONG WINAPI dy_crashed(EXCEPTION_POINTERS *e) {
+    dy_crash(e->ExceptionRecord->ExceptionCode);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static BOOL WINAPI dy_closed(DWORD event) { // Ctrl+C, or the window was closed
+    (void)event;
+    dy_give_up(130);
+    return TRUE;
+}
+static void dy_begin(void) {
+    ULONG room = 65536; // a program that recursed too deeply has none left
+    SetThreadStackGuarantee(&room);
+    dy_main_id = GetCurrentThreadId();
+    bool ok = true;
+    dy_help = CreateSemaphoreA(NULL, 0, 8, NULL);
+    for (int i = 0; i < 8; i++) ok = ok && CreateThread(NULL, 0, dy_helper_thread, NULL, 0, NULL);
+    HANDLE w = CreateThread(NULL, 0, dy_watcher_thread, NULL, 0, NULL);
+    if (!ok || !dy_help || !w) {
+        fprintf(stderr, "can't watch over the motors, so the program doesn't start\n");
+        exit(1);
+    }
+    SetThreadPriority(w, THREAD_PRIORITY_TIME_CRITICAL);
+    SetUnhandledExceptionFilter(dy_crashed);
+    int all[] = {SIGINT, SIGTERM, SIGSEGV, SIGILL, SIGFPE, SIGABRT};
+    for (int i = 0; i < 6; i++) signal(all[i], dy_raised);
+    SetConsoleCtrlHandler(dy_closed, TRUE);
+    atexit(dy_at_exit);
+}
+#elif defined(_WIN32)
+static void dy_begin(void) { atexit(dy_at_exit); }
+#else
 static void dy_killed(int s) {
 #ifndef DY_HOST_CLOCK
     if (!pthread_equal(pthread_self(), dy_main)) {
@@ -141,8 +285,7 @@ static void dy_killed(int s) {
     static bool told;
     if (s == SIGXCPU && !told) {
         told = true;
-        static const char text[] = "stopped: a motor was on, and the program was stuck for a tenth of a second\n";
-        if (write(2, text, sizeof text - 1) < 0) told = true;
+        if (write(2, dy_stuck_text, sizeof dy_stuck_text - 1) < 0) told = true;
     }
 #endif
     dy_shut_down(true);
@@ -160,6 +303,7 @@ static void dy_begin(void) {
     atexit(dy_at_exit);
     dy_watch();
 }
+#endif
 #else
 static void dy_begin(void) {}
 static void dy_shut_down(bool crash) { (void)crash; }
@@ -560,9 +704,7 @@ static double dy_now(void) {
 #ifdef DY_HOST_CLOCK
     return dyno_now();
 #else
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    return dy_clock();
 #endif
 }
 
@@ -576,9 +718,7 @@ static void dy_wait(double d) {
 #ifdef DY_HOST_CLOCK
     dyno_sleep(d);
 #else
-    if (d > 1e9) d = 1e9;
-    struct timespec t = {(time_t)d, (long)((d - (double)(time_t)d) * 1e9)};
-    while (nanosleep(&t, &t) != 0) {}
+    dy_nap(d);
 #endif
 }
 
@@ -657,7 +797,19 @@ static void *dy_worker(void *arg) {
 
 static void dy_start_workers(void) {
     const char *e = getenv("DYNO_THREADS");
-    long n = e ? atol(e) : sysconf(_SC_NPROCESSORS_ONLN);
+#ifdef _WIN32
+    long n = pthread_num_processors_np();
+#elif defined(__linux__)
+    // a container may use only some of the cores
+    cpu_set_t may;
+    long n = sched_getaffinity(0, sizeof may, &may) == 0 ? CPU_COUNT(&may) : sysconf(_SC_NPROCESSORS_ONLN);
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+#ifdef DY_MOTORS
+    if (n > 2) n--; // room for the watcher
+#endif
+    if (e) n = atol(e);
     if (n > 256) n = 256;
     dy_pool.threads = 1;
     pthread_attr_t a;

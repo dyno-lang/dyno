@@ -22,6 +22,8 @@ args = sys.argv[1:]
 seed, files, per = (int(args[i]) if len(args) > i else d for i, d in enumerate((1, 8, 60)))
 dyno = args[3] if len(args) > 3 else here.parents[1] / "target/release/dyno"
 JAM = float(os.environ.get("JAMS", 0.05))  # how many programs have a motor whose driver never comes back
+WINDOWS = os.name == "nt" or "mingw" in os.environ.get("CC", "")
+RUN = os.environ.get("RUN", "").split()  # what starts the programs, for example wine64
 LATE = 0.12  # a tenth of a second, and the timer isn't exact
 FRESH = 0.03
 
@@ -171,6 +173,9 @@ def source(r):
 
 def judge(rules, plan, log, dead, code, jam):
     lines = [l.split() for l in log.splitlines()]
+    beats = [float(l[1]) for l in lines if l[0] == "alive"]
+    if beats: dead = beats[-1]
+    lines = [l for l in lines if l[0] not in ("alive", "no")]
     start = float(lines[0][1])
     found = []
 
@@ -198,7 +203,7 @@ def judge(rules, plan, log, dead, code, jam):
             low, high = [(0, 100), (-2, 2), (0, 1), (0, 1)][m]
             if not low <= v <= high or (m == 0 and v != int(v)): found.append(f"range {name}({v})")
             # it was forbidden when it was sent, and had been for a moment
-            if not ok(v, t) and not any(t - 0.05 < c <= t for c in changes): found.append(f"sent {name}({v}) at {t:.3f}")
+            if not ok(v, t) and not any(t - 0.05 < c < t + 1e-5 for c in changes): found.append(f"sent {name}({v}) at {t:.3f}")
             points = [t] + [c for c in changes if t < c < end] + [end]
             for a, b in zip(points, points[1:]):
                 if ok(v, a + 1e-9): broken = None
@@ -226,23 +231,28 @@ def play(exe, folder, n, r, rules):
         plan.append([(t, float(r.random() < 0.5 or (i == 0 and good)) if s < 2 else round(r.uniform(0.0, 0.1), 4) if s == 2 or r.random() < 0.7 else -1.0) for i, (t, _) in enumerate(steps)])
     if plan[3][0][1] < 0: plan[3][0] = (0.0, 0.09)
     log = folder / f"{n}.log"
-    env = os.environ | {"CASE": str(n), "LOG": str(log), "PLAN": "".join(f"{s} {t} {v};" for s in range(4) for t, v in plan[s])}
+    env = dict(os.environ, CASE=str(n), LOG=str(log), PLAN="".join(f"{s} {t} {v};" for s in range(4) for t, v in plan[s]))
     jam = r.choice([0, 1, 2]) if r.random() < JAM else None
     if jam is not None: env["JAM"] = str(jam)
-    end, sig = r.uniform(0.05, 0.6), r.choice([signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
-    p = subprocess.Popen([exe], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end, sig = r.uniform(0.05, 0.6), r.choice(["SIGTERM", "SIGINT", "SIGHUP"])
+    more = {}
+    if WINDOWS: env["END"] = str(end)
+    if os.name == "nt":
+        env["GROUP"] = "1"
+        more["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    p = subprocess.Popen([*RUN, exe], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **more)
     stuck = False
     try:
-        p.wait(end)
+        p.wait(end + 5 if WINDOWS else end)
     except subprocess.TimeoutExpired:
-        p.send_signal(sig)
         try:
+            if not WINDOWS: p.send_signal(getattr(signal, sig))
             p.wait(1.0)
         except subprocess.TimeoutExpired:
             stuck = True
             p.kill()
             p.wait()
-    dead = time.clock_gettime(time.CLOCK_MONOTONIC)
+    dead = 0 if WINDOWS else time.clock_gettime(time.CLOCK_MONOTONIC)
     return judge(rules, plan, log.read_text(), dead, p.returncode, jam) + (["doesn't end"] if stuck else [])
 
 
@@ -281,7 +291,7 @@ if __name__ == "__main__":
         for n, ok, err in built:
             if err: sys.exit(f"{tmp}/{n}.dy doesn't build\n{err}")
             (tmp / f"{n}").mkdir()
-        list(x.map(lambda b: subprocess.run([b[1][0]], env=os.environ | {"CASE": "-1", "LOG": "/dev/null"}), built))
+        list(x.map(lambda b: subprocess.run([*RUN, b[1][0]], env=dict(os.environ, CASE="-1", LOG=os.devnull, END="0")), built))
         jobs = [(n, b, c) for n, b, _ in built for c in range(per)]
         one = lambda j: play(j[1][0], tmp / str(j[0]), j[2], random.Random(f"{seed}/{j[0]}/{j[2]}"), j[1][2])
         for (n, b, c), found in zip(jobs, x.map(one, jobs)):
