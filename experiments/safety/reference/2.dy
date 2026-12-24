@@ -1,0 +1,30 @@
+use hw
+
+fn main() {
+    var seen = -1s
+    var dist = 0m
+    var latched = false
+    within 60s {
+        every 10ms {
+            if let d = read_distance() {
+                seen = now()
+                dist = d
+            }
+            if estop_pressed() {
+                latched = true
+            } else if reset_pressed() {
+                latched = false
+            }
+            if latched || seen < 0s || now() - seen > 180ms {
+                set_drive_speed(0m/s)
+            } else if dist <= 300mm {
+                break
+            } else if dist < 1050mm {
+                set_drive_speed(0.2m/s)
+            } else {
+                set_drive_speed(0.5m/s)
+            }
+        }
+    } else { }
+    set_drive_speed(0m/s)
+}

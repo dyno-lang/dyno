@@ -1,0 +1,16 @@
+use hw
+
+type Reach = -90deg..=90deg
+type Speed = -60deg/s..=60deg/s
+
+fn main() {
+    let goal: deg = Reach.clamp(read_target())
+    within 9900ms {
+        every 5ms {
+            let off = goal - read_angle()
+            if abs(off) < 0.5deg { break }
+            set_joint_speed(Speed.clamp(off * 5.0 / 1s))
+        }
+    } else { }
+    set_joint_speed(0deg/s)
+}

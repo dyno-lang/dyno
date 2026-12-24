@@ -1,0 +1,19 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language.
+
+// elbow
+extern fn read_target() -> rad            // the angle the planner asks for
+extern fn read_angle() -> deg             // the angle of the joint
+extern fn set_joint_speed(speed: deg/s)   // stays on until the next call
+
+// rover
+extern fn read_distance() -> mm?          // the distance to the wall
+extern fn estop_pressed() -> bool
+extern fn reset_pressed() -> bool
+extern fn set_drive_speed(speed: m/s)     // forward, stays on until the next call
+
+// pump
+extern fn requested_power() -> int        // what the operator asks for, in percent, can be any number
+extern fn read_temperature() -> float?    // of the motor, in degrees Celsius
+extern fn read_current() -> mA            // through the motor
+extern fn set_power(percent: int)         // stays on until the next call
