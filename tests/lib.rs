@@ -104,7 +104,8 @@ fn python() -> Option<String> {
 #[test]
 fn from_python() {
     let Some(py) = python() else {
-        println!("no python, so the library wasn't tried from it");
+        // the machines that test every push have one
+        assert!(std::env::var("CI").is_err(), "no python here");
         return;
     };
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
@@ -113,21 +114,25 @@ fn from_python() {
     let (s, _, e) = run(dyno().arg("lib").arg(here.join("pump.dy")).arg(here.join("driver.c")).arg("--python").arg("-o").arg(dir.join("pump")));
     assert!(s == 0, "the shared library doesn't build\n{e}");
     let begin = "pump 100\nasked for 250: True\npower now 100\nmissing 0.30 m\nlight 0\n";
-    let mut all = vec![
-        ("plain", Some(0), "pump 0\npump 0\nasked with the lid open: False\nthird is 3\npump 0", ""),
-        ("after", Some(0), "pump 0\nasked after the end: False", ""),
-        ("exit", Some(3), "pump 0\nlight 1", ""),
-        ("raise", Some(1), "pump 0\nlight 1", "a bug in the program"),
-        ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
-        ("panic", Some(101), "pump 0\nlight 1", "index 7 is outside a list of 3"),
+    let plain = "pump 0\npump 0\nasked with the lid open: False\nthird is 3\npump 0";
+    let slow = format!("power after the slow answer 100\n{plain}");
+    let mut all: Vec<(&str, &[i32], &str, &str)> = vec![
+        ("plain", &[0], plain, ""),
+        ("slow", &[0], &slow, ""),
+        ("after", &[0], "pump 0\nasked after the end: False", ""),
+        ("exit", &[3], "pump 0\nlight 1", ""),
+        // some Pythons take longer than a tenth of a second to report an error
+        ("raise", &[1, 101], "pump 0\nlight 1", "a bug in the program"),
+        ("stuck", &[101], "pump 0\nlight 1", "stuck for a tenth of a second"),
+        ("panic", &[101], "pump 0\nlight 1", "index 7 is outside a list of 3"),
     ];
     if !windows() {
         // Ctrl+C: the motors first, then Python gets its KeyboardInterrupt
-        all.push(("interrupt", None, "pump 0\nlight 1", "KeyboardInterrupt"));
+        all.push(("interrupt", &[], "pump 0\nlight 1", "KeyboardInterrupt"));
     }
     for (what, code, out, err) in all {
         let (s, o, e) = run(Command::new(&py).arg(here.join("host.py")).arg(&dir).arg(what));
-        let good = code.map_or(s != 0, |c| c == s) && o == format!("{begin}{out}") && e.contains(err);
+        let good = (code.contains(&s) || code.is_empty() && s != 0) && o == format!("{begin}{out}") && e.contains(err);
         assert!(good, "python: `{what}` ended with {s}\n{o}\n{e}");
     }
     let (s, o, e) = run(Command::new(&py).arg(here.join("host.py")).arg(&dir).arg("blind"));

@@ -3,6 +3,7 @@
 import os
 import signal
 import sys
+import threading
 import time
 
 sys.path.insert(0, sys.argv[1])
@@ -33,6 +34,14 @@ if what == "interrupt":
     time.sleep(1)
 if what == "panic":
     pump.third(7)
+if what == "slow":
+    # a model that takes long to answer, on a thread of its own
+    model = threading.Thread(target=time.sleep, args=(0.5,))
+    model.start()
+    while model.is_alive():
+        time.sleep(0.01)
+        pump.dyno_look()
+    say(f"power after the slow answer {pump.power_now()}")
 if what == "after":
     pump.dyno_stop()
     say(f"asked after the end: {pump.run(40)}")
