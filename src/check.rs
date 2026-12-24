@@ -2486,7 +2486,7 @@ impl Checker {
         let hint = match name {
             "min" | "max" | "abs" => h,
             "sin" | "cos" | "tan" => H::Ty(&angle),
-            "sqrt" | "floor" | "ceil" | "round" => H::Ty(&Ty::F64),
+            "sqrt" | "floor" | "ceil" | "round" | "asin" | "acos" | "atan" | "exp" | "ln" => H::Ty(&Ty::F64),
             _ => H::None,
         };
         let hint = if let H::Discard = hint { H::None } else { hint };
@@ -2533,6 +2533,15 @@ impl Checker {
                 _ => bad("a `float`"),
             },
             "floor" | "ceil" | "round" => match t {
+                Ty::F64 => Ok(te(E::Prim(name, vec![v]), Ty::F64, span)),
+                _ => bad("a `float`"),
+            },
+            // the way back from a plain number to an angle
+            "asin" | "acos" | "atan" => match t {
+                Ty::F64 => Ok(te(E::Prim(name, vec![v]), angle, span)),
+                _ => bad("a `float`"),
+            },
+            "exp" | "ln" => match t {
                 Ty::F64 => Ok(te(E::Prim(name, vec![v]), Ty::F64, span)),
                 _ => bad("a `float`"),
             },
@@ -2781,6 +2790,7 @@ impl Checker {
 
 pub const PRIMS: &[&str] = &[
     "print", "panic", "now", "sleep", "sqrt", "abs", "min", "max", "sin", "cos", "tan", "atan2", "floor", "ceil", "round",
+    "asin", "acos", "atan", "exp", "ln",
     "sent",
     "program_ends",
     "program_crashes",

@@ -77,6 +77,39 @@ true
 fn main() { print(round(atan2(1m, 1m) to deg)) }
 --- out
 45.0
+=== from a plain number back to an angle
+fn main() {
+    let side = 3m
+    let far = 6m
+    let lean: deg = asin(side / far)
+    print(round(lean to deg))
+    print(round(acos(0.5) to deg))
+    print(round(atan(1.0) to deg))
+}
+--- out
+30.0
+60.0
+45.0
+=== an angle from a length
+fn main() { print(acos(1m)) }
+--- error D010 `acos` needs a `float`, found `m`
+=== exp and ln
+fn main() {
+    print(ln(exp(2.0)))
+    print(round(exp(1.0) * 1000.0))
+}
+--- out
+2.0
+2718.0
+=== acos of a ratio past one
+type Elbow = 0rad..=2.6rad
+fn main() {
+    // a ratio that rounding pushed past 1
+    let bend = acos(1.0000001)
+    print(Elbow.check(bend) == none)
+}
+--- out
+true
 === min of units
 fn main() { print(min(3m, 200cm)) }
 --- out

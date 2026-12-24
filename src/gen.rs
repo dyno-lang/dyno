@@ -2439,6 +2439,7 @@ impl Gen<'_> {
                 let v = self.vals(&[&args[0], &args[1]]);
                 format!("dy_{p}_{}({}, {})", self.suffix(&e.ty), v[0], v[1])
             }
+            "ln" => format!("log({})", self.val(&args[0])),
             _ => {
                 let es: Vec<&TE> = args.iter().collect();
                 let v = self.vals(&es);
