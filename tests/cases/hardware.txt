@@ -633,3 +633,54 @@ test "both" {
     assert sent(hw_power) == 0
 }
 --- tests
+=== rule: a reading that is missing means no
+type Power = 0..=100
+sensor fn hw_distance() -> m? fresh 40ms
+motor fn hw_power(p: Power)
+    when p == 0 || hw_distance() > 1m
+    off 0
+test "blind" {
+    given hw_distance() = none
+    assert !hw_power(50)
+    given hw_distance() = 2m
+    assert hw_power(50)
+    given hw_distance() = none
+    sleep(30ms)
+    assert sent(hw_power) == 50
+    sleep(20ms)
+    assert sent(hw_power) == 0
+}
+--- tests
+=== rule: else says what a missing reading counts as
+type Power = 0..=100
+sensor fn hw_distance() -> m? fresh 40ms
+motor fn hw_power(p: Power)
+    when p == 0 || (hw_distance() else 5m) > 1m
+    off 0
+test "missing is fine here" {
+    given hw_distance() = none
+    assert hw_power(50)
+    given hw_distance() = 0.5m
+    assert !hw_power(50)
+}
+--- tests
+=== rule: a reading can be matched
+type Power = 0..=100
+sensor fn hw_distance() -> m? fresh 40ms
+motor fn hw_power(p: Power)
+    when p == 0 || match hw_distance() { some(d) => d > 1m, none => p < 10 }
+    off 0
+test "slow when blind" {
+    given hw_distance() = none
+    assert hw_power(5)
+    assert !hw_power(50)
+    given hw_distance() = 2m
+    assert hw_power(50)
+}
+--- tests
+=== rule: only a rule reads a missing reading as no
+sensor fn hw_distance() -> m? fresh 40ms
+fn main() {
+    if hw_distance() > 1m { print("far") }
+}
+--- error D010 one side may be missing

@@ -43,6 +43,8 @@ pub enum Role {
     Given,
     /// `sent`: the last value a motor got.
     Sent,
+    /// In a test, a motor remembers which of its rules stopped it.
+    Missed,
 }
 
 #[derive(Clone, Debug)]

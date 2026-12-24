@@ -357,7 +357,7 @@ impl<'a> Parser<'a> {
         if f.params.len() != 1 || f.params[0].mode != Mode::Borrow || !matches!(f.ret, TyEx::Unit) {
             return err_hint("D003", sp, "a motor takes one value and gives nothing back", "for example `motor fn set_speed(speed: Speed) when true off 0m/s`");
         }
-        let (mut off, mut when, mut crash) = (None, None::<Expr>, false);
+        let (mut off, mut whens, mut crash) = (None, vec![], false);
         loop {
             if off.is_none() && self.is_kw("off") {
                 self.bump();
@@ -370,11 +370,7 @@ impl<'a> Parser<'a> {
             } else if self.is_kw("when") {
                 // one `when` for each rule, and all of them have to hold
                 self.bump();
-                let more = self.expr()?;
-                when = Some(match when {
-                    Some(w) => Expr { span: w.span, kind: EK::Bin("&&", Box::new(w), Box::new(more)) },
-                    None => more,
-                });
+                whens.push(self.expr()?);
             } else {
                 break;
             }
@@ -385,7 +381,20 @@ impl<'a> Parser<'a> {
         let arg = || e(EK::Ident(f.params[0].name.clone()));
         let make = |name: &str, params: &[Param], ret, stmts| Func { name: format!("{}{name}", f.name), params: params.to_vec(), ret, body: block(stmts), ext: false, role: Role::Plain, ..f.clone() };
         let yes = |b| Stmt::Expr(e(EK::Bool(b)));
-        let rule = when.clone().unwrap_or(e(EK::Bool(true)));
+        let boolean = || TyEx::Name("bool".into(), vec![], sp);
+        let asks = |part: &str| e(EK::Call(Box::new(e(EK::Ident(format!("{}'{part}", f.name)))), vec![(false, arg())]));
+        // Every `when` is a function of its own, so a reading that is missing can
+        // leave it with `false`. `'rule` asks them in turn.
+        let mut all = vec![];
+        for (k, w) in whens.iter().enumerate() {
+            out.push(make(&format!("'when{k}"), &f.params, boolean(), vec![Stmt::Expr(w.clone())]));
+            let leave = Stmt::Expr(e(EK::Return(Some(Box::new(e(EK::Bool(false)))))));
+            let not = e(EK::Un("!", Box::new(asks(&format!("when{k}")))));
+            all.push(Stmt::Expr(e(EK::If(Box::new(not), block(vec![call("miss", e(EK::Int(k as i128))), leave]), None))));
+        }
+        all.push(yes(true));
+        out.push(make("'rule", &f.params, boolean(), all));
+        let rule = asks("rule");
         let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
         let mut refuse = stop.clone();
         refuse.push(yes(false));
@@ -400,7 +409,9 @@ impl<'a> Parser<'a> {
             out.push(make("'sent", &[], ty.clone(), vec![call("last", v)]));
             out.push(Func { name: format!("{}'last", f.name), ret: ty, role: Role::Sent, ..f.clone() });
         }
-        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), when.is_some(), crash), ..f.clone() });
+        let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
+        out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
+        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())
     }

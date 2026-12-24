@@ -62,6 +62,10 @@ struct Ctx {
     /// The first variable and the depth of the parallel loop we are in.
     par: Option<(usize, usize)>,
     is_test: bool,
+    /// In a rule of a motor a reading that is missing means no.
+    rule: bool,
+    /// The next call is asked what it read, so it stays a `T?`.
+    keep: bool,
 }
 
 #[derive(Default, Clone)]
@@ -607,15 +611,15 @@ impl Checker {
     fn check_motors(&mut self, p: &Program) {
         for f in p.funcs.iter().filter(|f| matches!(f.role, Role::Motor(..))) {
             let name = f.name.split('\'').next().unwrap();
-            let body = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_ref().map(|t| &t.kind).or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(&e.kind) } else { None })));
-            let (Some(E::If(rule, ..)), Some(E::Call(_, off))) = (body("watch"), body("off")) else { continue };
+            let last = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_deref().or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(e) } else { None })));
+            let Some(E::Call(_, off)) = last("off").map(|e| &e.kind) else { continue };
             if fold(&off[0].1).is_none() {
                 self.errors.push(*diag_hint("D060", off[0].1.span, format!("the `off` value of `{name}` has to be fixed"), "it is needed after a crash, when nothing can be worked out any more. Write the value itself"));
                 continue;
             }
-            let E::Not(rule) = &rule.kind else { continue };
             // every rule that looks at the value stands for itself
-            let (mut parts, mut todo) = (vec![], vec![&**rule]);
+            let (mut parts, mut todo) = (vec![], vec![]);
+            todo.extend((0..).map_while(|k| last(&format!("when{k}"))).collect::<Vec<_>>().into_iter().rev());
             while let Some(e) = todo.pop() {
                 match &e.kind {
                     E::Bin("&&", a, b) => todo.extend([&**b, &**a]),
@@ -665,7 +669,7 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
-        if matches!(f.role, Role::Given | Role::Sent) {
+        if matches!(f.role, Role::Given | Role::Sent | Role::Missed) {
             return Ok(()); // these never reach C, and the motor or sensor itself is checked
         }
         let name = f.name.split('\'').next().unwrap();
@@ -720,6 +724,7 @@ impl Checker {
             subst: Self::sub_of(&f.generics, &inst.args),
             machine: f.machine.clone(),
             is_test: inst.test,
+            rule: f.name.contains("'when"),
             ..Ctx::default()
         };
         self.hang[i] = Hang::default();
@@ -1524,7 +1529,18 @@ impl Checker {
                 ok(E::Repeat(Box::new(v), Box::new(n)), t)
             }
             EK::New(t, fields) => self.new_struct(t, fields, h, span),
-            EK::Call(f, args) => self.call(f, args, h, span),
+            EK::Call(f, args) => {
+                let asked = std::mem::take(&mut self.cx.keep);
+                let sensor = matches!(&f.kind, EK::Ident(n) if self.funcs.get(n).map_or(false, |f| matches!(f.role, Role::Sensor(_)) && matches!(f.ret, TyEx::Opt(_))));
+                if self.cx.rule && sensor && !asked {
+                    // `water_level() > 5cm` in a rule: without a reading the rule doesn't hold
+                    let no = Expr { kind: EK::Return(Some(Box::new(Expr { kind: EK::Bool(false), span }))), span };
+                    let read = Expr { kind: EK::Call(f.clone(), args.clone()), span };
+                    let or = Expr { kind: EK::Else(Box::new(read), Block { stmts: vec![Stmt::Expr(no)], span }), span };
+                    return self.check(&or, h);
+                }
+                self.call(f, args, h, span)
+            }
             EK::Block(b) => {
                 let (b, t) = self.block(b, h)?;
                 ok(E::Block(b), t)
@@ -1539,6 +1555,7 @@ impl Checker {
                 .map(|(a, b, t)| te(E::If(Box::new(c), a, b), t, span))
             }
             EK::IfLet(n, x, a, b) => {
+                self.cx.keep = self.cx.rule && matches!(x.kind, EK::Call(..));
                 let x = self.check(x, H::None)?;
                 if x.ty.as_option().is_none() && x.ty.as_result().is_none() {
                     return err("D010", x.span, format!("`if let` needs a value that can be missing, found `{}`", x.ty));
@@ -1616,6 +1633,7 @@ impl Checker {
                 ok(E::Try(Box::new(v)), t)
             }
             EK::Else(x, b) => {
+                self.cx.keep = self.cx.rule && matches!(x.kind, EK::Call(..));
                 let v = self.check(x, H::None)?;
                 let Some(t) = v.ty.as_option().or(v.ty.as_result().map(|r| r.0)).cloned() else {
                     return err("D046", v.span, format!("`else` needs a value that can be missing or fail, found `{}`", v.ty));
@@ -1971,6 +1989,9 @@ impl Checker {
             match (&a, &b) {
                 (Ty::Int(_), Ty::F64) | (Ty::F64, Ty::Int(_)) => d.hint = Some("convert the whole number with `float(...)`".into()),
                 (Ty::Int(x), Ty::Int(_)) => d.hint = Some(format!("convert one side, for example with `{}(...)`", x.name())),
+                (x, y) if x.as_option() == Some(y) || y.as_option() == Some(x) => {
+                    d.hint = Some("one side may be missing. Say what counts then with `else`, or use `if let`".into())
+                }
                 (Ty::Str, _) if op == "+" => d.hint = Some("put the value in the text: `\"... {x}\"`".into()),
                 _ => {}
             }
@@ -2462,6 +2483,7 @@ impl Checker {
     }
 
     fn matching(&mut self, x: &Expr, arms: &[(Pat, Block)], h: H, span: Span) -> Res<TE> {
+        self.cx.keep = self.cx.rule && matches!(x.kind, EK::Call(..));
         let x = self.check(x, H::None)?;
         if matches!(x.ty, Ty::Unit | Ty::Never | Ty::List(_) | Ty::Array(..)) || x.ty.is_float() {
             return err("D010", x.span, format!("`{}` can't be matched", x.ty));

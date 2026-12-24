@@ -922,6 +922,13 @@ impl Gen<'_> {
         match f.role {
             Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
             Role::Given => return (String::new(), self.given(name, f, &args)),
+            Role::Missed => {
+                // which rules of this motor have stopped it in some test
+                let rules = self.ck.funcs.keys().filter(|k| k.starts_with(&format!("{name}'when"))).count().max(1);
+                let note = if self.tests { format!("r_{name}[{}] = true;
+", args[0]) } else { String::new() };
+                return (format!("static bool r_{name}[{rules}];"), format!("{note}return 0;"));
+            }
             _ => {}
         }
         let plain = tys.clone();
