@@ -127,7 +127,7 @@ error[D030]: `never inner && outer` can happen in `Airlock`
 
 It only knows about the rules you wrote. It can't see a loose cable.
 
-## Inside a C or C++ program
+## Inside a C, C++ or Python program
 
 You don't have to move a whole robot to Dyno. Write the part that has to be
 right in it, and mark what the rest may call:
@@ -142,6 +142,11 @@ export fn hold(force: N) -> bool {
 program calls `gripper_hold(2.5)`. The rules of the motors hold there too, and
 when your program crashes, hangs or exits, the motors get their `off` values. There's a C++ program that uses it in
 [examples/gripper.cpp](examples/gripper.cpp).
+
+With `--python` you get a shared library and a Python module, as in
+[examples/hold_egg.py](examples/hold_egg.py). So the part that decides what to
+do can be anything, a trained policy too, and what reaches the motors still
+goes through the rules you wrote.
 
 ## Making it fast
 

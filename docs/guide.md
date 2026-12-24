@@ -208,6 +208,24 @@ void squeeze(double force /* N */);
   answers `false`.
 - The tests stay in the same file and need no C: `dyno test gripper.dy`.
 
+For Python, or anything else that loads a library when it runs,
+`dyno lib gripper.dy hw.c --python` builds a shared library (`libgripper.so`,
+`libgripper.dylib` or `gripper.dll`) and `gripper.py`. Such a library has to be
+complete, so the C file with the motors and sensors comes after the program.
+`--shared` builds it without the Python file.
+
+```
+import gripper
+
+if gripper.hold(2.5):              # newtons
+    ...
+gripper.dyno_look()                # at least every 50 ms while a motor is on
+force = gripper.felt()             # None when there is no reading
+gripper.dyno_stop()
+```
+
+A measurement is a plain number there too, in the units of the table above.
+
 ## Choices and loops
 
 ```
@@ -504,6 +522,7 @@ dyno test file.dy             run the tests, without a robot
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno build file.dy hw.c       build a program to keep
 dyno lib file.dy              build a library for C and C++
+dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno guide                    print this page
 ```
 
