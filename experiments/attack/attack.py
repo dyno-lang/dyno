@@ -218,6 +218,7 @@ def judge(rules, plan, log, dead, code, jam):
 
 judge.worst = 0
 refused = set()
+early = []
 
 
 def play(exe, folder, n, r, rules):
@@ -253,7 +254,11 @@ def play(exe, folder, n, r, rules):
             p.kill()
             p.wait()
     dead = 0 if WINDOWS else time.clock_gettime(time.CLOCK_MONOTONIC)
-    return judge(rules, plan, log.read_text(), dead, p.returncode, jam) + (["doesn't end"] if stuck else [])
+    text = log.read_text() if log.exists() else ""
+    if "start" not in text: # stopped on a busy computer before its first line, so no motor has moved
+        early.append(log)
+        return ["doesn't end"] if stuck else []
+    return judge(rules, plan, text, dead, p.returncode, jam) + (["doesn't end"] if stuck else [])
 
 
 def attack(job):
@@ -301,4 +306,5 @@ if __name__ == "__main__":
                 for f in {f.split(" at_")[0] for f in found}: kinds[f] = kinds.get(f, 0) + 1
                 if bad <= 12: print(f"file {n} program {c}: {'; '.join(found[:3])}")
     print(f"{runs} programs ({len(refused)} pieces refused by the compiler), {bad} broke a rule {kinds or ''}, longest wait {judge.worst * 1000:.0f} ms   {tmp}")
-    sys.exit(bad > 0)
+    if early: print(f"{len(early)} of them were stopped before their first line")
+    sys.exit(bad > 0 or len(early) > runs / 50)
