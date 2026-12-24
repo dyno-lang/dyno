@@ -27,6 +27,8 @@ kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
 - `*` and `/` make new ones: `10m / 2s` is a `m/s`, `5m / 2m` is a plain `float`
 - `x to mm` gives the plain number of millimetres
 - `n * 1m` turns a plain `float` into a measurement
+- an angle times a length is a length: `90deg/s * 10cm` is a `m/s`. The other way
+  round, say what a turn is: `v / (2.0 * 3.14159 * r) * 1rev` or `v / r * 1rad`
 
 Built in: `m km cm mm um ft`, `kg g lb`, `s ms us ns min h`, `A mA`, `V mV`,
 `W mW kW`, `J kJ Wh`, `N kN lbf`, `K`, `Hz kHz MHz`, `rad deg rev`, `rpm`,
@@ -44,6 +46,43 @@ let b = Volume.check(n) else 0      // `check` gives `Volume?`
 
 A constant is checked when you build. A value that is only known later has to go
 through `clamp` or `check`. A `Volume` can be used wherever an `int` can.
+
+## Motors and sensors
+
+A program reaches the robot through functions written in C. Declare them before
+anything else, with everything that has to be true for them. Dyno doesn't build
+until that is filled in, and then takes care of it everywhere in the program.
+
+```
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && (water_level() else 0cm) > 5cm)
+    off 0
+```
+
+- The value of a motor has a range type. That is how far it may ever go.
+- `when` is the rule for running it, or `when true` if there is none. It can use
+  the new value and any sensor. If it doesn't hold, the motor gets its `off`
+  value instead, and the call gives `false`. The rule is also looked at every few
+  milliseconds while the program is in `sleep` or `every`, so the motor stops by
+  itself when the lid opens. Allow the values that are always safe, such as 0 or
+  moving away, as `power == 0 ||` does here.
+- `off` is the safe value. The motor also gets it when the program ends, fails or
+  crashes, in the order in which the motors are declared.
+- `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
+  reading until it is that old, and `none` after that. So `none` means that you
+  are blind, and there is no need to remember old readings yourself.
+
+Put every limit and every "never" of the task into these declarations, and the
+order of steps and the timing into the program. A rule that needs a memory, such
+as "too hot for more than 2 seconds" or "stay off until it was reset", belongs in
+the program or in a `machine`.
+
+`extern fn` declares any other function from C, without these rules.
 
 ## Choices and loops
 
@@ -176,7 +215,7 @@ fn main() {
 
 Fields of a machine are `bool`, enums, or whole numbers in a range type.
 
-## Several files, tests and C
+## Several files and tests
 
 `use hw` at the top brings in everything from `hw.dy` in the same folder.
 
@@ -185,8 +224,6 @@ test "steps" {
     assert 1 + 1 == 2
 }
 ```
-
-`extern fn read_angle() -> deg?` declares a function written in C.
 
 `dyno check file.dy` looks for mistakes, `dyno run file.dy` runs `main`, and
 `dyno test file.dy` runs the tests.
