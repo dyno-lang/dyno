@@ -291,7 +291,7 @@ if __name__ == "__main__":
         for n, ok, err in built:
             if err: sys.exit(f"{tmp}/{n}.dy doesn't build\n{err}")
             (tmp / f"{n}").mkdir()
-        list(x.map(lambda b: subprocess.run([*RUN, b[1][0]], env=dict(os.environ, CASE="-1", LOG=os.devnull, END="0")), built))
+        list(x.map(lambda b: subprocess.run([*RUN, b[1][0]], env=dict(os.environ, CASE="-1", LOG=os.devnull)), built))
         jobs = [(n, b, c) for n, b, _ in built for c in range(per)]
         one = lambda j: play(j[1][0], tmp / str(j[0]), j[2], random.Random(f"{seed}/{j[0]}/{j[2]}"), j[1][2])
         for (n, b, c), found in zip(jobs, x.map(one, jobs)):
