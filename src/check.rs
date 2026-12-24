@@ -1418,6 +1418,7 @@ impl Checker {
                     ok(E::Int(*n), Ty::Int(INT))
                 }
             },
+            EK::Float(f) if self.lit(h) == Some(Ty::F32) && (*f as f32).is_infinite() => err("D001", span, "this number is too large for `f32`"),
             EK::Float(f) => ok(E::Float(*f), if self.lit(h) == Some(Ty::F32) { Ty::F32 } else { Ty::F64 }),
             EK::Qty(f, d) => ok(E::Float(*f), Ty::Qty(*d)),
             EK::Bool(b) => ok(E::Bool(*b), Ty::Bool),

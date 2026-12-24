@@ -116,7 +116,11 @@ fn number(b: &[u8], i: &mut usize, end: usize) -> Result<Tok, String> {
     }
     let text = clean(&b[lo..*i]);
     if float {
-        text.parse().map(Tok::Float).map_err(|_| "bad number".into())
+        match text.parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(Tok::Float(v)),
+            Ok(_) => Err("this number is too large".into()),
+            Err(_) => Err("bad number".into()),
+        }
     } else {
         text.parse().map(Tok::Int).map_err(|_| "this number is too large".into())
     }

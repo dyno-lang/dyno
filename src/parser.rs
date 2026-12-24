@@ -900,6 +900,7 @@ impl<'a> Parser<'a> {
         if let (true, Tok::Ident(n)) = (touches, self.tok()) {
             let n = n.clone();
             return match self.unit(true) {
+                Some((_, k)) if !(v * k).is_finite() => err("D001", lo, "this number is too large"),
                 Some((d, k)) if d.is_none() => Ok(self.mk(lo, EK::Float(v * k))),
                 Some((d, k)) => Ok(self.mk(lo, EK::Qty(v * k, d))),
                 None => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "define it with `unit name = ...`"),

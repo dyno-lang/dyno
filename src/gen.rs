@@ -92,6 +92,13 @@ fn c_text(s: &str) -> String {
 }
 
 fn float(f: f64, single: bool) -> String {
+    // a sum of fixed numbers can be more than a float holds
+    if f.is_nan() {
+        return "NAN".into();
+    }
+    if f.is_infinite() || (single && (f as f32).is_infinite()) {
+        return if f < 0.0 { "(-INFINITY)" } else { "INFINITY" }.into();
+    }
     let s = if single { format!("{:?}f", f as f32) } else { format!("{f:?}") };
     if f.is_sign_negative() { format!("({s})") } else { s }
 }
