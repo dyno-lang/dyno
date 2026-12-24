@@ -610,14 +610,25 @@ impl Checker {
                 continue;
             }
             let E::Not(rule) = &rule.kind else { continue };
-            let mut asks = false;
-            visit_expr(rule, &mut |e| {
-                asks |= matches!(e.kind, E::Var(0) | E::Move(0));
-                true
+            // every rule that looks at the value stands for itself
+            let (mut parts, mut todo) = (vec![], vec![&**rule]);
+            while let Some(e) = todo.pop() {
+                match &e.kind {
+                    E::Bin("&&", a, b) => todo.extend([&**b, &**a]),
+                    _ => parts.push(e),
+                }
+            }
+            let refuses = parts.into_iter().any(|part| {
+                let mut asks = false;
+                visit_expr(part, &mut |e| {
+                    asks |= matches!(e.kind, E::Var(0) | E::Move(0));
+                    true
+                });
+                asks && holds(part, &off[0].1) != Some(true)
             });
-            if asks && holds(rule, &off[0].1) != Some(true) {
+            if refuses {
                 let v = &f.params[0].name;
-                self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of the rule. If it's wrong after a normal end, write `off ... on crash`")));
+                self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of every `when` that looks at `{v}`. If it's wrong after a normal end, write `off ... on crash`")));
             }
         }
     }

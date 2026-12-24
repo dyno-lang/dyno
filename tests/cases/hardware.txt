@@ -585,3 +585,51 @@ test "t" {
 power 3
 true
 power 0
+=== motor: one rule on each line
+type Speed = -1m/s..=1m/s
+sensor fn hw_lid() -> bool
+sensor fn hw_distance() -> m? fresh 40ms
+motor fn hw_brake(on: bool) when true off true
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || !sent(hw_brake)
+    when v == 0m/s || hw_lid()
+    when v <= 0m/s || (hw_distance() else 0m) > 1m
+    off 0m/s
+test "all of them hold" {
+    given hw_lid() = true
+    given hw_distance() = 2m
+    assert !hw_speed(0.5m/s)
+    hw_brake(false)
+    assert hw_speed(0.5m/s)
+    assert hw_speed(-0.5m/s)
+    given hw_distance() = 0.5m
+    assert !hw_speed(0.5m/s)
+    assert hw_speed(-0.5m/s)
+    given hw_lid() = false
+    assert !hw_speed(-0.5m/s)
+    assert sent(hw_speed) == 0m/s
+}
+--- tests
+=== motor: each rule has to allow the safe value
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power)
+    when p == 0 || hw_lid()
+    when p > 10
+    off 0
+fn main() { hw_power(20) }
+--- error D059 every `when` that looks at `p`
+=== motor: a rule that doesn't look at the value
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power)
+    when hw_lid()
+    when p < 50
+    off 0
+test "both" {
+    given hw_lid() = true
+    assert hw_power(40)
+    assert !hw_power(60)
+    assert sent(hw_power) == 0
+}
+--- tests

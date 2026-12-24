@@ -357,7 +357,7 @@ impl<'a> Parser<'a> {
         if f.params.len() != 1 || f.params[0].mode != Mode::Borrow || !matches!(f.ret, TyEx::Unit) {
             return err_hint("D003", sp, "a motor takes one value and gives nothing back", "for example `motor fn set_speed(speed: Speed) when true off 0m/s`");
         }
-        let (mut off, mut when, mut crash) = (None, None, false);
+        let (mut off, mut when, mut crash) = (None, None::<Expr>, false);
         loop {
             if off.is_none() && self.is_kw("off") {
                 self.bump();
@@ -367,9 +367,14 @@ impl<'a> Parser<'a> {
                     self.bump();
                     crash = true;
                 }
-            } else if when.is_none() && self.is_kw("when") {
+            } else if self.is_kw("when") {
+                // one `when` for each rule, and all of them have to hold
                 self.bump();
-                when = Some(self.expr()?);
+                let more = self.expr()?;
+                when = Some(match when {
+                    Some(w) => Expr { span: w.span, kind: EK::Bin("&&", Box::new(w), Box::new(more)) },
+                    None => more,
+                });
             } else {
                 break;
             }
