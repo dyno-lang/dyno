@@ -15,7 +15,7 @@ motor fn set_feed(speed: Feed)
     off 0mm/s
 motor fn set_spindle(speed: SpindleSpeed)
     when speed >= 2800rpm || drill_depth() <= 0mm
-    off 0rpm
+    off 2900rpm on crash
 motor fn set_coolant(on: bool)
     when true
     off false

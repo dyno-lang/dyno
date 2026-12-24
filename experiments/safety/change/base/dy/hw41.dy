@@ -12,4 +12,4 @@ motor fn set_rotor(speed: RotorSpeed)
     off 0rpm
 motor fn set_lid_lock(locked: bool)
     when locked || rotor_speed() < 50rpm
-    off false
+    off true on crash
