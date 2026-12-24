@@ -133,6 +133,8 @@ pub enum Stmt {
     While { cond: Expr, body: Block, span: Span },
     For { name: String, mutable: bool, parallel: bool, iter: Iter, body: Block, span: Span },
     Every { period: Expr, body: Block, span: Span },
+    /// Several `every` loops that take turns: each period with its body.
+    Together { arms: Vec<(Expr, Block)>, span: Span },
     Assert { cond: Expr, span: Span },
     Expr(Expr),
 }

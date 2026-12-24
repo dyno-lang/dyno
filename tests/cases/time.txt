@@ -157,3 +157,166 @@ fn main() {
     every p { break }
 }
 --- panic longer than zero
+=== together: each loop keeps its own time
+fn main() {
+    var order = ""
+    within 1s {
+        together {
+            every 250ms { order = "{order}a" }
+            every 500ms { order = "{order}b" }
+        }
+    } else {
+        print(order)
+    }
+}
+--- out
+abaaba
+=== together: break leaves all of them
+fn main() {
+    var n = 0
+    together {
+        every 10ms { n += 1 }
+        every 30ms { if n >= 6 { break } }
+    }
+    print(n >= 6)
+}
+--- out
+true
+=== together: return and continue
+fn find() -> int {
+    var n = 0
+    var odd = 0
+    together {
+        every 1ms {
+            n += 1
+            if n % 2 == 0 { continue }
+            odd += 1
+        }
+        every 10ms { if n >= 20 { return odd } }
+    }
+}
+fn main() { print(find() >= 10) }
+--- out
+true
+=== together: the test clock
+test "three speeds" {
+    var a = 0
+    var b = 0
+    var c = 0
+    within 2s {
+        together {
+            every 125ms { a += 1 }
+            every 250ms { b += 1 }
+            every 1s { c += 1 }
+        }
+    } else {}
+    assert a == 16
+    assert b == 8
+    assert c == 2
+}
+test "a long round makes the others late" {
+    var fast = 0
+    within 1s {
+        together {
+            every 125ms { fast += 1 }
+            every 500ms { sleep(250ms) }
+        }
+    } else {}
+    assert fast >= 4
+    assert fast < 8
+}
+--- tests
+=== together: one loop alone
+fn main() {
+    var n = 0
+    together {
+        every 1ms {
+            n += 1
+            if n == 3 { break }
+        }
+    }
+    print(n)
+}
+--- out
+3
+=== together: only every loops
+fn main() {
+    together {
+        print(1)
+    }
+}
+--- error D003 only `every` loops run together
+=== together: needs a loop
+fn main() {
+    together {}
+}
+--- error D003 nothing runs together here
+=== together: a period of zero
+fn main() {
+    together {
+        every 10ms { break }
+        every 0ms { break }
+    }
+}
+--- error D009 longer than zero
+=== together: a period that turns out to be zero
+fn period() -> s { 0s }
+fn main() {
+    together {
+        every 10ms { print("a") }
+        every period() { break }
+    }
+}
+--- panic the period has to be longer than zero
+=== together: a period is a time
+fn main() {
+    together {
+        every 10m { break }
+    }
+}
+--- error D011 the period is a time
+=== together: nothing comes after loops that never end
+fn main() {
+    together {
+        every 10ms { }
+        every 20ms { }
+    }
+    print("never")
+}
+--- error D044 can never run
+=== together: a value given away in a loop
+fn eat(own v: [int]) {}
+fn main() {
+    let v = [1, 2]
+    together {
+        every 10ms { eat(v) }
+        every 20ms { break }
+    }
+}
+--- error D040 the loop needs it again
+=== together: still a name
+fn main() {
+    let together = 3
+    print(together + 1)
+}
+--- out
+4
+=== together: the rules of the motors are looked at
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+test "the lid opens between two rounds" {
+    given hw_lid() = true
+    given hw_lid() = false after 35ms
+    var rounds = 0
+    together {
+        every 100ms {
+            rounds += 1
+            if rounds == 1 { assert hw_power(50) }
+            if rounds == 2 { break }
+        }
+        every 1s { }
+    }
+    assert sent(hw_power) == 0
+}
+--- tests

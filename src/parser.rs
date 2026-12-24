@@ -729,6 +729,23 @@ impl<'a> Parser<'a> {
             let body = self.block()?;
             return Ok(Stmt::Every { period, body, span: lo });
         }
+        // `together` can still be a name: it needs its `{`
+        if self.is_kw("together") && matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Op(o)) if *o == "{") {
+            self.bump();
+            self.bump();
+            let mut arms = vec![];
+            while !self.eat("}") {
+                if !self.eat_kw("every") {
+                    return err_hint("D003", self.span(), "only `every` loops run together", "for example `together { every 1ms { ... } every 20ms { ... } }`");
+                }
+                let period = self.head()?;
+                arms.push((period, self.block()?));
+            }
+            if arms.is_empty() {
+                return err_hint("D003", lo, "nothing runs together here", "for example `together { every 1ms { ... } every 20ms { ... } }`");
+            }
+            return Ok(Stmt::Together { arms, span: lo });
+        }
         if self.eat_kw("assert") {
             let cond = self.expr()?;
             return Ok(Stmt::Assert { span: lo.to(cond.span), cond });

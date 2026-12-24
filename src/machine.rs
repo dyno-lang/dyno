@@ -304,7 +304,9 @@ impl Run<'_> {
                         return Err(Stop::Broken(*span, "this assertion can fail".into()));
                     }
                 }
-                Stmt::While { span, .. } | Stmt::For { span, .. } | Stmt::Every { span, .. } => return self.unsupported(*span),
+                Stmt::While { span, .. } | Stmt::For { span, .. } | Stmt::Every { span, .. } | Stmt::Together { span, .. } => {
+                    return self.unsupported(*span)
+                }
             }
         }
         self.locals.truncate(n);

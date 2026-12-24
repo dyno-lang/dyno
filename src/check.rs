@@ -791,7 +791,8 @@ impl Checker {
 
     fn add_var(&mut self, name: &str, ty: Ty, mutable: bool, ptr: bool, owned: bool) -> usize {
         let i = self.cx.vars.len();
-        self.cx.vars.push(Var { name: name.into(), ty, mutable, ptr, owned, moved: false });
+        // names that the compiler made up have a `'`, which C doesn't take
+        self.cx.vars.push(Var { name: name.replace('\'', "_"), ty, mutable, ptr, owned, moved: false });
         if name != "_" {
             self.cx.scope.push((name.into(), i));
         }
@@ -1133,6 +1134,72 @@ impl Checker {
         Ok(v)
     }
 
+    /// `together { every A { .. } every B { .. } }` is one loop that waits for
+    /// the round that is due first and runs it. It is written out here with what
+    /// the language already has, so `break`, `within` and the rules of the motors
+    /// work in it as in any loop:
+    ///
+    ///     let p0 = A; let p1 = B
+    ///     var n0 = now(); var n1 = n0
+    ///     while true {
+    ///         var at = n0
+    ///         if n1 < at { at = n1 }
+    ///         sleep(at - now())
+    ///         if n0 <= at { n0 += p0; ..the body.. } else { n1 += p1; .. }
+    ///     }
+    ///
+    /// A round that was missed isn't made up: the next one is due now.
+    fn together(&mut self, arms: &[(Expr, Block)], span: Span) -> Res<HS> {
+        for (p, _) in arms {
+            let t = self.duration(p, "the period")?;
+            if let Some(Const::F(v)) = fold(&t) {
+                if v <= 0.0 {
+                    return err("D009", t.span, "the period has to be longer than zero");
+                }
+            }
+        }
+        let ex = |kind, span| Expr { kind, span };
+        let name = |n: String| ex(EK::Ident(n), span);
+        let now = || ex(EK::Call(Box::new(name("now".into())), vec![]), span);
+        let set = |place: String, op, value| Stmt::Assign { place: name(place), op, value, span };
+        let new = |n: String, mutable, value| Stmt::Let { name: n, mutable, ty: None, value, span };
+        let bin = |op, a, b| ex(EK::Bin(op, Box::new(a), Box::new(b)), span);
+        let when = |c, then: Vec<Stmt>, or: Option<Block>| Stmt::Expr(ex(EK::If(Box::new(c), Block { stmts: then, span }, or), span));
+        let mut start = vec![];
+        for (i, (p, _)) in arms.iter().enumerate() {
+            start.push(new(format!("'p{i}"), false, p.clone()));
+            let text = ex(EK::Str(vec![Part::Text("the period has to be longer than zero".into())]), p.span);
+            let stop = Stmt::Expr(ex(EK::Call(Box::new(ex(EK::Ident("panic".into()), p.span)), vec![(false, text)]), p.span));
+            let zero = ex(EK::Qty(0.0, Dim([0, 0, 1, 0, 0, 0])), span);
+            start.push(when(bin("<=", name(format!("'p{i}")), zero), vec![stop], None));
+        }
+        for i in 0..arms.len() {
+            start.push(new(format!("'n{i}"), true, if i == 0 { now() } else { name("'n0".into()) }));
+        }
+        let mut round = vec![new("'at".into(), true, name("'n0".into()))];
+        for i in 1..arms.len() {
+            let earlier = bin("<", name(format!("'n{i}")), name("'at".into()));
+            round.push(when(earlier, vec![set("'at".into(), None, name(format!("'n{i}")))], None));
+        }
+        let wait = ex(EK::Call(Box::new(name("sleep".into())), vec![(false, bin("-", name("'at".into()), now()))]), span);
+        round.push(Stmt::Expr(wait));
+        // the last one needs no question: one of them is due
+        let mut turn: Option<Block> = None;
+        for (i, (_, body)) in arms.iter().enumerate().rev() {
+            let mut stmts = vec![set(format!("'n{i}"), Some("+"), name(format!("'p{i}")))];
+            stmts.push(new("'late".into(), false, now()));
+            stmts.push(when(bin("<", name(format!("'n{i}")), name("'late".into())), vec![set(format!("'n{i}"), None, name("'late".into()))], None));
+            stmts.push(Stmt::Expr(ex(EK::Block(body.clone()), body.span)));
+            turn = Some(match turn {
+                None => Block { stmts, span },
+                Some(rest) => Block { stmts: vec![when(bin("<=", name(format!("'n{i}")), name("'at".into())), stmts, Some(rest))], span },
+            });
+        }
+        round.extend(turn.unwrap().stmts);
+        start.push(Stmt::While { cond: ex(EK::Bool(true), span), body: Block { stmts: round, span }, span });
+        self.stmt(&Stmt::Expr(ex(EK::Block(Block { stmts: start, span }), span)))
+    }
+
     fn loop_body(&mut self, b: &Block, pre: impl FnOnce(&mut Self) -> Res<()>) -> Res<(HB, bool)> {
         let entry = self.cx.flow.clone();
         self.cx.loops.push(Loop { vars: self.cx.vars.len(), entry: entry.moved.clone(), has_break: false, exits: vec![] });
@@ -1369,6 +1436,7 @@ impl Checker {
                 }
                 Ok(HS::Every(p, b))
             }
+            Stmt::Together { arms, span } => self.together(arms, *span),
             Stmt::Assert { cond, .. } => Ok(HS::Assert(self.cond(cond)?)),
             Stmt::Expr(e) => {
                 let v = self.check(e, H::Discard)?;
@@ -2725,6 +2793,7 @@ fn stmt_span(s: &Stmt) -> Span {
         | Stmt::While { span, .. }
         | Stmt::For { span, .. }
         | Stmt::Every { span, .. }
+        | Stmt::Together { span, .. }
         | Stmt::Assert { span, .. } => *span,
         Stmt::Expr(e) => e.span,
     }
