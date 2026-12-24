@@ -2,7 +2,7 @@
 name = "dyno"
 version = "0.1.0"
 edition = "2021"
-description = "A programming language for code that moves real things"
+description = "A programming language for robots"
 license = "MIT"
 repository = "https://github.com/dyno-lang/dyno"
 

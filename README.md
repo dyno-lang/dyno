@@ -1,9 +1,13 @@
 # Dyno
 
-A programming language for code that moves real things.
+A programming language for robots.
 
-If you tell a robot arm to turn 400 degrees, most languages will happily do it.
-To them it's just a number. Dyno knows it's an angle, knows how far your arm can
+A bug in a normal program prints the wrong thing. A bug in a robot breaks the
+robot, or hurts someone. Dyno is made to catch those bugs while you're still at
+your desk, before a motor turns.
+
+If you tell an arm to turn 400 degrees, most languages will happily do it. To
+them it's just a number. Dyno knows it's an angle, knows how far your arm can
 go, and refuses to build the program.
 
 ```
@@ -17,8 +21,8 @@ turn(5m)           // error: expected `Elbow`, found `m`
 let x = 5m + 3s    // error: left is in `m`, right is in `s`
 ```
 
-It's a general language, so you can write normal programs in it too. It turns
-your code into C and lets the C compiler do the rest. There's no garbage
+Robots are the reason it exists, but you can write ordinary programs in it too.
+It turns your code into C and lets the C compiler do the rest. There's no garbage
 collector.
 
 This is very early. Things will break and change.
