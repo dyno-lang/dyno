@@ -80,6 +80,48 @@ error[D030]: `never inner && outer` can happen in `Airlock`
 
 It only knows about the rules you wrote. It can't see a loose cable.
 
+## Making it fast
+
+Put one word in front of a struct and lists of it are stored field by field. A
+loop that only needs two fields then only reads those two:
+
+```
+columns struct Bot { x: m, v: m/s, name: str, battery: float }
+
+for mut b in bots { b.x += b.v * dt }
+```
+
+Put another word in front of the loop and it runs on all cores. Dyno won't build
+it if two threads could touch the same thing.
+
+```
+parallel for mut b in bots { b.step(10ms) }
+```
+
+And if you need a lot of memory for a short moment, `arena` throws it all away
+in one go. Numbers can leave the block, text and lists can't.
+
+```
+let nodes = arena { count(build_tree(14)) }
+```
+
+On an M4 Pro, one core, compared with C and Rust programs doing the same work:
+
+| | C | C, tuned by hand | Rust | Dyno |
+|---|---|---|---|---|
+| fannkuch | 123 ms | | 114 ms | 122 ms |
+| matrix | 93 ms | | 93 ms | 94 ms |
+| nbody | 91 ms | | 164 ms | 92 ms |
+| particles | 146 ms | 28 ms | 147 ms | 31 ms |
+| sieve | 99 ms | | 99 ms | 99 ms |
+| spectral | 184 ms | | 149 ms | 187 ms |
+| trees | 205 ms | 32 ms | 233 ms | 31 ms |
+| words | 279 ms | | 329 ms | 279 ms |
+
+`particles` uses `columns` and `trees` uses `arena`. You can get the same speed
+in C or Rust, it just takes more than one word. Rust is faster in `spectral` and
+`fannkuch`. The programs are in [bench](bench), run them with `bench/run.py`.
+
 ## A bit more code
 
 ```
