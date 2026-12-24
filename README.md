@@ -116,6 +116,22 @@ error[D030]: `never inner && outer` can happen in `Airlock`
 
 It only knows about the rules you wrote. It can't see a loose cable.
 
+## Inside a C or C++ program
+
+You don't have to move a whole robot to Dyno. Write the part that has to be
+right in it, and mark what the rest may call:
+
+```
+export fn hold(force: N) -> bool {
+    squeeze(Force.clamp(force))
+}
+```
+
+`dyno lib gripper.dy` makes `gripper.h` and `libgripper.a` from it, and your
+program calls `gripper_hold(2.5)`. The rules of the motors hold there too, and
+when your program crashes, hangs or exits, the motors get their `off` values. There's a C++ program that uses it in
+[examples/gripper.cpp](examples/gripper.cpp).
+
 ## Making it fast
 
 Put one word in front of a struct and lists of it are stored field by field. A

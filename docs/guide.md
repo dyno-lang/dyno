@@ -152,6 +152,62 @@ bool lid_closed(void) { ... }               // sensor fn lid_closed() -> bool
 bool water_level(double *out) { ... }       // sensor fn water_level() -> cm? fresh 500ms
 ```
 
+## A library for C and C++
+
+A program that has its `main` in C or C++ can use Dyno for the part that has to
+be right. `export fn` marks what it may call:
+
+```
+type Force = 0N..=4N
+
+sensor fn guard_closed() -> bool
+sensor fn finger_force() -> N? fresh 50ms
+
+motor fn squeeze(force: Force)
+    when force == 0N || guard_closed()
+    when force == 0N || finger_force() < 5N
+    off 0N
+
+export fn hold(force: N) -> bool {
+    squeeze(Force.clamp(force))
+}
+
+export fn felt() -> N? {
+    finger_force()
+}
+```
+
+`dyno lib gripper.dy` writes `gripper.h` and `libgripper.a`, and the program
+links it like any library: `c++ main.cpp -L. -lgripper`. The header has what it
+can call, with the name of the library in front and the unit of every
+measurement, and the motors and sensors that it has to bring:
+
+```
+bool gripper_hold(double force /* N */);
+bool gripper_felt(double *out /* N */);
+
+void dyno_look(void);
+void dyno_stop(void);
+
+bool guard_closed(void);
+bool finger_force(double *out /* N */);
+void squeeze(double force /* N */);
+```
+
+- An exported function takes and gives back what the table above has. It can't
+  take a range type, because C can't promise that a number is inside it. Take
+  the plain type, and use `clamp` or `check`.
+- In C its name starts with the name of the library: `hold` is `gripper_hold`.
+- Call the library from one thread.
+- Every call looks at the rules of the motors. While a motor is on, call at
+  least every 50 ms, with `dyno_look()` if there is nothing to ask. When no call
+  comes for a tenth of a second, the motors get their `off` values and the
+  process is ended, as a program that is stuck.
+- The motors also get their `off` values when the process crashes or exits, and
+  after a panic in the library. `dyno_stop()` is the normal end. After it a motor
+  answers `false`.
+- The tests stay in the same file and need no C: `dyno test gripper.dy`.
+
 ## Choices and loops
 
 ```
@@ -432,6 +488,7 @@ dyno check file.dy            look for mistakes, and build nothing
 dyno test file.dy             run the tests, without a robot
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno build file.dy hw.c       build a program to keep
+dyno lib file.dy              build a library for C and C++
 dyno guide                    print this page
 ```
 
