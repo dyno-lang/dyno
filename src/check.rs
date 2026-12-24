@@ -672,7 +672,7 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
-        if matches!(f.role, Role::Given | Role::Sent | Role::Missed | Role::Rest) {
+        if matches!(f.role, Role::Given | Role::Sent | Role::Missed | Role::Rest | Role::Log) {
             return Ok(()); // these never reach C, and the motor or sensor itself is checked
         }
         let name = f.name.split('\'').next().unwrap();
@@ -2163,6 +2163,20 @@ impl Checker {
                     "ok" | "err" => return self.variant("Result", n, Some(args), h, span),
                     _ => {}
                 }
+                if n == "all_sent" {
+                    // everything the motor got in this test, the `off` values too
+                    let motor = match args {
+                        [(false, Expr { kind: EK::Ident(m), .. })] => self.funcs.get(&format!("{m}'all")).cloned(),
+                        _ => None,
+                    };
+                    let Some(d) = motor else {
+                        return err_hint("D007", span, "`all_sent` takes the name of a motor", "it gives every value that the motor got in this test, in order: `all_sent(set_pump)`");
+                    };
+                    if !self.cx.is_test {
+                        return err_hint("D061", span, "`all_sent` is for tests", "outside of a test nothing keeps what a motor got. `sent(set_pump)` is the last value");
+                    }
+                    return self.call_fn(&d, None, &[], h, span);
+                }
                 if n == "sent" {
                     // `sent(set_pump)`: the argument is the name of a motor, not a value
                     let motor = match args {
@@ -2792,6 +2806,7 @@ pub const PRIMS: &[&str] = &[
     "print", "panic", "now", "sleep", "sqrt", "abs", "min", "max", "sin", "cos", "tan", "atan2", "floor", "ceil", "round",
     "asin", "acos", "atan", "exp", "ln",
     "sent",
+    "all_sent",
     "program_ends",
     "program_crashes",
 ];

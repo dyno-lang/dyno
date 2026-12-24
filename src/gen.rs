@@ -289,6 +289,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         code.push_str("}\nstatic void dy_motors_reset(void) {\n");
         for n in &motors {
             writeln!(code, "m_{n}.used = m_{n}.done = m_{n}.on = m_{n}.busy = m_{n}.any = false;").unwrap();
+            if tests {
+                writeln!(code, "l_{n}.n = 0;").unwrap();
+            }
         }
         code.push_str("}\n");
     }
@@ -1134,6 +1137,14 @@ impl Gen<'_> {
             Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
             Role::Given => return (String::new(), self.given(name, f, &args)),
             Role::Rest => return (String::new(), format!("m_{name}.on = false;\nreturn 0;")),
+            Role::Log => {
+                let Ty::List(item) = &f.ret else { unreachable!() };
+                let (list, item) = (self.cty(&f.ret), self.cty(item));
+                if !self.tests {
+                    return (String::new(), format!("{list} r = {{0}};\nreturn r;"));
+                }
+                return (String::new(), format!("{list} r = {{0}};\nif (l_{name}.n) {{\nr.p = dy_alloc(l_{name}.n, sizeof({item}));\nmemcpy(r.p, l_{name}.p, l_{name}.n * sizeof({item}));\nr.len = r.cap = l_{name}.n;\n}}\nreturn r;"));
+            }
             Role::Missed => {
                 // which rules of this motor have stopped it in some test
                 let rules = self.ck.funcs.keys().filter(|k| k.starts_with(&format!("{name}'when"))).count().max(1);
@@ -1157,7 +1168,8 @@ impl Gen<'_> {
         };
         let tys = if tys.is_empty() { "void".into() } else { tys.join(", ") };
         let mut proto = match (self.tests, f.role) {
-            (true, Role::Motor(..)) => format!("static void x_{name}({tys} v) {{ (void)v; }}"),
+            // a test has no motor. What it would have got is kept for `all_sent`
+            (true, Role::Motor(..)) => format!("static struct {{ {tys} *p; int64_t n, room; }} l_{name};\nstatic void x_{name}({tys} v) {{\nif (l_{name}.n == l_{name}.room) {{\nl_{name}.room = l_{name}.room ? l_{name}.room * 2 : 16;\nl_{name}.p = realloc(l_{name}.p, l_{name}.room * sizeof v);\nif (!l_{name}.p) abort();\n}}\nl_{name}.p[l_{name}.n++] = v;\n}}"),
             (true, Role::Stop) => format!("static void x_{name}({tys} v);"),
             (true, Role::Sensor(_)) if f.ret != Ty::Unit => self.reading(name, f, &plain),
             _ => format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});"),

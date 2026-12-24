@@ -754,3 +754,48 @@ test "lid" {
 ok    lid
 
 1 passed, 0 failed
+=== all that a motor got in a test
+type Power = 0..=100
+type Force = 0N..=4N
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+motor fn hw_grip(f: Force) when true off 0N
+motor fn hw_brake(on: bool) when true off true on crash
+test "nothing yet" {
+    assert all_sent(hw_power).len == 0
+}
+test "in order, with what a rule and the end gave it" {
+    given hw_lid() = true
+    assert hw_power(40)
+    assert hw_power(70)
+    given hw_lid() = false after 1s
+    sleep(2s)
+    assert !hw_power(20)
+    hw_brake(false)
+    hw_grip(2.5N)
+    hw_grip(1N)
+    program_crashes()
+    assert all_sent(hw_power) == [40, 70, 0, 0, 0]
+    assert all_sent(hw_brake) == [false, true]
+    var most = 0N
+    for f in all_sent(hw_grip) {
+        most = max(most, f)
+    }
+    assert most == 2.5N
+}
+test "the next test starts with none" {
+    assert all_sent(hw_power).len == 0
+    assert all_sent(hw_grip).len == 0
+}
+--- tests
+=== all_sent outside of a test
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn main() { print(all_sent(hw_power).len) }
+--- error D061 `all_sent` is for tests
+=== all_sent of something that is no motor
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+test "t" { assert all_sent(3).len == 0 }
+--- error D007 `all_sent` takes the name of a motor
+

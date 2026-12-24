@@ -47,6 +47,8 @@ pub enum Role {
     Missed,
     /// a motor that got its `off` value from the program is not on
     Rest,
+    /// `all_sent(motor)`: everything it got in this test
+    Log,
     /// `export fn`: C code can call it when the program is built as a library.
     Export,
 }

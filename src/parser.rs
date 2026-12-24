@@ -430,6 +430,8 @@ impl<'a> Parser<'a> {
         let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
         out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
         out.push(Func { name: format!("{}'rest", f.name), params: vec![], role: Role::Rest, ..f.clone() });
+        let list = TyEx::List(Box::new(f.params[0].ty.clone()));
+        out.push(Func { name: format!("{}'all", f.name), params: vec![], ret: list, role: Role::Log, ..f.clone() });
         out.push(Func { name: format!("{}'run", f.name), ret: boolean(), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())
