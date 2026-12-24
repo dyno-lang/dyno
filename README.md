@@ -43,6 +43,40 @@ There's also `dyno test`, `dyno check` and `dyno build`.
 
 ## Things it does that others mostly don't
 
+You say what a motor may do where you declare it, and Dyno keeps it everywhere:
+
+```
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && (water_level() else 0cm) > 5cm)
+    off 0
+```
+
+The pump never gets more than 100. It stops by itself when the lid opens, or
+when the level sensor has been quiet for half a second, whatever the program is
+doing at that moment. It gets its `off` value when the program ends or crashes.
+Leave out the limit, the rule or the safe value and it doesn't build. We tried to
+break this with thousands of random bad programs on macOS, Linux and Windows,
+see [experiments/attack](experiments/attack).
+
+You can try it at your desk. A test has no robot: it says what the sensors read
+and looks at what the motors got.
+
+```
+test "the pump stops when the lid opens" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+    given lid_closed() = false after 2s
+    sleep(3s)
+    assert sent(set_pump) == 0
+}
+```
+
 You can say how long something may take. You also have to say what happens when
 it takes too long, otherwise it won't build:
 
@@ -154,7 +188,20 @@ test "one step" {
 
 The clock in tests is fake, so testing a one hour timeout is instant.
 
-More in [examples](examples).
+More in [examples](examples), and the whole language is on one page in
+[docs/guide.md](docs/guide.md).
+
+## Writing it with an AI
+
+`dyno guide` prints that page. A model that has never seen Dyno can write it
+from there, as the two in [experiments/safety](experiments/safety) did. Most
+mistakes come with a line that says how to fix them, `--json` prints them for a
+program to read, and `dyno test` needs no robot. So a model can check its own
+work before anything moves.
+
+We also measured whether an AI writes safer robot programs in Dyno than in
+Python, C++ or Rust. It doesn't: models rarely break a rule in any of them. What
+Dyno adds is that a rule you declared holds even when the program is wrong.
 
 ## Not there yet
 
