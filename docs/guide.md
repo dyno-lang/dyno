@@ -200,10 +200,11 @@ void squeeze(double force /* N */);
 - In C its name starts with the name of the library: `hold` is `gripper_hold`.
   So leave that name out of the function's own.
 - Call the library from one thread.
-- Every call looks at the rules of the motors. While a motor is on, call at
-  least every 50 ms, with `dyno_look()` if there is nothing to ask. When no call
-  comes for a tenth of a second, the motors get their `off` values and the
-  process is ended, as a program that is stuck.
+- Every call looks at the rules of the motors. While a motor is on, which is
+  when it has another value than its `off` value, call at least every 50 ms,
+  with `dyno_look()` if there is nothing to ask. When no call comes for a tenth
+  of a second, the motors get their `off` values and the process is ended, as a
+  program that is stuck.
 - The motors also get their `off` values when the process crashes or exits, and
   after a panic in the library. `dyno_stop()` is the normal end. After it a motor
   answers `false`. `dyno_failed()` is for a program that failed and has things
