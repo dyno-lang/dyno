@@ -92,6 +92,10 @@ motor fn set_pump(power: Power)
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
   are blind, and there is no need to remember old readings yourself.
+- A rule sees a reading that may be as old as `fresh` says, and the robot went
+  on moving in that time. Leave that much room in the rule: a joint that turns
+  1 rad/s with `fresh 200ms` may be 0.2 rad further than its last reading, so
+  stop it 0.2 rad before the end.
 - A sensor can take values, such as which side it looks at:
   `sensor fn range(side: int) -> cm? fresh 150ms`. Each side has its own last
   reading.
@@ -358,8 +362,11 @@ call: `fill(mut xs)`. A function that keeps one says `own`. Use `.copy()` if you
 need a text or a list after giving it away.
 
 Built in: `print panic now sleep abs min max sqrt exp ln floor ceil round`, and
-`sin cos tan asin acos atan atan2`. `sin`, `cos` and `tan` take an angle, and the
-others give one.
+`sin cos tan asin acos atan atan2`. `sin`, `cos` and `tan` take an angle and give
+a plain number. `asin`, `acos` and `atan` take a plain number and give an angle.
+`atan2(y, x)` takes two values with the same unit and gives an angle. `abs`,
+`min` and `max` keep the unit, and `sqrt` of an area is a length:
+`sqrt(3m * 3m)` is `3 m`.
 
 These words can't be names: `fn let var const struct enum type machine test if
 else match while for in return break continue true false mut own within every to
