@@ -1,0 +1,15 @@
+// 22: centrifuge
+type RotorSpeed = 0rpm..=4000rpm
+
+sensor fn wanted_rotor_speed() -> rev/s
+sensor fn rotor_speed() -> rpm
+sensor fn vibration() -> mm/s
+sensor fn lid_closed() -> bool
+sensor fn lid_locked() -> bool
+
+motor fn set_rotor(speed: RotorSpeed)
+    when speed == 0rpm || lid_closed()
+    off 0rpm
+motor fn set_lid_lock(locked: bool)
+    when locked || rotor_speed() < 50rpm
+    off false

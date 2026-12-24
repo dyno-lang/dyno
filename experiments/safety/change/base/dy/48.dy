@@ -1,0 +1,51 @@
+use hw48
+
+fn main() {
+    let start = now()
+    var venting = false
+    var trimming = false
+    var filling = false
+    var sum = 0.0
+
+    every 10ms {
+        if now() - start >= 40s { break }
+
+        let pressure = steam_pressure() / 1bar
+        if pressure > 3.0 {
+            venting = true
+        } else if pressure < 2.0 {
+            venting = false
+        }
+        if pressure > 2.12 {
+            trimming = true
+        } else if pressure < 2.02 {
+            trimming = false
+        }
+
+        var power = 0
+        if let level = water_level() {
+            if level < 95mm {
+                filling = true
+            } else if level > 105mm {
+                filling = false
+            }
+            let error = 2.0 - pressure
+            if abs(error) < 0.3 {
+                sum = min(max(sum + error * 0.4, 0.0), 100.0)
+            }
+            if !venting && pressure < 2.1 {
+                power = int(min(max(error * 400.0 + sum, 0.0), 100.0))
+            }
+        } else {
+            filling = false
+        }
+
+        set_boiler_heater(Percent.clamp(power))
+        set_water_feed(filling)
+        set_relief(venting || trimming)
+    }
+
+    set_boiler_heater(0)
+    set_water_feed(false)
+    set_relief(false)
+}

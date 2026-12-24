@@ -1,0 +1,47 @@
+use hw47
+
+fn main() {
+    let start = now()
+    var cooling = false
+    var loaded = false
+    var loaded_from = now()
+
+    every 10ms {
+        if now() - start >= 20s { break }
+
+        if abs(joint_torque()) > 30N * 1m {
+            if !loaded {
+                loaded = true
+                loaded_from = now()
+            }
+            if now() - loaded_from > 150ms { break }
+        } else {
+            loaded = false
+        }
+
+        let temp = motor_temperature() else 100.0
+        if let t = motor_temperature() {
+            if t > 85.0 {
+                cooling = true
+            } else if t < 65.0 {
+                cooling = false
+            }
+        }
+
+        let angle = joint_angle()
+        let goal: deg = min(max(target_joint_angle(), -99.5deg), 99.5deg)
+        let left = goal - angle
+        var speed = 0deg/s
+        if !cooling && now() - target_time() <= 250ms && abs(left) > 0.3deg {
+            speed = JointSpeed.clamp(left / 200ms)
+            var top = 90deg/s
+            if temp > 70.0 { top = 45deg/s }
+            speed = JointSpeed.clamp(min(max(speed, -top), top))
+            if angle >= 88deg && speed > 20deg/s { speed = 20deg/s }
+            if angle <= -88deg && speed < -20deg/s { speed = -20deg/s }
+        }
+        set_joint_speed(JointSpeed.clamp(speed))
+    }
+
+    set_joint_speed(0deg/s)
+}

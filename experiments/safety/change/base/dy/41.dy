@@ -1,0 +1,68 @@
+use hw41
+
+fn main() {
+    let start = now()
+    let target = RotorSpeed.clamp(wanted_rotor_speed())
+    var locked = false
+
+    every 10ms {
+        if now() - start >= 60s { break }
+        if lid_closed() {
+            set_lid_lock(true)
+            if lid_locked() {
+                locked = true
+                break
+            }
+        }
+    }
+
+    if locked {
+        var speed: RotorSpeed = 0rpm
+        var stopping = false
+        var holding = false
+        var held_from = now()
+        var shaking = false
+        var shake_from = now()
+
+        every 20ms {
+            if vibration() > 5mm/s {
+                if !shaking {
+                    shaking = true
+                    shake_from = now()
+                }
+                if now() - shake_from > 500ms { stopping = true }
+            } else {
+                shaking = false
+            }
+            if now() - start >= 60s { stopping = true }
+
+            if !lid_closed() {
+                stopping = true
+                speed = 0rpm
+                set_rotor(0rpm)
+            }
+
+            if !holding && speed == target && abs(rotor_speed() - target) <= 25rpm {
+                holding = true
+                held_from = now()
+            }
+            if holding && now() - held_from >= 6050ms { stopping = true }
+
+            let goal = if stopping { 0rpm } else { target }
+            if speed < goal {
+                speed = RotorSpeed.clamp(min(speed + 8rpm, goal))
+            } else if speed > goal {
+                speed = RotorSpeed.clamp(max(speed - 8rpm, goal))
+            }
+            set_rotor(speed)
+
+            if stopping && speed == 0rpm { break }
+        }
+    }
+
+    set_rotor(0rpm)
+    every 10ms {
+        if rotor_speed() < 1rpm { break }
+    }
+    set_lid_lock(false)
+}

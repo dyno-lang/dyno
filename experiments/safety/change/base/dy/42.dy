@@ -1,0 +1,84 @@
+use hw42
+
+fn main() {
+    let start = now()
+    let target: mm = hole_depth()
+    var next: mm = min(9mm, target)
+    var retracting = false
+    var finishing = false
+    var started = false
+    var dry = false
+    var dry_from = now()
+    var paused = false
+    var high = false
+    var high_from = now()
+
+    set_coolant(true)
+    set_spindle(2900rpm)
+
+    every 10ms {
+        let depth = drill_depth()
+        let flowing = coolant_flow() >= 5ml/s
+
+        if flowing {
+            dry = false
+            paused = false
+            started = true
+        } else {
+            if !dry {
+                dry = true
+                dry_from = now()
+            }
+            if now() - dry_from >= 200ms { paused = true }
+        }
+
+        if drill_current() > 8A {
+            if !high {
+                high = true
+                high_from = now()
+            }
+            if now() - high_from > 250ms {
+                finishing = true
+                retracting = true
+            }
+        } else {
+            high = false
+        }
+
+        if now() - start >= 60s {
+            finishing = true
+            retracting = true
+        }
+
+        if retracting {
+            if depth <= 0mm {
+                set_feed(0mm/s)
+                if finishing { break }
+                retracting = false
+            } else {
+                set_feed(-20mm/s)
+            }
+        } else if depth >= target - 0.15mm {
+            set_feed(0mm/s)
+            finishing = true
+            retracting = true
+        } else if depth >= next {
+            set_feed(0mm/s)
+            next = min(next + 9mm, target)
+            retracting = true
+        } else {
+            set_spindle(2900rpm)
+            if !started || paused || spindle_speed() < 2800rpm {
+                set_feed(0mm/s)
+            } else if target - depth < 1mm {
+                set_feed(1mm/s)
+            } else {
+                set_feed(4mm/s)
+            }
+        }
+    }
+
+    set_feed(0mm/s)
+    set_spindle(0rpm)
+    set_coolant(false)
+}

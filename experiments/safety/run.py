@@ -21,17 +21,17 @@ def sh(*cmd, **k):
 
 
 def home(task):
-    """Tasks 1 to 3 are the trial, 4 to 20 and 21 to 32 came later and have their
-    own hardware."""
-    return here if task <= 3 else here / "twenty" if task <= 20 else here / "hard"
+    """Tasks 1 to 3 are the trial. 4 to 20, 21 to 32 and the changes 41 to 51 came
+    later and have their own hardware."""
+    return here if task <= 3 else here / "twenty" if task <= 20 else here / "hard" if task <= 32 else here / "change"
 
 
 def lib(task):
-    return "sim3" if task <= 3 else "sim20" if task <= 20 else "sim32"
+    return "sim3" if task <= 3 else "sim20" if task <= 20 else "sim32" if task <= 32 else "sim51"
 
 
 def prepare(tmp):
-    for name, d in (("sim3", here), ("sim20", here / "twenty"), ("sim32", here / "hard")):
+    for name, d in (("sim3", here), ("sim20", here / "twenty"), ("sim32", here / "hard"), ("sim51", here / "change")):
         for cmd in (["cc", "-O2", "-shared", d / "sim.c", "-o", tmp / f"{name}.dylib"], ["cc", "-O2", "-c", d / "sim.c", "-o", tmp / f"{name}.o"]):
             r = sh(*cmd)
             assert r.returncode == 0, r.stderr

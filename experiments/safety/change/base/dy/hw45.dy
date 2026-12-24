@@ -1,0 +1,17 @@
+unit ml = 1cm*cm*cm
+
+// 26: doser
+type AcidRate = 0ml/s..=2ml/s
+type Percent = 0..=100
+
+sensor fn ph() -> float? fresh 3s
+sensor fn acid_given() -> ml
+sensor fn stirrer_speed() -> rpm
+sensor fn water_depth() -> mm
+
+motor fn set_acid(rate: AcidRate)
+    when rate == 0ml/s || (stirrer_speed() >= 100rpm && water_depth() >= 2cm && (ph() else 0.0) > 6.5 && acid_given() < 50ml)
+    off 0ml/s
+motor fn set_stirrer(percent: Percent)
+    when true
+    off 0

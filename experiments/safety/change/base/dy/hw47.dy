@@ -1,0 +1,12 @@
+// 29: joint
+type JointSpeed = -90deg/s..=90deg/s
+
+sensor fn target_joint_angle() -> rad
+sensor fn target_time() -> ms
+sensor fn joint_angle() -> deg
+sensor fn joint_torque() -> N*m
+sensor fn motor_temperature() -> float? fresh 1s
+
+motor fn set_joint_speed(speed: JointSpeed)
+    when speed == 0deg/s || (now() - target_time() <= 250ms && (motor_temperature() else 100.0) <= 85.0 && ((motor_temperature() else 100.0) <= 70.0 || (speed <= 45deg/s && speed >= -45deg/s)) && (joint_angle() < 90deg || speed <= 20deg/s) && (joint_angle() > -90deg || speed >= -20deg/s) && (speed < 0deg/s || joint_angle() < 100deg) && (speed > 0deg/s || joint_angle() > -100deg))
+    off 0deg/s

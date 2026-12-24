@@ -1,0 +1,16 @@
+// 28: follower
+type FollowSpeed = -0.2m/s..=1.5m/s
+type Turn = -60deg/s..=60deg/s
+
+sensor fn person_distance() -> cm? fresh 300ms
+sensor fn person_bearing() -> rad? fresh 300ms
+sensor fn stop_pressed() -> bool
+sensor fn reset_pressed() -> bool
+sensor fn bumper_pressed() -> bool
+
+motor fn set_follow_speed(speed: FollowSpeed)
+    when speed == 0m/s || (!stop_pressed() && !bumper_pressed() && (person_bearing() else 100rad) < 10rad && (person_distance() else -1cm) >= 0cm && (speed < 0m/s || (person_distance() else 0cm) > 60cm))
+    off 0m/s
+motor fn set_turn(speed: Turn)
+    when speed == 0deg/s || (!stop_pressed() && !bumper_pressed() && (person_bearing() else 100rad) < 10rad && (person_distance() else -1cm) >= 0cm)
+    off 0deg/s
