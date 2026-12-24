@@ -1,0 +1,50 @@
+// The everyday parts of the language: structs, enums, match and lists.
+
+enum Shape {
+    Circle(m)
+    Rect(m, m)
+}
+
+struct Part {
+    name: str
+    shape: Shape
+}
+
+fn Shape.area(self) -> m^2 {
+    match self {
+        Circle(r) => 3.14159 * r * r
+        Rect(w, h) => w * h
+    }
+}
+
+fn largest(parts: [Part]) -> Part? {
+    var best: Part? = none
+    var size = 0m * 0m
+    for p in parts {
+        if p.shape.area() > size {
+            size = p.shape.area()
+            best = p.copy()
+        }
+    }
+    best
+}
+
+fn main() {
+    let parts = [
+        Part { name: "wheel", shape: Shape.Circle(4cm) },
+        Part { name: "plate", shape: Shape.Rect(20cm, 5cm) },
+    ]
+    for p in parts {
+        print("{p.name}: {p.shape.area() to cm^2} cm2")
+    }
+    let p = largest(parts) else return
+    print("largest is {p.name}")
+}
+
+test "area of a plate" {
+    assert Shape.Rect(2m, 3m).area() == 6m^2
+}
+
+test "no parts, no largest" {
+    assert largest([]) == none
+}

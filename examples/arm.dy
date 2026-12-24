@@ -1,0 +1,83 @@
+// A robot arm that can't be told to do something it shouldn't.
+
+type Elbow = -90deg..=90deg
+type Load = 0..=3
+
+enum Mode {
+    Idle
+    Moving
+    Stopped
+}
+
+// `dyno check` visits every state this can reach.
+machine Arm {
+    mode: Mode = Mode.Idle
+    stop_pressed: bool = false
+    load: Load = 0
+
+    on move_arm when mode == Mode.Idle && !stop_pressed { mode = Mode.Moving }
+    on arrive when mode == Mode.Moving { mode = Mode.Idle }
+    on press_stop {
+        stop_pressed = true
+        mode = Mode.Stopped
+    }
+    on release_stop when stop_pressed {
+        stop_pressed = false
+        mode = Mode.Idle
+    }
+    on pick when mode == Mode.Idle && load < 3 { load += 1 }
+    on drop_all when mode == Mode.Idle { load = 0 }
+
+    never stop_pressed && mode == Mode.Moving
+}
+
+struct Joint {
+    angle: Elbow
+    speed: deg/s
+}
+
+fn Joint.step(mut self, target: Elbow, dt: s) {
+    let gap = target - self.angle
+    let most = self.speed * dt
+    self.angle = Elbow.clamp(self.angle + max(-most, min(gap, most)))
+}
+
+fn reach(mut j: Joint, target: Elbow) -> bool {
+    within 2s {
+        every 10ms {
+            j.step(target, 10ms)
+            if abs(target - j.angle) < 0.1deg {
+                break
+            }
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn main() {
+    var arm = Arm()
+    var elbow = Joint { angle: 0deg, speed: 120deg/s }
+    if arm.move_arm() {
+        let ok = reach(mut elbow, 45deg)
+        arm.arrive()
+        print("reached {elbow.angle to deg} degrees: {ok}")
+    }
+}
+
+test "a near target is reached" {
+    var j = Joint { angle: 0deg, speed: 120deg/s }
+    assert reach(mut j, 90deg)
+}
+
+test "a slow arm runs out of time" {
+    var j = Joint { angle: 0deg, speed: 1deg/s }
+    assert !reach(mut j, 90deg)
+}
+
+test "the stop button wins" {
+    var a = Arm()
+    a.press_stop()
+    assert !a.move_arm()
+}
