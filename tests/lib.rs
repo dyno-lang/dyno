@@ -138,6 +138,21 @@ fn from_python() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The Python example has to keep working.
+#[test]
+fn python_example() {
+    let Some(py) = python() else { return };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let dir = std::env::temp_dir().join(format!("dyno-egg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(root.join("gripper.dy")).arg(root.join("gripper_hw.c")).arg("--python").arg("-o").arg(dir.join("gripper")));
+    assert!(s == 0, "the shared library doesn't build\n{e}");
+    let (s, o, e) = run(Command::new(&py).arg(root.join("hold_egg.py")).env("PYTHONPATH", &dir));
+    let want = "fingers: 4.0 N\nasked for 30 N: True\nthe guard opens\nfingers: 0.0 N\nstill holding: False\nasked again: False";
+    assert!(s == 0 && o == want, "{s}\n{o}\n{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The example in examples/gripper.cpp has to keep working.
 #[test]
 fn example() {

@@ -1,3 +1,8 @@
 target/
 *.o
 __pycache__/
+# what `dyno lib` writes next to the examples
+/examples/gripper.h
+/examples/gripper.py
+/examples/libgripper.*
+/examples/gripper.dll
