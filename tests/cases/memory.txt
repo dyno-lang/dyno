@@ -1,0 +1,484 @@
+=== a list moves
+fn main() {
+    let a = [1, 2]
+    let b = a
+    print(b)
+}
+--- out
+[1, 2]
+=== a copy is separate
+fn main() {
+    var a = [1, 2]
+    let b = a.copy()
+    a.push(3)
+    print(a)
+    print(b)
+}
+--- out
+[1, 2, 3]
+[1, 2]
+=== borrowed and used again
+fn size(xs: [int]) -> int { xs.len }
+fn main() {
+    let a = [1, 2]
+    print(size(a) + size(a))
+}
+--- out
+4
+=== given away on one path
+fn eat(own xs: [str]) -> int { xs.len }
+fn f(b: bool) -> int {
+    let xs = ["a" + "b", "c" + "d"]
+    if b { return eat(xs) }
+    0
+}
+fn main() { print(f(true) + f(false)) }
+--- out
+2
+=== filled again after a move
+fn eat(own s: str) {}
+fn main() {
+    var s = "a" + "b"
+    eat(s)
+    s = "c" + "d"
+    print(s)
+}
+--- out
+cd
+=== moved in a loop and filled again
+fn eat(own s: str) {}
+fn main() {
+    var s = "a" + "b"
+    for i in 0..3 {
+        eat(s)
+        s = "n{i}"
+    }
+    print(s)
+}
+--- out
+n2
+=== old value is freed on assignment
+fn main() {
+    var s = "a" + "b"
+    s = "c" + s
+    s = s + s
+    print(s)
+}
+--- out
+cabcab
+=== struct with text moves
+struct P { name: str, tags: [str] }
+fn main() {
+    let p = P { name: "a" + "b", tags: ["x" + "y"] }
+    let q = p
+    print(q)
+}
+--- out
+P { name: "ab", tags: ["xy"] }
+=== a field is replaced
+struct P { name: str }
+fn main() {
+    var p = P { name: "a" + "b" }
+    p.name = "c" + "d"
+    print(p.name)
+}
+--- out
+cd
+=== an item is replaced
+fn main() {
+    var xs = ["a" + "b", "c" + "d"]
+    xs[0] = xs[1].copy()
+    print(xs)
+}
+--- out
+["cd", "cd"]
+=== changed through mut
+fn add(mut xs: [str], n: int) { xs.push("n{n}") }
+fn main() {
+    var xs: [str] = []
+    add(mut xs, 1)
+    add(mut xs, 2)
+    print(xs)
+}
+--- out
+["n1", "n2"]
+=== a match takes the value out
+fn make(b: bool) -> str? { if b { "a" + "b" } else { none } }
+fn main() {
+    let s = match make(true) {
+        some(s) => s
+        none => "?"
+    }
+    print(s)
+}
+--- out
+ab
+=== a match that ignores the value
+fn make() -> str? { "a" + "b" }
+fn main() {
+    match make() {
+        some(_) => print("some")
+        none => print("none")
+    }
+}
+--- out
+some
+=== a match on a variable borrows
+fn main() {
+    let o: str? = "a" + "b"
+    match o {
+        some(s) => print(s)
+        none => {}
+    }
+    print(o)
+}
+--- out
+ab
+some("ab")
+=== early exit frees
+fn part(b: bool) -> str? { if b { "a" + "b" } else { none } }
+fn f(b: bool) -> str? {
+    let x = "x" + "y"
+    let xs = [x, part(b)?]
+    xs[1].copy()
+}
+fn main() {
+    print(f(true))
+    print(f(false))
+}
+--- out
+some("ab")
+none
+=== early exit in the middle of a call
+fn two(own a: str, own b: str) -> str { a + b }
+fn part(b: bool) -> str? { if b { "a" + "b" } else { none } }
+fn f(b: bool) -> str? { two("x" + "y", part(b)?) }
+fn main() {
+    print(f(true))
+    print(f(false))
+}
+--- out
+some("xyab")
+none
+=== break frees
+fn main() {
+    for i in 0..3 {
+        let s = "n{i}"
+        if i == 1 { break }
+        print(s)
+    }
+}
+--- out
+n0
+=== continue frees
+fn main() {
+    for i in 0..3 {
+        let s = "n{i}"
+        if i == 1 { continue }
+        print(s)
+    }
+}
+--- out
+n0
+n2
+=== temporaries are freed
+fn main() { print(("a" + "b" + "c").len + [1, 2, 3].len) }
+--- out
+6
+=== temporaries in a condition
+fn main() {
+    var n = 0
+    while ("x" + "{n}").len < 3 { n += 5 }
+    print(n)
+}
+--- out
+10
+=== nested lists
+fn main() {
+    var g = [[1, 2], [3]]
+    g[1].push(4)
+    g.push([5])
+    print(g)
+}
+--- out
+[[1, 2], [3, 4], [5]]
+=== pop gives the item away
+fn main() {
+    var xs = ["a" + "b", "c" + "d"]
+    let last = xs.pop() else return
+    print("{last} {xs.len}")
+}
+--- out
+cd 1
+=== clear frees items
+fn main() {
+    var xs = ["a" + "b"]
+    xs.clear()
+    print(xs.len)
+}
+--- out
+0
+=== text added to itself
+fn main() {
+    var s = "ab" + "c"
+    s += s
+    s += s
+    print(s)
+}
+--- out
+abcabcabcabc
+=== append from its own item
+fn main() {
+    var xs = ["a" + "b"]
+    let first = xs[0].copy()
+    xs[0] += first
+    print(xs)
+}
+--- out
+["abab"]
+=== moved in a short circuit
+fn eat(own s: str) -> bool { s.len > 0 }
+fn main() {
+    let s = "a" + "b"
+    let r = false && eat(s)
+    print(r)
+}
+--- out
+false
+=== use after move
+fn main() {
+    let a = [1]
+    let b = a
+    print(a)
+}
+--- error D040 `a` was given away earlier
+=== use after a maybe move
+fn eat(own xs: [int]) {}
+fn f(b: bool) {
+    let a = [1]
+    if b { eat(a) }
+    print(a)
+}
+fn main() {}
+--- error D040
+=== moved every round
+fn eat(own xs: [int]) {}
+fn main() {
+    let a = [1]
+    for i in 0..2 { eat(a) }
+}
+--- error D040 the loop needs it again
+=== moved before continue
+fn eat(own xs: [int]) {}
+fn main() {
+    let a = [1]
+    var i = 0
+    while i < 2 {
+        i += 1
+        if i == 1 {
+            eat(a)
+            continue
+        }
+        break
+    }
+}
+--- error D040
+=== giving away a borrowed value
+fn eat(own xs: [int]) {}
+fn f(xs: [int]) { eat(xs) }
+fn main() {}
+--- error D041 declare the parameter as `own xs`
+=== taking a field out
+struct P { name: str }
+fn main() {
+    let p = P { name: "a" }
+    let n = p.name
+}
+--- error D041 .copy()
+=== taking an item out
+fn main() {
+    let xs = ["a"]
+    let x = xs[0]
+}
+--- error D041
+=== changing a list while going through it
+fn main() {
+    var xs = [1, 2]
+    for x in xs { xs.push(x) }
+}
+--- error D042 the loop is going through it
+=== replacing a list while going through it
+fn main() {
+    var xs = [1, 2]
+    for x in xs { xs = [] }
+}
+--- error D042
+=== changing a matched value
+fn main() {
+    var o: [int]? = [1]
+    match o {
+        some(x) => {
+            o = none
+            print(x)
+        }
+        none => {}
+    }
+}
+--- error D042 it is being matched
+=== the same list twice, one changing
+fn add(mut a: [int], b: [int]) {}
+fn main() {
+    var xs = [1]
+    add(mut xs, xs)
+}
+--- error D042
+=== the same number twice, both changing
+fn swap(mut a: int, mut b: int) {}
+fn main() {
+    var x = 1
+    swap(mut x, mut x)
+}
+--- error D042
+=== two fields at once
+struct P { a: int, b: int }
+fn swap(mut a: int, mut b: int) {
+    let t = a
+    a = b
+    b = t
+}
+fn main() {
+    var p = P { a: 1, b: 2 }
+    swap(mut p.a, mut p.b)
+    print(p)
+}
+--- out
+P { a: 2, b: 1 }
+=== an argument that changes an earlier one
+fn grow(mut xs: [int]) -> int {
+    for i in 0..100 { xs.push(i) }
+    1
+}
+fn f(xs: [int], n: int) -> int { xs[0] + n }
+fn main() {
+    var xs = [1]
+    print(f(xs, grow(mut xs)))
+}
+--- error D042
+=== an index that changes its list
+fn grow(mut xs: [int]) -> int { 0 }
+fn main() {
+    var xs = [1]
+    print(xs[grow(mut xs)])
+}
+--- error D042
+=== let can't change
+fn main() {
+    let x = 1
+    x = 2
+}
+--- error D043 declare it with `var x`
+=== a parameter can't change
+fn f(x: int) { x = 2 }
+fn main() {}
+--- error D043 declare it as `mut x`
+=== mut is shown at the call
+fn f(mut x: int) {}
+fn main() {
+    var x = 1
+    f(x)
+}
+--- error D043 show it at the call
+=== mut on a let
+fn f(mut x: int) {}
+fn main() {
+    let x = 1
+    f(mut x)
+}
+--- error D043
+=== items change in place
+fn main() {
+    var xs = [1, 2, 3]
+    for mut x in xs { x *= 10 }
+    print(xs)
+}
+--- out
+[10, 20, 30]
+=== items with text change in place
+struct P { name: str }
+fn main() {
+    var xs = [P { name: "a" + "" }, P { name: "b" + "" }]
+    for mut p in xs { p.name += "!" }
+    print(xs[1].name)
+}
+--- out
+b!
+=== a value kept before a later change
+struct P { x: int }
+fn bump(mut p: P) -> int {
+    p.x += 1
+    p.x
+}
+struct Two { p: P, n: int }
+fn main() {
+    var p = P { x: 1 }
+    let t = Two { p: p, n: bump(mut p) }
+    print(t)
+}
+--- out
+Two { p: P { x: 1 }, n: 2 }
+=== a constant size list keeps its item alive
+fn main() {
+    let xs = ["a" + "b"; 3]
+    print(xs)
+}
+--- out
+["ab", "ab", "ab"]
+=== a field while another field changes
+struct Two { a: [int], b: [int] }
+fn add(mut dst: [int], src: [int]) { for x in src { dst.push(x) } }
+fn main() {
+    var t = Two { a: [1], b: [2, 3] }
+    add(mut t.a, t.b)
+    for x in t.b { t.a.push(x * 10) }
+    print(t.a)
+}
+--- out
+[1, 2, 3, 20, 30]
+=== a whole value while its field changes
+struct Two { a: [int], b: [int] }
+fn add(mut dst: [int], src: Two) {}
+fn main() {
+    var t = Two { a: [1], b: [2, 3] }
+    add(mut t.a, t)
+}
+--- error D042
+=== two items of one list
+fn swap(mut a: int, mut b: int) {}
+fn main() {
+    var xs = [1, 2]
+    swap(mut xs[0], mut xs[1])
+}
+--- error D042
+=== given away right before a break
+fn eat(own s: str) {}
+fn main() {
+    let s = "a" + "b"
+    while true {
+        eat(s)
+        break
+    }
+    print(s)
+}
+--- error D040
+=== given away in a loop condition
+fn eat(own s: str) -> bool { false }
+fn main() {
+    var s = "a" + "b"
+    while eat(s) { s = "c" }
+    print(s)
+}
+--- error D040
+=== unit names can't be type names
+struct V { x: int }
+fn main() {}
+--- error D004 already a unit
