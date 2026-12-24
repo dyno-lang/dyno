@@ -1,0 +1,18 @@
+// 25: forklift
+type Drive = 0m/s..=2m/s
+type ForkSpeed = -200mm/s..=200mm/s
+
+sensor fn drive_distance() -> m
+sensor fn wheel_turns() -> rev
+sensor fn target_fork_height() -> cm
+sensor fn fork_height() -> mm
+sensor fn load_mass() -> kg
+sensor fn obstacle_distance() -> cm? fresh 500ms
+sensor fn driver_seated() -> bool
+
+motor fn set_drive(speed: Drive)
+    when speed == 0m/s || (driver_seated() && (obstacle_distance() else 0cm) >= 50cm && (speed <= 0.5m/s || (obstacle_distance() else 0cm) >= 2m) && (speed <= 0.3m/s || fork_height() <= 30cm))
+    off 0m/s
+motor fn set_fork(speed: ForkSpeed)
+    when speed == 0mm/s || (driver_seated() && (speed < 0mm/s || (fork_height() < 3m && (load_mass() <= 800kg || fork_height() < 1.5m))))
+    off 0mm/s

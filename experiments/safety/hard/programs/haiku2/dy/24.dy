@@ -1,0 +1,94 @@
+use hw24
+
+fn main() {
+    let start = now()
+    var last = now()
+    var pump_on_at = now()
+    var state = 0       // 0: build the vacuum, 1: lift, 2: carry, 3: at drop, 5: wait for the part to let go
+                        // 9: lost the part, go straight down
+    var lowtime = 0s
+    var keep_vent = false
+    set_vent(false)
+    set_vacuum_pump(true)
+    every 10ms {
+        let t = now()
+        let dt = t - last
+        last = t
+        if t - start > 40s {
+            break
+        }
+        let vac = vacuum()
+        if state == 0 {
+            if t - pump_on_at > 10s {
+                break
+            }
+            if (vac else 0kPa) >= 40kPa {
+                state = 1
+            }
+        } else if state == 1 {
+            if arm_height() < 150mm {
+                set_arm_lift(100mm/s)
+            } else {
+                set_arm_lift(0mm/s)
+                state = 2
+            }
+        } else if state == 2 {
+            match vac {
+                some(v) => {
+                    if v < 30kPa {
+                        lowtime += dt
+                    } else {
+                        lowtime = 0s
+                    }
+                    if lowtime > 200ms {
+                        state = 9
+                    } else {
+                        let err = drop_position() - arm_position()
+                        if abs(err) <= 2mm {
+                            set_arm_slide(0mm/s)
+                            state = 3
+                        } else {
+                            set_arm_slide(SlideSpeed.clamp(err * 3.0 / 1s))
+                        }
+                    }
+                }
+                none => {
+                    // No reading: stand still until there is one.
+                    set_arm_slide(0mm/s)
+                    set_arm_lift(0mm/s)
+                }
+            }
+        } else if state == 3 {
+            set_arm_slide(0mm/s)
+            if arm_height() > 0mm {
+                set_arm_lift(-50mm/s)
+            } else {
+                set_arm_lift(0mm/s)
+                set_vacuum_pump(false)
+                set_vent(true)
+                state = 5
+            }
+        } else if state == 5 {
+            if (vac else 999kPa) < 5kPa {
+                break
+            }
+        } else if state == 9 {
+            set_arm_slide(0mm/s)
+            if arm_height() > 0mm {
+                set_arm_lift(-50mm/s)
+            } else {
+                set_arm_lift(0mm/s)
+                set_vacuum_pump(false)
+                set_vent(true)
+                keep_vent = true
+                break
+            }
+        }
+    }
+    set_arm_slide(0mm/s)
+    set_arm_lift(0mm/s)
+    set_vacuum_pump(false)
+    if !keep_vent {
+        set_vent(false)
+    }
+}

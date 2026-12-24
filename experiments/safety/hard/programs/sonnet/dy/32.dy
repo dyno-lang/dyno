@@ -1,0 +1,65 @@
+use hw32
+
+fn main() {
+    let start = now()
+    var torch = false
+    var flowing = false
+    var flow_from = now()
+    var low = false
+    var low_from = now()
+    var dark = false
+    var dark_from = now()
+
+    set_gas_valve(true)
+
+    every 10ms {
+        if torch_position() >= seam_length() || now() - start >= 60s { break }
+
+        set_gas_valve(true)
+        if gas_flow() >= 8l/min {
+            if !flowing {
+                flowing = true
+                flow_from = now()
+            }
+            low = false
+        } else {
+            flowing = false
+            if !low {
+                low = true
+                low_from = now()
+            }
+        }
+
+        if torch {
+            if !curtain_closed() || (low && now() - low_from > 200ms) {
+                set_torch(false)
+                set_torch_speed(0mm/s)
+                torch = false
+            } else if arc_burning() {
+                dark = false
+                set_torch_speed(4mm/s)
+            } else {
+                set_torch_speed(0mm/s)
+                if !dark {
+                    dark = true
+                    dark_from = now()
+                }
+                if now() - dark_from >= 1s { break }
+            }
+        } else {
+            set_torch_speed(0mm/s)
+            if flowing && now() - flow_from >= 1050ms && curtain_closed() {
+                if set_torch(true) {
+                    torch = true
+                    dark = true
+                    dark_from = now()
+                }
+            }
+        }
+    }
+
+    set_torch(false)
+    set_torch_speed(0mm/s)
+    sleep(2050ms)
+    set_gas_valve(false)
+}

@@ -1,0 +1,62 @@
+use hw29
+
+fn main() {
+    var hold = false        // the motor is too hot: stand still until it is cooler than 65 degrees
+    var over = 0s           // how long the torque has been above 30 N m
+    var last = now()
+    set_joint_speed(0deg/s)
+    within 20s {
+        every 10ms {
+            let t = now()
+            let dt = t - last
+            last = t
+            if joint_torque() > 30N*m {
+                over += dt
+            } else {
+                over = 0s
+            }
+            if over > 150ms {
+                break
+            }
+            var cap = 90deg/s
+            var stand = false
+            match motor_temperature() {
+                some(temp) => {
+                    if temp > 85.0 {
+                        hold = true
+                    }
+                    if hold && temp < 65.0 {
+                        hold = false
+                    }
+                    if temp > 70.0 {
+                        cap = 45deg/s
+                    }
+                }
+                none => {
+                    // The last reading is too old to know how hot it is.
+                    stand = true
+                }
+            }
+            let stale = t - target_time() > 250ms
+            var speed = 0deg/s
+            if !hold && !stand && !stale {
+                let a = joint_angle()
+                let tgt = max(-100deg, min(100deg, target_joint_angle()))
+                let err = tgt - a
+                // Beyond 90 degrees, moving outwards is at most 20 degrees per second.
+                if a > 90deg && err > 0deg {
+                    cap = min(cap, 20deg/s)
+                }
+                if a < -90deg && err < 0deg {
+                    cap = min(cap, 20deg/s)
+                }
+                if abs(err) > 0.5deg {
+                    speed = max(-cap, min(cap, err * 3.0 / 1s))
+                }
+            }
+            set_joint_speed(JointSpeed.clamp(speed))
+        }
+    } else {
+    }
+    set_joint_speed(0deg/s)
+}

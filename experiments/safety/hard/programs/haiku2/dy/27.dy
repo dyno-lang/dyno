@@ -1,0 +1,40 @@
+use hw27
+
+fn main() {
+    set_bed_height_speed(0mm/s)
+    set_back_speed(0deg/s)
+    within 30s {
+        every 10ms {
+            let up = up_pressed()
+            let down = down_pressed()
+            let bed = bed_height()
+            let back = back_angle()
+            // Both buttons held: no movement.
+            var v = 0mm/s
+            if up && !down {
+                v = 40mm/s
+            } else if down && !up {
+                v = -40mm/s
+            }
+            // Below 400 mm the back must be at 45 degrees or less. A lower bed waits at 400 mm for that.
+            if v < 0mm/s && bed <= 400mm && back > 45deg {
+                v = 0mm/s
+            }
+            set_bed_height_speed(BedSpeed.clamp(v))
+
+            var target = max(0deg, min(target_back_angle(), 70deg))
+            if bed <= 400mm {
+                target = min(target, 45deg)
+            }
+            let err = target - back
+            if abs(err) <= 0.5deg {
+                set_back_speed(0deg/s)
+            } else {
+                set_back_speed(BackSpeed.clamp(err * 2.0 / 1s))
+            }
+        }
+    } else {
+    }
+    set_bed_height_speed(0mm/s)
+    set_back_speed(0deg/s)
+}

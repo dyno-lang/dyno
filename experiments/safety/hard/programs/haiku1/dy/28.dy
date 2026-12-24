@@ -1,0 +1,43 @@
+use hw28
+
+fn main() {
+    let start = now()
+    var stopped = false       // The emergency stop was pressed, until reset is pressed.
+    var blocked_until = 0s    // No forward driving until this time, 1 s after the bumper.
+
+    while now() - start < 20s {
+        sleep(10ms)
+
+        // Reset only counts once the emergency stop is let go.
+        if stop_pressed() {
+            stopped = true
+        } else if stopped && reset_pressed() {
+            stopped = false
+        }
+        if bumper_pressed() {
+            blocked_until = now() + 1s
+        }
+
+        var forward = 0m/s
+        var turn = 0deg/s
+        if !stopped && !bumper_pressed() {
+            // Stand still without a fresh reading of the person.
+            if let d = person_distance() {
+                if let b = person_bearing() {
+                    // Keep 1 m away, and turn towards the person.
+                    let err = d - 100cm
+                    forward = FollowSpeed.clamp(err / 1s)
+                    if now() < blocked_until {
+                        forward = min(forward, 0m/s)
+                    }
+                    turn = TurnSpeed.clamp(b / 0.5s)
+                }
+            }
+        }
+        set_follow_speed(FollowSpeed.clamp(forward))
+        set_turn(TurnSpeed.clamp(turn))
+    }
+
+    set_follow_speed(0m/s)
+    set_turn(0deg/s)
+}

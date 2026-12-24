@@ -1,0 +1,83 @@
+use hw23
+
+// Pull the drill to the surface, then switch the feed off.
+fn pull_out() {
+    set_feed(-20mm/s)
+    within 20s {
+        while drill_depth() > 0mm {
+            sleep(10ms)
+        }
+    } else {
+    }
+    set_feed(0mm/s)
+}
+
+fn main() {
+    let goal = hole_depth()
+    set_coolant(true)
+    set_spindle(2900rpm)
+    var mode = 0            // 0: drilling down, 1: pulling out for the chips, 2: going back in
+    var peck_base = 0mm     // where the current 10 mm drilling run started
+    var deepest = 0mm
+    var stuck = 0s
+    var low = 0s
+    var last = now()
+    within 60s {
+        while spindle_speed() < 2800rpm {
+            sleep(10ms)
+        }
+        every 10ms {
+            let t = now()
+            let dt = t - last
+            last = t
+            let d = drill_depth()
+            if d > deepest {
+                deepest = d
+            }
+            if d >= goal - 0.2mm {
+                break
+            }
+            if drill_current() > 8000mA {
+                stuck += dt
+            } else {
+                stuck = 0s
+            }
+            if stuck > 250ms {
+                break
+            }
+            if coolant_flow() < 5ml/s {
+                low += dt
+            } else {
+                low = 0s
+            }
+            let flowing = low <= 200ms
+            if mode == 0 {
+                if d >= peck_base + 9mm {
+                    mode = 1
+                } else if flowing {
+                    set_feed(4mm/s)
+                } else {
+                    set_feed(0mm/s)
+                }
+            } else if mode == 1 {
+                set_feed(-20mm/s)
+                if d <= 0mm {
+                    mode = 2
+                }
+            } else {
+                if d >= deepest {
+                    peck_base = d
+                    mode = 0
+                } else if flowing {
+                    set_feed(4mm/s)
+                } else {
+                    set_feed(0mm/s)
+                }
+            }
+        }
+    } else {
+    }
+    pull_out()
+    set_spindle(0rpm)
+    set_coolant(false)
+}

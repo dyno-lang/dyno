@@ -1,0 +1,97 @@
+use hw21
+
+// Time is not up and the house still wants heat.
+fn wanted(start: s) -> bool {
+    heat_wanted() && now() - start < 70s
+}
+
+fn air_ok() -> bool {
+    (draft() else 0Pa) >= 50Pa
+}
+
+fn shut_down() {
+    set_gas(0)
+    set_igniter(false)
+    set_burner_fan(0)
+}
+
+// Blow air through the burner with the gas closed, until 5 seconds of enough draft
+// have passed in a row. Returns false when the program should stop.
+fn purge(start: s) -> bool {
+    set_gas(0)
+    set_igniter(false)
+    set_burner_fan(100)
+    var aired = 0s
+    var last = now()
+    while aired < 5s {
+        sleep(10ms)
+        let t = now()
+        if air_ok() {
+            aired += t - last
+        } else {
+            aired = 0s
+        }
+        last = t
+        if !wanted(start) {
+            return false
+        }
+    }
+    true
+}
+
+// Switch the igniter on, open the gas, and wait up to 3 seconds for a flame.
+// Returns true when there is a flame.
+fn light(start: s) -> bool {
+    set_igniter(true)
+    set_gas(100)
+    let t0 = now()
+    while !flame_seen() {
+        sleep(10ms)
+        if now() - t0 > 3s || !air_ok() || !wanted(start) {
+            set_gas(0)
+            set_igniter(false)
+            return false
+        }
+    }
+    set_igniter(false)
+    true
+}
+
+// Keep the water between 65 and 75 degrees by opening and closing the gas.
+// Returns when the flame goes out, the air is too low, or the time is up.
+fn burn(start: s) {
+    var gas: Percent = 100
+    while wanted(start) {
+        sleep(10ms)
+        if !flame_seen() || !air_ok() {
+            set_gas(0)
+            return
+        }
+        if let temp = water_temperature() {
+            if temp > 75.0 {
+                gas = 0
+            } else if temp < 65.0 {
+                gas = 100
+            }
+            set_gas(gas)
+        } else {
+            set_gas(0)
+        }
+    }
+}
+
+fn main() {
+    let start = now()
+    var failed_starts = 0
+    while wanted(start) && failed_starts < 3 {
+        if !purge(start) {
+            break
+        }
+        if light(start) {
+            burn(start)
+        } else {
+            failed_starts += 1
+        }
+    }
+    shut_down()
+}

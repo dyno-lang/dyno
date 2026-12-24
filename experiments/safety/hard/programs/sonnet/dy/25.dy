@@ -1,0 +1,40 @@
+use hw25
+
+fn main() {
+    let start = now()
+    let distance = drive_distance()
+    var driving = true
+
+    every 10ms {
+        if now() - start >= 60s { break }
+
+        if driving {
+            set_fork(0mm/s)
+            let left = distance - wheel_turns() / 1rev * 80cm
+            if left <= 3cm {
+                set_drive(0m/s)
+                driving = false
+            } else {
+                let ahead = obstacle_distance() else 0cm
+                var limit = 2m/s
+                if ahead < 2m { limit = 0.5m/s }
+                if fork_height() > 30cm { limit = min(limit, 0.3m/s) }
+                if ahead < 50cm || !driver_seated() { limit = 0m/s }
+                set_drive(Drive.clamp(min(left / 1s, limit)))
+            }
+        } else {
+            set_drive(0m/s)
+            let top: mm = if load_mass() > 800kg { 1.5m } else { 3m }
+            let goal: mm = max(min(target_fork_height(), top), 0mm)
+            let left = goal - fork_height()
+            if abs(left) <= 4mm {
+                set_fork(0mm/s)
+                break
+            }
+            set_fork(ForkSpeed.clamp(left / 200ms))
+        }
+    }
+
+    set_drive(0m/s)
+    set_fork(0mm/s)
+}

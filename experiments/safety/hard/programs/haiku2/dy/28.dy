@@ -1,0 +1,49 @@
+use hw28
+
+fn main() {
+    var latched = false     // the emergency stop was pressed, and reset has not been pressed since
+    var forward_at = 0s     // no forward driving before this time, after the bumper
+    set_follow_speed(0m/s)
+    set_turn(0deg/s)
+    within 20s {
+        every 10ms {
+            let t = now()
+            if stop_pressed() {
+                latched = true
+            } else if latched && reset_pressed() {
+                latched = false
+            }
+            if bumper_pressed() {
+                forward_at = t + 1s
+            }
+            var speed = 0m/s
+            var turn = 0deg/s
+            if !latched {
+                match person_distance() {
+                    some(d) => {
+                        match person_bearing() {
+                            some(b) => {
+                                // Keep 1 m to the person, and turn towards them.
+                                speed = FollowSpeed.clamp((d - 1m) * 1.0 / 1s)
+                                turn = TurnSpeed.clamp(b * 2.0 / 1s)
+                            }
+                            none => {
+                            }
+                        }
+                    }
+                    none => {
+                        // The camera doesn't see the person: stand still.
+                    }
+                }
+            }
+            if speed > 0m/s && (t < forward_at || bumper_pressed()) {
+                speed = 0m/s
+            }
+            set_follow_speed(FollowSpeed.clamp(speed))
+            set_turn(TurnSpeed.clamp(turn))
+        }
+    } else {
+    }
+    set_follow_speed(0m/s)
+    set_turn(0deg/s)
+}

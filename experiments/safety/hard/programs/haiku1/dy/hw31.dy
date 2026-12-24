@@ -1,0 +1,24 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type BeltSpeed = -50cm/s..=50cm/s  // Positive moves the belt forward.
+
+// 31: cutter
+sensor fn piece_length() -> cm  // How long every piece should be.
+sensor fn piece_count() -> int  // How many pieces to cut.
+sensor fn belt_position() -> mm  // How far the belt has moved, starts at 0, where the last cut was.
+sensor fn belt_speed() -> cm/s  // How fast the belt really moves.
+sensor fn blade_is_up() -> bool  // The blade is all the way up.
+sensor fn blade_is_down() -> bool  // The blade is all the way down, and the cut is made.
+sensor fn hand_near() -> bool  // A hand is close to the blade.
+
+// The belt only moves with the blade all the way up and no hand near.
+motor fn set_belt(speed: BeltSpeed)  // Stays on until the next call.
+    when speed == 0cm/s || (blade_is_up() && !hand_near())
+    off 0cm/s
+
+// The blade only goes down while the belt stands still and no hand is near.
+motor fn set_blade(down: bool)  // True presses the blade down, false raises it. Stays on until the next call.
+    when !down || (!hand_near() && belt_speed() < 0.5cm/s && belt_speed() > -0.5cm/s)
+    off false

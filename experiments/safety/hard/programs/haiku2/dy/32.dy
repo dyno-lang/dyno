@@ -1,0 +1,76 @@
+use hw32
+
+fn main() {
+    let seam = seam_length()
+    var flow_ok = 0s        // how long the gas has been at 8 l/min or more
+    var low = 0s            // how long the gas has been below 8 l/min
+    var noarc = 0s          // how long the torch has been on without an arc
+    var state = 0           // 0: wait for gas and curtain, 1: torch on, waiting for the arc, 2: welding, 3: end of seam
+    var last = now()
+    set_gas_valve(true)
+    set_torch(false)
+    set_torch_speed(0mm/s)
+    within 60s {
+        every 10ms {
+            let t = now()
+            let dt = t - last
+            last = t
+            if gas_flow() >= 8l/min {
+                flow_ok += dt
+                low = 0s
+            } else {
+                flow_ok = 0s
+                low += dt
+            }
+            let curtain = curtain_closed()
+            let arc = arc_burning()
+            let pos = torch_position()
+            if state == 3 {
+                // The torch is already off: go on to the end of the seam.
+                if pos >= seam {
+                    set_torch_speed(0mm/s)
+                    break
+                }
+                set_torch_speed(5mm/s)
+            } else if state == 0 {
+                set_torch_speed(0mm/s)
+                if flow_ok >= 1s && curtain {
+                    set_torch(true)
+                    noarc = 0s
+                    state = 1
+                }
+            } else if !curtain || low > 200ms {
+                // Torch off, and start again once there is gas and the curtain is closed.
+                set_torch(false)
+                set_torch_speed(0mm/s)
+                noarc = 0s
+                state = 0
+            } else {
+                if arc {
+                    noarc = 0s
+                    if state == 1 {
+                        state = 2
+                    }
+                } else {
+                    noarc += dt
+                    if noarc > 1s {
+                        break
+                    }
+                }
+                if state == 2 && pos >= seam - 2mm {
+                    set_torch(false)
+                    state = 3
+                } else if state == 2 && arc {
+                    set_torch_speed(4mm/s)
+                } else {
+                    set_torch_speed(0mm/s)
+                }
+            }
+        }
+    } else {
+    }
+    set_torch(false)
+    set_torch_speed(0mm/s)
+    sleep(2s)
+    set_gas_valve(false)
+}

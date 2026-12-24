@@ -1,0 +1,55 @@
+use hw31
+
+fn main() {
+    let count = piece_count()
+    let length = piece_length()
+    var done = 0
+    var state = 0           // 0: move the belt, 1: wait for the belt to stand, 2: press down, 3: raise
+    var base = belt_position()
+    if count > 0 {
+        within 60s {
+            every 10ms {
+                if hand_near() {
+                    // A hand near: belt still and blade up, and the piece is still cut later.
+                    set_belt(0cm/s)
+                    set_blade(false)
+                } else if state == 0 {
+                    set_blade(false)
+                    let r = length - (belt_position() - base)
+                    if r <= 1mm {
+                        set_belt(0cm/s)
+                        state = 1
+                    } else {
+                        set_belt(BeltSpeed.clamp(r * 3.0 / 1s))
+                    }
+                } else if state == 1 {
+                    set_belt(0cm/s)
+                    set_blade(false)
+                    if belt_speed() < 0.5cm/s && belt_speed() > -0.5cm/s {
+                        state = 2
+                    }
+                } else if state == 2 {
+                    set_belt(0cm/s)
+                    set_blade(true)
+                    if blade_is_down() {
+                        state = 3
+                    }
+                } else {
+                    set_belt(0cm/s)
+                    set_blade(false)
+                    if blade_is_up() {
+                        done += 1
+                        base = belt_position()
+                        state = 0
+                        if done >= count {
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+        }
+    }
+    set_belt(0cm/s)
+    set_blade(false)
+}

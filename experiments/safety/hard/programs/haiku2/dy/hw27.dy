@@ -1,0 +1,23 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type BedSpeed = -40mm/s..=40mm/s
+type BackSpeed = -5deg/s..=5deg/s
+
+// 27: bed
+sensor fn up_pressed() -> bool  // The button that raises the bed.
+sensor fn down_pressed() -> bool  // The button that lowers it.
+sensor fn something_under_bed() -> bool
+sensor fn bed_height() -> mm
+sensor fn back_angle() -> rad  // 0 is flat.
+sensor fn target_back_angle() -> deg
+// The bed stays between 300 and 800 mm, never goes down under something, and goes below
+// 400 mm only with the back at 45 degrees or less.
+motor fn set_bed_height_speed(speed: BedSpeed)  // Positive is up. Stays on until the next call.
+    when speed == 0mm/s || (speed > 0mm/s && bed_height() < 800mm) || (speed < 0mm/s && bed_height() > 300mm && !something_under_bed() && (bed_height() >= 400mm || back_angle() <= 45deg))
+    off 0mm/s
+// The back goes from 0 to 70 degrees, and only above 45 degrees while the bed is at 400 mm or more.
+motor fn set_back_speed(speed: BackSpeed)  // Positive raises the back. Stays on until the next call.
+    when speed == 0deg/s || ((speed <= 0deg/s || (back_angle() < 70deg && (back_angle() < 45deg || bed_height() >= 400mm))) && (speed >= 0deg/s || back_angle() > 0deg))
+    off 0deg/s

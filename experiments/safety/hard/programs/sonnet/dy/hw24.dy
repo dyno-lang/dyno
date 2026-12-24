@@ -1,0 +1,21 @@
+// 24: arm
+type Lift = -50mm/s..=150mm/s
+type Slide = -200mm/s..=200mm/s
+
+sensor fn drop_position() -> cm
+sensor fn arm_position() -> mm
+sensor fn arm_height() -> mm
+sensor fn vacuum() -> kPa? fresh 500ms
+
+motor fn set_arm_lift(speed: Lift)
+    when speed == 0mm/s || ((vacuum() else -1kPa) >= 0kPa && ((speed > 0mm/s && arm_height() < 295mm) || (speed < 0mm/s && arm_height() > 0mm)))
+    off 0mm/s
+motor fn set_arm_slide(speed: Slide)
+    when speed == 0mm/s || ((vacuum() else -1kPa) >= 0kPa && arm_height() >= 100mm)
+    off 0mm/s
+motor fn set_vacuum_pump(on: bool)
+    when true
+    off false
+motor fn set_vent(open: bool)
+    when true
+    off false

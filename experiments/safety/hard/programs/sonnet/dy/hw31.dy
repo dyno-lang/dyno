@@ -1,0 +1,17 @@
+// 31: cutter
+type BeltSpeed = 0cm/s..=50cm/s
+
+sensor fn piece_length() -> cm
+sensor fn piece_count() -> int
+sensor fn belt_position() -> mm
+sensor fn belt_speed() -> cm/s
+sensor fn blade_is_up() -> bool
+sensor fn blade_is_down() -> bool
+sensor fn hand_near() -> bool
+
+motor fn set_belt(speed: BeltSpeed)
+    when speed == 0cm/s || (blade_is_up() && !hand_near())
+    off 0cm/s
+motor fn set_blade(down: bool)
+    when !down || (!hand_near() && belt_speed() < 0.1cm/s && belt_speed() > -0.1cm/s)
+    off false

@@ -1,0 +1,27 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type BedSpeed = -40mm/s..=40mm/s   // Negative is down.
+type BackSpeed = -5deg/s..=5deg/s  // Negative lowers the back.
+
+// 27: bed
+sensor fn up_pressed() -> bool  // The button that raises the bed.
+sensor fn down_pressed() -> bool  // The button that lowers it.
+sensor fn something_under_bed() -> bool
+sensor fn bed_height() -> mm
+sensor fn back_angle() -> rad  // 0 is flat.
+sensor fn target_back_angle() -> deg
+
+// The bed moves only while its button is held and only one of them. It stays between
+// 300 and 800 mm. It never goes down with something under it. Below 400 mm the back
+// must not be above 45 degrees, so the bed waits at 400 mm until the back is down.
+motor fn set_bed_height_speed(speed: BedSpeed)  // Positive is up. Stays on until the next call.
+    when (speed == 0mm/s || (speed > 0mm/s && up_pressed() && !down_pressed()) || (speed < 0mm/s && down_pressed() && !up_pressed() && !something_under_bed())) && (speed <= 0mm/s || bed_height() < 800mm) && (speed >= 0mm/s || (bed_height() > 300mm && (bed_height() >= 400mm || back_angle() <= 45deg)))
+    off 0mm/s
+
+// The back only goes from 0 to 70 degrees. Below 400 mm of bed height it must not
+// rise above 45 degrees.
+motor fn set_back_speed(speed: BackSpeed)  // Positive raises the back. Stays on until the next call.
+    when (speed <= 0deg/s || (back_angle() < 70deg && (bed_height() >= 400mm || back_angle() < 45deg))) && (speed >= 0deg/s || back_angle() > 0deg)
+    off 0deg/s

@@ -1,0 +1,95 @@
+use hw24
+
+// Where the part is in the grip.
+enum Phase { Grip, Up, Slide, Lower, Release, Done }
+
+// Stop everything, and let the part go.
+fn shut_off() {
+    set_arm_lift(0mm/s)
+    set_arm_slide(0mm/s)
+    set_vacuum_pump(false)
+    set_vent(false)
+}
+
+fn main() {
+    let start = now()
+    let drop = drop_position() to mm * 1mm
+    var phase = Phase.Grip
+    var low = 0s     // How long the vacuum has been below 30 kPa while carrying.
+    var last = now()
+    set_vacuum_pump(true)
+
+    while phase != Phase.Done {
+        sleep(10ms)
+        let t = now()
+        let dt = t - last
+        last = t
+
+        if now() - start >= 40s {
+            shut_off()
+            return
+        }
+        if phase == Phase.Grip && now() - start >= 10s {
+            shut_off()
+            return
+        }
+
+        if let v = vacuum() {
+            let carrying = phase == Phase.Up || phase == Phase.Slide || phase == Phase.Lower
+            if carrying && v < 30kPa {
+                low += dt
+            } else {
+                low = 0s
+            }
+            // The part is about to be lost: stop sideways, go straight down and let go.
+            if low > 200ms && carrying {
+                phase = Phase.Lower
+            }
+
+            if phase == Phase.Grip {
+                set_vacuum_pump(true)
+                if v >= 40kPa {
+                    phase = Phase.Up
+                }
+            } else if phase == Phase.Up {
+                set_arm_slide(0mm/s)
+                set_arm_lift(100mm/s)
+                if arm_height() >= 150mm {
+                    set_arm_lift(0mm/s)
+                    phase = Phase.Slide
+                }
+            } else if phase == Phase.Slide {
+                set_arm_lift(0mm/s)
+                let err = drop - arm_position()
+                if err < 2mm && err > -2mm {
+                    set_arm_slide(0mm/s)
+                    phase = Phase.Lower
+                } else {
+                    // Proportional approach, at most 200 mm/s.
+                    set_arm_slide(SlideSpeed.clamp(err / 0.2s))
+                }
+            } else if phase == Phase.Lower {
+                set_arm_slide(0mm/s)
+                set_arm_lift(-50mm/s)
+                if arm_height() <= 0mm {
+                    set_arm_lift(0mm/s)
+                    phase = Phase.Release
+                }
+            } else if phase == Phase.Release {
+                set_arm_lift(0mm/s)
+                set_arm_slide(0mm/s)
+                set_vacuum_pump(false)
+                set_vent(true)
+                if v < 5kPa {
+                    phase = Phase.Done
+                }
+            }
+        } else {
+            // No reading: stand still until there is a new one.
+            set_arm_lift(0mm/s)
+            set_arm_slide(0mm/s)
+        }
+    }
+
+    shut_off()
+}

@@ -1,0 +1,23 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+// The rotor breaks above 4000 turns per minute.
+type Speed = 0rpm..=4000rpm
+
+// 22: centrifuge
+sensor fn wanted_rotor_speed() -> rev/s  // How fast the rotor should turn.
+sensor fn rotor_speed() -> rpm  // How fast it really turns.
+sensor fn vibration() -> mm/s
+sensor fn lid_closed() -> bool
+sensor fn lid_locked() -> bool  // The lock is all the way shut.
+
+// The rotor only turns with the lid closed and locked. If the lid opens, it stops at once.
+motor fn set_rotor(speed: Speed)  // Stays on until the next call.
+    when speed == 0rpm || (lid_closed() && lid_locked())
+    off 0rpm
+
+// Lock only with the lid closed. Unlock only when the rotor turns slower than 50 rpm.
+motor fn set_lid_lock(locked: bool)  // Stays on until the next call.
+    when (!locked || lid_closed()) && (locked || rotor_speed() < 50rpm)
+    off false

@@ -1,0 +1,21 @@
+unit ml = 1cm*cm*cm
+
+// 23: drill
+type SpindleSpeed = 0rpm..=3000rpm
+type Feed = -20mm/s..=4mm/s
+
+sensor fn hole_depth() -> cm
+sensor fn drill_depth() -> mm
+sensor fn spindle_speed() -> rpm
+sensor fn drill_current() -> mA
+sensor fn coolant_flow() -> ml/s
+
+motor fn set_feed(speed: Feed)
+    when speed <= 0mm/s || (spindle_speed() >= 2800rpm && drill_depth() < hole_depth() + 0.3mm)
+    off 0mm/s
+motor fn set_spindle(speed: SpindleSpeed)
+    when speed >= 2800rpm || drill_depth() <= 0mm
+    off 0rpm
+motor fn set_coolant(on: bool)
+    when true
+    off false

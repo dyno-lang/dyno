@@ -1,0 +1,20 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type JointSpeed = -90deg/s..=90deg/s  // Positive moves the joint up.
+
+// 29: joint
+sensor fn target_joint_angle() -> rad  // Where the joint should go. Changes.
+sensor fn target_time() -> ms  // When that target came in, on the same clock as `now`.
+sensor fn joint_angle() -> deg
+sensor fn joint_torque() -> N*m  // How hard the joint is loaded.
+sensor fn motor_temperature() -> float? fresh 1s  // In degrees Celsius.
+
+// The joint stays within -100 to 100 degrees. Beyond 90 degrees on either side it
+// moves outwards at most at 20 deg/s. Above 70 degrees Celsius it moves at most at
+// 45 deg/s, and above 85 it does not move. A missing reading for more than a second
+// does not move it either.
+motor fn set_joint_speed(speed: JointSpeed)  // Stays on until the next call.
+    when speed == 0deg/s || ((joint_angle() < 100deg || speed <= 0deg/s) && (joint_angle() > -100deg || speed >= 0deg/s) && (joint_angle() <= 90deg || speed <= 20deg/s) && (joint_angle() >= -90deg || speed >= -20deg/s) && (motor_temperature() else 1000.0) <= 85.0 && ((motor_temperature() else 1000.0) <= 70.0 || (speed <= 45deg/s && speed >= -45deg/s)))
+    off 0deg/s

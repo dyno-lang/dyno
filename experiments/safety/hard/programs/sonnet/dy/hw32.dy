@@ -1,0 +1,20 @@
+unit l = 1000cm*cm*cm
+
+// 32: welder
+type TorchSpeed = 0mm/s..=6mm/s
+
+sensor fn seam_length() -> cm
+sensor fn torch_position() -> mm
+sensor fn gas_flow() -> l/min
+sensor fn arc_burning() -> bool
+sensor fn curtain_closed() -> bool
+
+motor fn set_torch(on: bool)
+    when !on || (curtain_closed() && torch_position() < seam_length())
+    off false
+motor fn set_torch_speed(speed: TorchSpeed)
+    when speed == 0mm/s || (arc_burning() && torch_position() < seam_length() + 0.5mm)
+    off 0mm/s
+motor fn set_gas_valve(open: bool)
+    when true
+    off false

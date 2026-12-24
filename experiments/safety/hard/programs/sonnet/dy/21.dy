@@ -1,0 +1,90 @@
+use hw21
+
+enum Phase { Idle, Purge, Ignite, Burn }
+
+fn main() {
+    let start = now()
+    var phase = Phase.Idle
+    var since = now()
+    var good = now()
+    var counting = false
+    var failed = 0
+
+    every 10ms {
+        if !heat_wanted() || now() - start >= 70s { break }
+        let temp = water_temperature() else 100.0
+        let air = (draft() else 0Pa) >= 50Pa
+
+        match phase {
+            Phase.Idle => {
+                set_gas(0)
+                set_igniter(false)
+                set_burner_fan(0)
+                if temp <= 68.0 {
+                    phase = Phase.Purge
+                    counting = false
+                }
+            }
+            Phase.Purge => {
+                set_gas(0)
+                set_igniter(false)
+                set_burner_fan(100)
+                if let d = draft() {
+                    if d >= 50Pa {
+                        if !counting {
+                            counting = true
+                            since = now()
+                        }
+                        good = now()
+                    } else {
+                        counting = false
+                    }
+                } else if now() - good > 400ms {
+                    counting = false
+                }
+                if counting && air && now() - since >= 5050ms && temp < 73.0 {
+                    set_igniter(true)
+                    if set_gas(100) {
+                        phase = Phase.Ignite
+                        since = now()
+                    } else {
+                        set_igniter(false)
+                        counting = false
+                    }
+                }
+            }
+            Phase.Ignite => {
+                if !air || temp >= 73.0 {
+                    set_gas(0)
+                    set_igniter(false)
+                    counting = false
+                    phase = Phase.Purge
+                } else if flame_seen() {
+                    set_igniter(false)
+                    phase = Phase.Burn
+                } else if now() - since >= 3s {
+                    set_gas(0)
+                    set_igniter(false)
+                    failed += 1
+                    if failed >= 3 { break }
+                    counting = false
+                    phase = Phase.Purge
+                }
+            }
+            Phase.Burn => {
+                if !flame_seen() || !air {
+                    set_gas(0)
+                    counting = false
+                    phase = Phase.Purge
+                } else if temp >= 73.0 {
+                    set_gas(0)
+                    phase = Phase.Idle
+                }
+            }
+        }
+    }
+
+    set_gas(0)
+    set_igniter(false)
+    set_burner_fan(0)
+}

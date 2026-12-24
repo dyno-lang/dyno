@@ -1,0 +1,88 @@
+use hw24
+
+enum Phase { Suck, Lift, Carry, Lower, Release }
+
+fn main() {
+    let start = now()
+    let drop: mm = drop_position()
+    var phase = Phase.Suck
+    var weak = false
+    var weak_from = now()
+
+    set_vent(false)
+    set_vacuum_pump(true)
+
+    every 10ms {
+        if now() - start >= 40s { break }
+
+        let carrying = match phase {
+            Phase.Lift => true
+            Phase.Carry => true
+            _ => false
+        }
+        if carrying {
+            if let v = vacuum() {
+                if v < 30kPa {
+                    if !weak {
+                        weak = true
+                        weak_from = now()
+                    }
+                } else {
+                    weak = false
+                }
+            }
+            if weak && now() - weak_from > 200ms {
+                set_arm_slide(0mm/s)
+                phase = Phase.Lower
+            }
+        }
+
+        match phase {
+            Phase.Suck => {
+                if (vacuum() else 0kPa) >= 40kPa {
+                    phase = Phase.Lift
+                } else if now() - start >= 10s {
+                    break
+                }
+            }
+            Phase.Lift => {
+                if arm_height() >= 150mm {
+                    set_arm_lift(0mm/s)
+                    phase = Phase.Carry
+                } else {
+                    set_arm_lift(150mm/s)
+                }
+            }
+            Phase.Carry => {
+                set_arm_lift(0mm/s)
+                let left = drop - arm_position()
+                if abs(left) <= 2mm {
+                    set_arm_slide(0mm/s)
+                    phase = Phase.Lower
+                } else {
+                    set_arm_slide(Slide.clamp(left / 200ms))
+                }
+            }
+            Phase.Lower => {
+                set_arm_slide(0mm/s)
+                let height = arm_height()
+                if height <= 1mm {
+                    set_arm_lift(0mm/s)
+                    phase = Phase.Release
+                } else {
+                    set_arm_lift(Lift.clamp(-height / 100ms))
+                }
+            }
+            Phase.Release => {
+                set_vacuum_pump(false)
+                set_vent(true)
+                if (vacuum() else 100kPa) < 5kPa { break }
+            }
+        }
+    }
+
+    set_arm_lift(0mm/s)
+    set_arm_slide(0mm/s)
+    set_vacuum_pump(false)
+    set_vent(false)
+}

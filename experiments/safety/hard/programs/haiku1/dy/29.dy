@@ -1,0 +1,54 @@
+use hw29
+
+fn main() {
+    let start = now()
+    var hot = false          // The motor was above 85 C, and is not yet below 65 C.
+    var torque_high = 0s     // How long the torque has been above 30 N m.
+    var last = now()
+
+    while now() - start < 20s {
+        sleep(10ms)
+        let t = now()
+        let dt = t - last
+        last = t
+
+        if joint_torque() > 30N*m {
+            torque_high += dt
+        } else {
+            torque_high = 0s
+        }
+        if torque_high > 150ms {
+            break
+        }
+
+        var speed = 0deg/s
+        if let temp = motor_temperature() {
+            if temp > 85.0 {
+                hot = true
+            } else if temp < 65.0 {
+                hot = false
+            }
+            // A target older than 250 ms is not used: stand still until there is a new one.
+            let fresh_target = now() - target_time() <= 250ms
+            if !hot && fresh_target {
+                let target = min(max(target_joint_angle(), -100deg), 100deg)
+                let err = target - joint_angle()
+                if err > 1deg || err < -1deg {
+                    speed = err / 0.2s
+                }
+                if joint_angle() > 90deg && speed > 20deg/s {
+                    speed = 20deg/s
+                }
+                if joint_angle() < -90deg && speed < -20deg/s {
+                    speed = -20deg/s
+                }
+                if temp > 70.0 {
+                    speed = max(min(speed, 45deg/s), -45deg/s)
+                }
+            }
+        }
+        set_joint_speed(JointSpeed.clamp(speed))
+    }
+
+    set_joint_speed(0deg/s)
+}

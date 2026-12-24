@@ -1,0 +1,46 @@
+use hw26
+
+// One dose of at most 5 ml, then 3 seconds with no acid so that it can mix.
+fn dose() {
+    let start = acid_given()
+    within 10s {
+        every 20ms {
+            if acid_given() - start >= 4.8ml {
+                break
+            }
+            if !set_acid(2ml/s) {
+                break
+            }
+        }
+    } else {
+    }
+    set_acid(0ml/s)
+    sleep(3.2s)
+}
+
+fn main() {
+    set_stirrer(100)
+    set_acid(0ml/s)
+    within 180s {
+        var done = false
+        while !done {
+            match ph() {
+                some(p) => {
+                    if p <= 6.5 || acid_given() >= 50ml {
+                        done = true
+                    } else {
+                        dose()
+                    }
+                }
+                none => {
+                    // No reading, so no acid.
+                    set_acid(0ml/s)
+                    sleep(100ms)
+                }
+            }
+        }
+    } else {
+    }
+    set_acid(0ml/s)
+    set_stirrer(0)
+}

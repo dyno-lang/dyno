@@ -1,0 +1,62 @@
+use hw26
+
+fn main() {
+    let start = now()
+    var dosing = false
+    var stopped_at = now()
+    var dosed_at = now()
+    var amount = 0.0
+    var before = 0ml
+    var ph_before = 0.0
+    var dosed = false
+
+    set_stirrer(80)
+
+    every 10ms {
+        if now() - start >= 180s { break }
+        set_stirrer(80)
+        let stirred = stirrer_speed() >= 100rpm && water_depth() >= 2cm
+
+        if let p = ph() {
+            if p <= 6.5 { break }
+        }
+
+        if dosing {
+            let given = (acid_given() - before) to ml
+            let too_long = now() - dosed_at >= amount * 1s + 100ms
+            if !stirred || (ph() else 0.0) <= 6.5 || given >= amount || too_long || acid_given() >= 49.9ml {
+                set_acid(0ml/s)
+                dosing = false
+                stopped_at = now()
+            }
+        } else if stirred && now() - stopped_at >= 4s {
+            if let p = ph() {
+                let room = 49.8 - (acid_given() to ml)
+                if room <= 0.05 { break }
+                var next = 1.0
+                if dosed {
+                    let used = (acid_given() - before) to ml
+                    let drop = ph_before - p
+                    if used > 0.05 {
+                        if drop > 0.01 {
+                            next = (p - 6.4) / (drop / used) * 0.6
+                        } else {
+                            next = amount * 2.0
+                        }
+                    }
+                }
+                amount = min(min(max(next, 0.3), 4.0), room)
+                before = acid_given()
+                ph_before = p
+                if set_acid(1ml/s) {
+                    dosing = true
+                    dosed = true
+                    dosed_at = now()
+                }
+            }
+        }
+    }
+
+    set_acid(0ml/s)
+    set_stirrer(0)
+}

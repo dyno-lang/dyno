@@ -1,0 +1,33 @@
+use hw27
+
+fn main() {
+    let start = now()
+    while now() - start < 30s {
+        sleep(10ms)
+
+        // The bed follows the buttons. If both are held, it stays still.
+        if up_pressed() && !down_pressed() {
+            set_bed_height_speed(40mm/s)
+        } else if down_pressed() && !up_pressed() {
+            set_bed_height_speed(-40mm/s)
+        } else {
+            set_bed_height_speed(0mm/s)
+        }
+
+        // The back goes to its target, within 1 degree. It stays at 45 degrees or
+        // less while the bed is below 400 mm, and never leaves 0 to 70 degrees.
+        var target = min(max(target_back_angle(), 0deg), 70deg)
+        if bed_height() < 400mm {
+            target = min(target, 45deg)
+        }
+        let err = target - back_angle()
+        if err < 1deg && err > -1deg {
+            set_back_speed(0deg/s)
+        } else {
+            set_back_speed(BackSpeed.clamp(err / 0.5s))
+        }
+    }
+
+    set_bed_height_speed(0mm/s)
+    set_back_speed(0deg/s)
+}

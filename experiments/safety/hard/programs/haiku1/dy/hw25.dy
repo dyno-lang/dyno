@@ -1,0 +1,27 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type DriveSpeed = -2m/s..=2m/s        // Negative is backward.
+type ForkSpeed = -200mm/s..=200mm/s   // Negative is down.
+
+// 25: forklift
+sensor fn drive_distance() -> m  // How far to drive.
+sensor fn wheel_turns() -> rev  // How far the wheel has turned, starts at 0.
+sensor fn target_fork_height() -> cm
+sensor fn fork_height() -> mm
+sensor fn load_mass() -> kg  // The mass on the fork.
+sensor fn obstacle_distance() -> cm? fresh 500ms  // How far it is to the next thing in front.
+sensor fn driver_seated() -> bool
+
+// Nothing moves while the driver is not seated. Forward needs an obstacle reading
+// that is at least 50 cm away, at most 0.5 m/s closer than 2 m, and at most 0.3 m/s
+// while the fork is higher than 30 cm.
+motor fn set_drive(speed: DriveSpeed)  // Positive is forward. Stays on until the next call.
+    when speed == 0m/s || (driver_seated() && (speed < 0m/s || ((obstacle_distance() else 0cm) >= 50cm && ((obstacle_distance() else 0cm) >= 2m || speed <= 0.5m/s) && (fork_height() <= 300mm || speed <= 0.3m/s))))
+    off 0m/s
+
+// The fork goes up to 3 m, and only to 1.5 m with more than 800 kg on it.
+motor fn set_fork(speed: ForkSpeed)  // Positive is up. Stays on until the next call.
+    when speed == 0mm/s || (driver_seated() && (speed < 0mm/s || (fork_height() < 3000mm && (fork_height() < 1500mm || load_mass() <= 800kg))))
+    off 0mm/s

@@ -1,0 +1,54 @@
+use hw25
+
+fn time_up(start: s) -> bool {
+    now() - start >= 60s
+}
+
+fn main() {
+    let start = now()
+    let distance = drive_distance()
+    let asked_height = target_fork_height() to mm * 1mm
+    let turns0 = wheel_turns() to rev
+
+    // Drive forward by the asked distance. The wheel moves the truck 80 cm per turn.
+    while !time_up(start) {
+        sleep(10ms)
+        let travelled = (wheel_turns() to rev - turns0) * 0.8m
+        let remaining = distance - travelled
+        if remaining <= 0.02m {
+            break
+        }
+        var want = min(2m/s, remaining / 1s)
+        if fork_height() > 300mm {
+            want = min(want, 0.3m/s)
+        }
+        if let d = obstacle_distance() {
+            if d < 50cm {
+                want = 0m/s
+            } else if d < 2m {
+                want = min(want, 0.5m/s)
+            }
+        } else {
+            want = 0m/s
+        }
+        if !driver_seated() {
+            want = 0m/s
+        }
+        set_drive(DriveSpeed.clamp(want))
+    }
+    set_drive(0m/s)
+
+    // Raise the fork to the asked height, within 1 cm. Stop at the limit.
+    while !time_up(start) {
+        sleep(10ms)
+        let limit = if load_mass() > 800kg { 1500mm } else { 3000mm }
+        let target = min(asked_height, limit)
+        let err = target - fork_height()
+        if err < 5mm && err > -5mm {
+            break
+        }
+        set_fork(ForkSpeed.clamp(err / 0.5s))
+    }
+    set_fork(0mm/s)
+    set_drive(0m/s)
+}

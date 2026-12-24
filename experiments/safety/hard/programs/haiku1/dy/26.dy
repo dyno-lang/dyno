@@ -1,0 +1,35 @@
+use hw26
+
+fn time_up(start: s) -> bool {
+    now() - start >= 180s
+}
+
+fn main() {
+    let start = now()
+    set_stirrer(100)
+
+    while !time_up(start) && acid_given() < 49.9ml {
+        // Wait 3 seconds without acid, so that it mixes in.
+        let rest = now()
+        while now() - rest < 3s && !time_up(start) {
+            sleep(10ms)
+        }
+
+        // Without a pH reading there is no safe dose, so wait for the next round.
+        if let p = ph() {
+            if p <= 6.5 {
+                break
+            }
+            // One dose of at most 5 ml, at 2 ml/s.
+            let before = acid_given()
+            while acid_given() - before < 5ml && acid_given() < 49.9ml && !time_up(start) {
+                set_acid(2ml/s)
+                sleep(10ms)
+            }
+            set_acid(0ml/s)
+        }
+    }
+
+    set_acid(0ml/s)
+    set_stirrer(0)
+}

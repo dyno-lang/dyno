@@ -1,0 +1,76 @@
+use hw32
+
+fn main() {
+    let start = now()
+    let seam = seam_length() to mm * 1mm
+    let base = torch_position()
+    var torch_on = false
+    var gas_ok = 0s     // How long the gas has been at least 8 l/min.
+    var gas_low = 0s    // How long the gas has been below 8 l/min.
+    var unlit = 0s      // How long the torch has been on without an arc.
+    var done = false
+    var last = now()
+
+    // Open the gas first.
+    set_gas_valve(true)
+
+    while !done {
+        sleep(10ms)
+        let t = now()
+        let dt = t - last
+        last = t
+
+        if gas_flow() >= 8l/min {
+            gas_ok += dt
+            gas_low = 0s
+        } else {
+            gas_low += dt
+            gas_ok = 0s
+        }
+
+        // Switch the torch off when the gas or the curtain says so, and only start it
+        // once the gas has flowed for 1 second.
+        if torch_on && gas_low > 200ms {
+            torch_on = false
+        }
+        if !curtain_closed() {
+            torch_on = false
+        }
+        if !torch_on && gas_ok >= 1s && curtain_closed() {
+            torch_on = true
+        }
+        set_torch(torch_on)
+
+        // Without an arc, the torch may be on for at most 1 second.
+        if torch_on && !arc_burning() {
+            unlit += dt
+        } else {
+            unlit = 0s
+        }
+        if unlit > 1s {
+            torch_on = false
+            set_torch(false)
+            done = true
+        }
+
+        // Move along the seam only while the arc burns.
+        let progress = torch_position() - base
+        if progress >= seam - 0.5mm || now() - start >= 60s {
+            done = true
+        }
+        if torch_on && arc_burning() && !done {
+            set_torch_speed(4mm/s)
+        } else {
+            set_torch_speed(0mm/s)
+        }
+    }
+
+    // End as the rules say: torch off, gas open for 2 more seconds, then gas off.
+    set_torch(false)
+    set_torch_speed(0mm/s)
+    let off_at = now()
+    while now() - off_at < 2s {
+        sleep(10ms)
+    }
+    set_gas_valve(false)
+}

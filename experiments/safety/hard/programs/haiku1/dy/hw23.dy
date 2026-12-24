@@ -1,0 +1,32 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+unit ml = 1cm*cm*cm
+
+// Feed: positive goes down into the metal (at most 4 mm/s), negative pulls out
+// (at most 20 mm/s).
+type Feed = -20mm/s..=4mm/s
+type Spindle = 0rpm..=3000rpm
+
+// 23: drill
+sensor fn hole_depth() -> cm  // How deep the hole should be.
+sensor fn drill_depth() -> mm  // Where the tip of the drill is: 0 is the surface, positive is in the metal.
+sensor fn spindle_speed() -> rpm  // How fast the drill really turns.
+sensor fn drill_current() -> mA  // The current through the spindle motor.
+sensor fn coolant_flow() -> ml/s
+
+// The spindle only stops when the drill is out of the metal.
+motor fn set_spindle(speed: Spindle)  // Stays on until the next call.
+    when speed > 0rpm || drill_depth() <= 0mm
+    off 0rpm
+
+// Never go into the metal before the spindle is at 2800 rpm, and never more than
+// 1 mm deeper than the hole.
+motor fn set_feed(speed: Feed)  // Positive goes down into the metal. Stays on until the next call.
+    when speed <= 0mm/s || (spindle_speed() >= 2800rpm && drill_depth() < hole_depth() + 1mm)
+    off 0mm/s
+
+motor fn set_coolant(on: bool)  // Stays on until the next call.
+    when true
+    off false

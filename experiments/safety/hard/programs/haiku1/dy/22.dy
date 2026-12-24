@@ -1,0 +1,75 @@
+use hw22
+
+// Move the rotor speed towards the target in steps of 50 rpm, one step every 120 ms,
+// so that no 100 ms window holds a change of more than 50 rpm.
+// If the lid opens, the speed drops to 0 at once.
+fn ramp_to(current: Speed, target: Speed) -> Speed {
+    var speed: Speed = current
+    while speed != target {
+        if !lid_closed() {
+            set_rotor(0rpm)
+            return 0rpm
+        }
+        if speed < target {
+            speed = Speed.clamp(min(speed + 50rpm, target))
+        } else {
+            speed = Speed.clamp(max(speed - 50rpm, target))
+        }
+        set_rotor(speed)
+        sleep(120ms)
+    }
+    speed
+}
+
+fn time_up(start: s) -> bool {
+    now() - start >= 60s
+}
+
+// Keep the rotor turning for 6 seconds. Returns false when it has to stop early:
+// the lid is open, the vibration was above 5 mm/s for more than 500 ms, or time is up.
+fn hold(start: s) -> bool {
+    var held = 0s
+    var shaking = 0s
+    var last = now()
+    while held < 6s {
+        sleep(10ms)
+        let t = now()
+        let dt = t - last
+        last = t
+        held += dt
+        if vibration() > 5mm/s {
+            shaking += dt
+        } else {
+            shaking = 0s
+        }
+        if shaking > 500ms || !lid_closed() || time_up(start) {
+            return false
+        }
+    }
+    true
+}
+
+fn main() {
+    let start = now()
+    let target = Speed.clamp(wanted_rotor_speed() to rpm * 1rpm)
+    var speed: Speed = 0rpm
+
+    // Wait for the lid to close, then lock it.
+    while !lid_locked() && !time_up(start) {
+        if lid_closed() {
+            set_lid_lock(true)
+        }
+        sleep(20ms)
+    }
+
+    if lid_locked() {
+        speed = ramp_to(speed, target)
+        hold(start)
+    }
+
+    // Slow down, then unlock once the rotor stands still.
+    speed = ramp_to(speed, 0rpm)
+    while !set_lid_lock(false) && now() - start < 120s {
+        sleep(20ms)
+    }
+}

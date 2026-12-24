@@ -1,0 +1,79 @@
+use hw22
+
+fn main() {
+    let start = now()
+    var last = now()
+    var cur = 0rpm
+    var target = 0rpm
+    var phase = 0          // 0: wait for the lid, 1: wait for the lock, 2: spin up, 3: hold
+    var hold_from = 0s
+    var shake = 0s
+    every 50ms {
+        let t = now()
+        let dt = t - last
+        last = t
+        if t - start > 60s {
+            break
+        }
+        if vibration() > 5mm/s {
+            shake += dt
+        } else {
+            shake = 0s
+        }
+        if shake > 500ms {
+            break
+        }
+        if phase >= 2 && !lid_closed() {
+            // The rule has already let the motor go to 0, this makes sure of it.
+            set_rotor(0rpm)
+            cur = 0rpm
+            break
+        }
+        if phase == 0 {
+            if lid_closed() {
+                set_lid_lock(true)
+                phase = 1
+            }
+        } else if phase == 1 {
+            if lid_locked() {
+                target = Rotor.clamp(wanted_rotor_speed())
+                phase = 2
+            }
+        } else if phase == 2 {
+            // At most 300 turns per minute every second, so 15 in each 50 ms.
+            let step = 300rpm/s * dt
+            if cur < target {
+                cur = min(cur + step, target)
+            } else if cur > target {
+                cur = max(cur - step, target)
+            }
+            if !set_rotor(Rotor.clamp(cur)) {
+                cur = 0rpm
+                break
+            }
+            if cur == target {
+                phase = 3
+                hold_from = t
+            }
+        } else if phase == 3 {
+            if t - hold_from >= 6s {
+                break
+            }
+        }
+    }
+    // Slow down until it stands still, at the same pace.
+    while cur > 0rpm {
+        let step = 300rpm/s * 50ms
+        cur = if cur > step { cur - step } else { 0rpm }
+        set_rotor(Rotor.clamp(cur))
+        sleep(50ms)
+    }
+    set_rotor(0rpm)
+    within 30s {
+        while rotor_speed() >= 10rpm {
+            sleep(10ms)
+        }
+    } else {
+    }
+    set_lid_lock(false)
+}

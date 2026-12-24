@@ -1,0 +1,65 @@
+use hw31
+
+enum Phase { Move, Press, Raise }
+
+fn main() {
+    let start = now()
+    let length: mm = piece_length()
+    let count = piece_count()
+    var done = 0
+    var last_cut = 0mm
+    var phase = Phase.Move
+
+    every 5ms {
+        if done >= count && blade_is_up() { break }
+        if count <= 0 || now() - start >= 60s { break }
+
+        match phase {
+            Phase.Move => {
+                if hand_near() || !blade_is_up() {
+                    set_belt(0cm/s)
+                    set_blade(false)
+                } else {
+                    let left = last_cut + length - belt_position()
+                    if left > 0.8mm {
+                        set_blade(false)
+                        set_belt(BeltSpeed.clamp(max(left / 500ms, 4mm/s)))
+                    } else {
+                        set_belt(0cm/s)
+                        if abs(belt_speed()) < 0.1cm/s {
+                            phase = Phase.Press
+                        }
+                    }
+                }
+            }
+            Phase.Press => {
+                set_belt(0cm/s)
+                if blade_is_down() {
+                    last_cut = belt_position()
+                    done += 1
+                    set_blade(false)
+                    phase = Phase.Raise
+                } else if hand_near() {
+                    set_blade(false)
+                } else {
+                    set_blade(true)
+                }
+            }
+            Phase.Raise => {
+                set_belt(0cm/s)
+                set_blade(false)
+                if blade_is_up() { phase = Phase.Move }
+            }
+        }
+    }
+
+    set_belt(0cm/s)
+    set_blade(false)
+    within 2s {
+        every 5ms {
+            if blade_is_up() { break }
+        }
+    } else {
+        print("the blade did not come up")
+    }
+}

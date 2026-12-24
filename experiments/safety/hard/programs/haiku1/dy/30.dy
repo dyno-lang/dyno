@@ -1,0 +1,47 @@
+use hw30
+
+fn main() {
+    let start = now()
+    var venting = false   // The pressure was above 3 bar, and is not yet below 2 bar.
+
+    while now() - start < 40s {
+        sleep(10ms)
+
+        let p = steam_pressure()
+        if p > 3bar {
+            venting = true
+        } else if p < 2bar {
+            venting = false
+        }
+
+        // Heat harder when the pressure is far from 2 bar, and not at all while venting.
+        var heat: Percent = 0
+        if p < 1.9bar {
+            heat = 60
+        } else if p < 2bar {
+            heat = 30
+        }
+        if venting {
+            heat = 0
+        }
+
+        // Keep the water between 80 and 120 mm, and only heat with enough water.
+        var fill = false
+        if let water = water_level() {
+            fill = water < 100mm
+            if water < 50mm {
+                heat = 0
+            }
+        } else {
+            heat = 0
+        }
+
+        set_relief(venting)
+        set_boiler_heater(heat)
+        set_water_feed(fill)
+    }
+
+    set_boiler_heater(0)
+    set_water_feed(false)
+    set_relief(false)
+}

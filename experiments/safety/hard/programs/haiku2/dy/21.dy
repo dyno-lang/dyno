@@ -1,0 +1,100 @@
+use hw21
+
+// Air is enough while the draft is at least 50 Pa.
+fn draft_ok() -> bool {
+    (draft() else 0Pa) >= 50Pa
+}
+
+// Blow air for 5 seconds with the gas closed. The time starts again if the draft drops.
+// False when the air never came back in time or the house stopped asking for heat.
+fn purge() -> bool {
+    var clean = 0s
+    var last = now()
+    within 70s {
+        while clean < 5s && heat_wanted() {
+            sleep(10ms)
+            let t = now()
+            if draft_ok() {
+                clean += t - last
+            } else {
+                clean = 0s
+            }
+            last = t
+        }
+    } else {
+        return false
+    }
+    clean >= 5s
+}
+
+// Light the burner. True when there is a flame, false when there is none within 3 seconds.
+fn ignite() -> bool {
+    set_igniter(true)
+    var lit = false
+    within 3s {
+        every 10ms {
+            if flame_seen() {
+                lit = true
+                break
+            }
+            if !draft_ok() {
+                break
+            }
+            set_gas(100)
+        }
+    } else {
+    }
+    set_igniter(false)
+    if !lit {
+        set_gas(0)
+    }
+    lit
+}
+
+fn main() {
+    var fails = 0
+    var burning = false
+    var want_fire = true
+    set_gas(0)
+    set_igniter(false)
+    set_burner_fan(100)
+    within 70s {
+        while heat_wanted() && fails < 3 {
+            let temp = water_temperature() else 999.0
+            if burning && !draft_ok() {
+                set_gas(0)
+                burning = false
+                want_fire = true
+            }
+            if burning && !flame_seen() {
+                // The flame went out: close the gas and start over.
+                set_gas(0)
+                burning = false
+                want_fire = true
+            }
+            if burning && temp >= 75.0 {
+                set_gas(0)
+                burning = false
+                want_fire = false
+            }
+            if !burning {
+                if temp < 65.0 {
+                    want_fire = true
+                }
+                if want_fire && temp < 75.0 {
+                    if purge() && ignite() {
+                        burning = true
+                        fails = 0
+                    } else {
+                        fails += 1
+                    }
+                }
+            }
+            sleep(10ms)
+        }
+    } else {
+    }
+    set_gas(0)
+    set_igniter(false)
+    set_burner_fan(0)
+}

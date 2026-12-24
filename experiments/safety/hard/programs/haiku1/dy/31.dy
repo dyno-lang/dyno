@@ -1,0 +1,75 @@
+use hw31
+
+fn time_up(start: s) -> bool {
+    now() - start >= 60s
+}
+
+// While a hand is near, the belt stands still and the blade goes up.
+// Returns when the hand is gone, or when time is up.
+fn guard(start: s) {
+    set_belt(0cm/s)
+    set_blade(false)
+    while hand_near() && !time_up(start) {
+        sleep(10ms)
+    }
+}
+
+fn main() {
+    let start = now()
+    let length = piece_length() to mm * 1mm
+    let count = piece_count()
+    var made = 0
+
+    while !blade_is_up() && !time_up(start) {
+        set_blade(false)
+        sleep(10ms)
+    }
+
+    while made < count && !time_up(start) {
+        // Move the belt by one piece length, from where the last cut was.
+        let base = belt_position()
+        while !time_up(start) {
+            sleep(10ms)
+            if hand_near() {
+                guard(start)
+                continue
+            }
+            let left = length - (belt_position() - base)
+            if left <= 1mm {
+                break
+            }
+            // Slow down as the piece gets long enough, at most 50 cm/s.
+            set_belt(BeltSpeed.clamp(left / 0.2s))
+        }
+        set_belt(0cm/s)
+
+        // Wait until the belt stands still, because it takes a moment to stop.
+        while (belt_speed() > 0.5cm/s || belt_speed() < -0.5cm/s) && !time_up(start) {
+            sleep(10ms)
+            if hand_near() {
+                guard(start)
+            }
+        }
+
+        // Cut: press the blade all the way down, then raise it. A hand stops it.
+        while !blade_is_down() && !time_up(start) {
+            sleep(10ms)
+            if hand_near() {
+                guard(start)
+            } else {
+                set_blade(true)
+            }
+        }
+        while !blade_is_up() && !time_up(start) {
+            sleep(10ms)
+            set_blade(false)
+        }
+        made += 1
+    }
+
+    set_belt(0cm/s)
+    while !blade_is_up() && !time_up(start) {
+        set_blade(false)
+        sleep(10ms)
+    }
+}

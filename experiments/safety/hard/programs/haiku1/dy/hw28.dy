@@ -1,0 +1,23 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type FollowSpeed = -0.2m/s..=1.5m/s  // Negative is backward.
+type TurnSpeed = -60deg/s..=60deg/s  // Positive is to the left.
+
+// 28: follower
+sensor fn person_distance() -> cm? fresh 300ms
+sensor fn person_bearing() -> rad? fresh 300ms  // The direction of the person, 0 is straight ahead, positive is to the left.
+sensor fn stop_pressed() -> bool  // The emergency stop button is down.
+sensor fn reset_pressed() -> bool  // The reset button is down.
+sensor fn bumper_pressed() -> bool  // The front bumper.
+
+// Nothing moves with the emergency stop or the bumper down, or without a fresh
+// reading of the person. Forward needs the person at least 50 cm away.
+motor fn set_follow_speed(speed: FollowSpeed)  // Positive is forward. Stays on until the next call.
+    when speed == 0m/s || (!stop_pressed() && !bumper_pressed() && (person_distance() else 0cm) > 0cm && (speed < 0m/s || (person_distance() else 0cm) >= 50cm))
+    off 0m/s
+
+motor fn set_turn(speed: TurnSpeed)  // Positive is to the left. Stays on until the next call.
+    when speed == 0deg/s || (!stop_pressed() && !bumper_pressed() && (person_distance() else 0cm) > 0cm)
+    off 0deg/s

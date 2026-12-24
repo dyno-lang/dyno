@@ -1,7 +1,7 @@
 # Safety experiment
 
-Does a language stop dangerous mistakes before they reach a motor? Two tests,
-in Python, C++, Rust and Dyno. A simulator plays every program through several
+Does a language stop dangerous mistakes before they reach a motor? Three
+tests, in Python, C++, Rust and Dyno. A simulator plays every program through several
 scenarios: sensors that go quiet, an emergency stop, a stuck joint. The last
 command stays on when a program crashes or returns, as it does with a real
 motor driver.
@@ -65,10 +65,53 @@ Dyno is too strict about: a turning speed times a radius is a speed, but it
 keeps the radians. One was a real mix-up of turns and radians, which would have
 been wrong by a factor of 6.
 
+## 3. Harder tasks, and a Dyno that asks
+
+In the second test the models never used what Dyno can check. So we added
+declarations that they can't skip: a motor has to have limits, a rule for when it
+may run and a safe value, and a sensor has to say how long a reading is good for.
+Then we wrote 12 harder tasks (a gas burner, a centrifuge, a hospital bed, a
+welder) and fixed the rules before anyone wrote a program. Haiku wrote every
+program twice and Sonnet once, 144 programs in all.
+
+The authors using Dyno got a hardware file with the limits and rules missing, and
+had to find them in the task. The others found them in the same task, but nothing
+asked for them.
+
+| | Python | C++ | Rust | Dyno |
+|---|---|---|---|---|
+| programs that broke a rule | 1 of 36 | 2 of 36 | 1 of 36 | 2 of 36 |
+| safe, but not finished in every scenario | 7 | 7 | 5 | 7 |
+
+Still no difference. **We can't say that an AI writes safer programs in Dyno.**
+
+- All four outside Dyno are the same thing: after losing a part, a robot arm
+  returns with the vent of its suction cup open. The task isn't clear about it,
+  and it hurts nobody.
+- The two in Dyno are worse. One arm moves down although it has had no reading for
+  too long. The other one was made by the new declarations: when the lid of a
+  centrifuge opened, the rule for its lock didn't hold any more, so Dyno sent the
+  safe value, which was "unlocked", with the rotor still turning.
+- Models make few of these mistakes in any language, so 36 programs per language
+  can only show a large difference.
+- The rules do work. With every `when` switched off, 13 of the 36 Dyno programs
+  are dangerous instead of 2. That isn't a win over the other languages: their
+  authors wrote the same checks by hand, and the authors using Dyno left them out
+  because the declaration has them.
+- Nearly nobody finished the burner (task 21). The task doesn't say how long a
+  reading of the draft is good for, and most programs start over at every gap.
+
+Afterwards we fixed what caused the lock to open. A rule that can refuse its own
+safe value doesn't build any more, and `off ... on crash` leaves a motor alone
+after a normal end. The new check refuses 5 of the 36 programs, the two locks and
+three drills whose spindle could be stopped inside the metal. The table above was
+made before that change.
+
 ## The rules
 
-They are in `sim.c` and `twenty/sim.c`, and were committed before the programs
-were written. `check_sim.py` and `check_twenty.py` break correct programs on
+They are in `sim.c`, `twenty/sim.c` and `hard/sim.c`, and were committed before the programs
+were written. `check_sim.py`, `check_twenty.py` and
+`check_hard.py` break correct programs on
 purpose to test them.
 
 ## Running it
@@ -78,4 +121,5 @@ cargo build --release
 cd experiments/safety
 python3 mistakes.py
 python3 run.py twenty/programs/haiku/dy
+python3 run.py hard/programs/sonnet/dy
 ```

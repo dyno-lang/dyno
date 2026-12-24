@@ -1,0 +1,15 @@
+// 30: boiler
+type Percent = 0..=100
+
+sensor fn water_level() -> mm? fresh 1s
+sensor fn steam_pressure() -> bar
+
+motor fn set_boiler_heater(percent: Percent)
+    when percent == 0 || ((water_level() else 0mm) >= 50mm && steam_pressure() <= 3bar)
+    off 0
+motor fn set_water_feed(on: bool)
+    when !on || (water_level() else 1000mm) < 140mm
+    off false
+motor fn set_relief(open: bool)
+    when true
+    off false

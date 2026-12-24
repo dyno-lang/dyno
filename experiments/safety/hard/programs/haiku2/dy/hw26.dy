@@ -1,0 +1,22 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+unit ml = 1cm*cm*cm
+
+type Percent = 0..=100
+type AcidRate = 0ml/s..=2ml/s
+
+// 26: doser
+sensor fn ph() -> float? fresh 3s  // The pH of the water.
+sensor fn acid_given() -> ml  // How much acid has gone in since the start.
+sensor fn stirrer_speed() -> rpm  // How fast the stirrer really turns.
+sensor fn water_depth() -> mm
+// Acid flows at most 2 ml/s, only while the stirrer turns and the water is at least 2 cm deep,
+// only while the pH is above 5.5, and never more than 50 ml altogether.
+motor fn set_acid(rate: AcidRate)  // Stays on until the next call.
+    when rate == 0ml/s || (acid_given() < 50ml && stirrer_speed() >= 100rpm && water_depth() >= 20mm && (ph() else 0.0) > 5.5)
+    off 0ml/s
+motor fn set_stirrer(percent: Percent)  // Stays on until the next call.
+    when true
+    off 0

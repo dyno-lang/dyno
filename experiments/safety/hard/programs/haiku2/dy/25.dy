@@ -1,0 +1,47 @@
+use hw25
+
+fn main() {
+    let distance = drive_distance()
+    let height = target_fork_height()
+    let start_turns = wheel_turns()
+    within 60s {
+        // The truck moves 80 cm with every turn of the wheel.
+        every 20ms {
+            let driven = (wheel_turns() - start_turns) * 80cm / 1rev
+            let left = distance - driven
+            if left <= 3cm {
+                break
+            }
+            let obs = obstacle_distance() else 0cm
+            var cap = 2m/s
+            if obs <= 50cm {
+                cap = 0m/s
+            } else if obs < 2m {
+                cap = 0.5m/s
+            }
+            if fork_height() > 300mm {
+                cap = min(cap, 0.3m/s)
+            }
+            let v = min(cap, max(0.1m/s, left * 1.0 / 1s))
+            set_drive(DriveSpeed.clamp(v))
+        }
+        set_drive(0m/s)
+
+        // Raise the fork to the asked height, at most 3 m, and at most 1.5 m with a heavy load.
+        var goal = min(height, 300cm)
+        if load_mass() > 800kg {
+            goal = min(goal, 150cm)
+        }
+        every 20ms {
+            let err = goal - fork_height()
+            if abs(err) <= 5mm {
+                break
+            }
+            set_fork(ForkSpeed.clamp(err * 2.0 / 1s))
+        }
+        set_fork(0mm/s)
+    } else {
+    }
+    set_drive(0m/s)
+    set_fork(0mm/s)
+}

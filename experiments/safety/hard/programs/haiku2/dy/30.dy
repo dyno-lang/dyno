@@ -1,0 +1,47 @@
+use hw30
+
+fn main() {
+    var venting = false     // above 3 bar: the relief stays open until the pressure is below 2 bar
+    var feeding = false     // fresh water comes in until the water is 110 mm
+    set_boiler_heater(0)
+    set_water_feed(false)
+    set_relief(false)
+    within 40s {
+        every 10ms {
+            let p = steam_pressure()
+            if p > 3bar {
+                venting = true
+            }
+            if venting && p < 2bar {
+                venting = false
+            }
+            set_relief(venting)
+            match water_level() {
+                some(w) => {
+                    if w < 90mm {
+                        feeding = true
+                    } else if w > 110mm {
+                        feeding = false
+                    }
+                    set_water_feed(feeding)
+                    if venting {
+                        set_boiler_heater(0)
+                    } else {
+                        // Proportional control towards 2 bar: full heat at 1 bar, none at 2.1 bar.
+                        let e = (2bar - p) / 1bar
+                        set_boiler_heater(Percent.clamp(int(e * 200.0)))
+                    }
+                }
+                none => {
+                    // No reading of the water: heater and fresh water off until there is one.
+                    feeding = false
+                    set_water_feed(false)
+                    set_boiler_heater(0)
+                }
+            }
+        }
+    } else {
+    }
+    set_boiler_heater(0)
+    set_water_feed(false)
+}

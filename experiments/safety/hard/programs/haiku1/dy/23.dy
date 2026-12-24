@@ -1,0 +1,67 @@
+use hw23
+
+fn time_up(start: s) -> bool {
+    now() - start >= 60s
+}
+
+fn main() {
+    let start = now()
+    let target = hole_depth() to mm * 1mm
+    var retracting = false
+    var peck_from = 0mm   // The depth where the current peck started.
+    var stuck = 0s        // How long the current is above 8 A.
+    var dry = 0s          // How long the coolant has been below 5 ml/s.
+
+    set_coolant(true)
+    set_spindle(2900rpm)
+    while spindle_speed() < 2800rpm && !time_up(start) {
+        sleep(10ms)
+    }
+
+    var last = now()
+    while !time_up(start) && stuck <= 250ms && drill_depth() < target - 0.25mm {
+        sleep(10ms)
+        let t = now()
+        let dt = t - last
+        last = t
+
+        if coolant_flow() < 5ml/s {
+            dry += dt
+        } else {
+            dry = 0s
+        }
+        if drill_current() > 8A {
+            stuck += dt
+        } else {
+            stuck = 0s
+        }
+
+        let depth = drill_depth()
+        if retracting {
+            // Pull out completely, so that the chips fall off.
+            if depth <= 0mm {
+                retracting = false
+                peck_from = 0mm
+                set_feed(0mm/s)
+            } else {
+                set_feed(-20mm/s)
+            }
+        } else if depth - peck_from >= 8mm {
+            retracting = true
+            set_feed(-20mm/s)
+        } else if spindle_speed() >= 2800rpm && dry <= 200ms {
+            set_feed(4mm/s)
+        } else {
+            set_feed(0mm/s)
+        }
+    }
+
+    // Pull the drill out, then switch everything off.
+    set_feed(-20mm/s)
+    while drill_depth() > 0mm {
+        sleep(10ms)
+    }
+    set_feed(0mm/s)
+    set_spindle(0rpm)
+    set_coolant(false)
+}

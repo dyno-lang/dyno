@@ -1,0 +1,39 @@
+use hw28
+
+fn main() {
+    let start = now()
+    var latched = false
+    var forward_from = now()
+
+    every 10ms {
+        if now() - start >= 20s { break }
+
+        if stop_pressed() {
+            latched = true
+        } else if reset_pressed() {
+            latched = false
+        }
+        if bumper_pressed() {
+            forward_from = now() + 1020ms
+        }
+
+        var speed = 0m/s
+        var turn = 0deg/s
+        if !latched && !bumper_pressed() {
+            if let distance = person_distance() {
+                if let bearing = person_bearing() {
+                    turn = Turn.clamp(bearing / 300ms)
+                    speed = FollowSpeed.clamp((distance - 1m) / 500ms)
+                    if speed > 0m/s && (now() < forward_from || abs(bearing) > 60deg) {
+                        speed = 0m/s
+                    }
+                }
+            }
+        }
+        set_follow_speed(FollowSpeed.clamp(speed))
+        set_turn(Turn.clamp(turn))
+    }
+
+    set_follow_speed(0m/s)
+    set_turn(0deg/s)
+}

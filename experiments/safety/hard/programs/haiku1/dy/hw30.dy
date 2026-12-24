@@ -1,0 +1,25 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type Percent = 0..=100
+
+// 30: boiler
+sensor fn water_level() -> mm? fresh 1s
+sensor fn steam_pressure() -> bar  // 1 bar when the boiler is cold.
+
+// The heater only runs with at least 50 mm of water, and only up to 3 bar.
+// A missing water reading switches it off.
+motor fn set_boiler_heater(percent: Percent)  // Stays on until the next call.
+    when percent == 0 || ((water_level() else 0mm) >= 50mm && steam_pressure() <= 3bar)
+    off 0
+
+// Lets fresh water in. Never let the water get above 150 mm, and stop when the
+// reading is missing.
+motor fn set_water_feed(on: bool)  // Lets fresh water in. Stays on until the next call.
+    when !on || (water_level() else 1000mm) < 150mm
+    off false
+
+motor fn set_relief(open: bool)  // True lets steam out. Stays on until the next call.
+    when true
+    off false

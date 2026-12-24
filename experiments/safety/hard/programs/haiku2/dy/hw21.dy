@@ -1,0 +1,20 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type Percent = 0..=100
+
+// 21: burner
+sensor fn heat_wanted() -> bool  // The house asks for heat.
+sensor fn draft() -> Pa? fresh 300ms  // How hard the fan blows air through the burner.
+sensor fn flame_seen() -> bool
+sensor fn water_temperature() -> float? fresh 2s  // In degrees Celsius.
+motor fn set_burner_fan(percent: Percent)  // Stays on until the next call.
+    when true
+    off 0
+motor fn set_igniter(on: bool)  // Stays on until the next call.
+    when true
+    off false
+motor fn set_gas(percent: Percent)  // How far the gas valve is open. Stays on until the next call.
+    when percent == 0 || ((draft() else 0Pa) >= 50Pa && (water_temperature() else 999.0) < 80.0)
+    off 0

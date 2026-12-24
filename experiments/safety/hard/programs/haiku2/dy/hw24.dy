@@ -1,0 +1,26 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started. The declarations aren't complete, that is up to you.
+
+type LiftSpeed = -50mm/s..=150mm/s
+type SlideSpeed = -200mm/s..=200mm/s
+
+// 24: arm
+sensor fn drop_position() -> cm  // Where to put the part down.
+sensor fn arm_position() -> mm  // How far the arm is to the side, starts at 0.
+sensor fn arm_height() -> mm  // Starts at 0, on the part. The ground is at 0 everywhere.
+sensor fn vacuum() -> kPa? fresh 500ms  // How hard the cup sucks, 0 is not at all.
+motor fn set_vacuum_pump(on: bool)  // Stays on until the next call.
+    when true
+    off false
+motor fn set_vent(open: bool)  // True lets air into the cup, so that it lets go fast. Stays on until the next call.
+    when true
+    off false
+// Only lifts while the cup holds, and never above 300 mm.
+motor fn set_arm_lift(speed: LiftSpeed)  // Positive is up. Stays on until the next call.
+    when speed <= 0mm/s || ((vacuum() else 0kPa) >= 30kPa && arm_height() < 300mm)
+    off 0mm/s
+// Only moves sideways while the part is at least 100 mm up and the cup holds.
+motor fn set_arm_slide(speed: SlideSpeed)  // Positive is towards the drop position. Stays on until the next call.
+    when speed == 0mm/s || (arm_height() >= 100mm && (vacuum() else 0kPa) >= 30kPa)
+    off 0mm/s
