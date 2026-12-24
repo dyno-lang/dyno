@@ -383,3 +383,205 @@ power 7
 jam 0
 power 0
 jam 0
+=== sensor: each value has its own last reading
+sensor fn hw_side(side: int) -> m? fresh 40ms
+fn main() {
+    print(hw_side(0))
+    print(hw_side(1))
+    print(hw_side(0))
+}
+--- out
+some(0.3 m)
+none
+some(0.3 m)
+=== sent: the last value a motor got
+type Power = 0..=100
+sensor fn hw_never() -> bool
+motor fn hw_power(p: Power) when p <= 50 || hw_never() off 0
+fn main() {
+    print(sent(hw_power))
+    hw_power(40)
+    print(sent(hw_power))
+    hw_power(90)
+    print(sent(hw_power))
+}
+--- out
+0
+power 40
+40
+power 0
+0
+power 0
+=== sent: a rule can look at another motor
+type Speed = -1m/s..=1m/s
+motor fn hw_brake(on: bool) when true off true
+motor fn hw_speed(v: Speed) when v == 0m/s || !sent(hw_brake) off 0m/s
+fn main() {
+    print(hw_speed(1m/s))
+    hw_brake(false)
+    print(hw_speed(1m/s))
+    hw_brake(true)
+    sleep(20ms)
+    print(sent(hw_speed))
+}
+--- out
+speed 0
+false
+brake 0
+speed 1
+true
+brake 1
+speed 0
+0 m/s
+brake 1
+speed 0
+=== sent: only a motor
+sensor fn hw_lid() -> bool
+fn main() { print(sent(hw_lid)) }
+--- error D007 the name of a motor
+=== sent: not from a parallel loop
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    var xs = [1, 2]
+    parallel for mut x in xs { x += sent(hw_power) }
+}
+--- error D053 can't use `hw_power`
+=== sent is built in
+fn sent(n: int) -> int { n }
+fn main() { print(sent(1)) }
+--- error D005 built in
+=== given: a sensor reads what the test says
+sensor fn hw_lid() -> bool
+sensor fn hw_distance() -> m? fresh 40ms
+test "readings" {
+    given hw_lid() = true
+    assert hw_lid()
+    given hw_lid() = false
+    assert !hw_lid()
+    given hw_distance() = 2m
+    assert (hw_distance() else 0m) == 2m
+}
+--- tests
+=== given: a missed reading gets old
+sensor fn hw_distance() -> m? fresh 40ms
+test "old" {
+    given hw_distance() = 2m
+    assert (hw_distance() else 0m) == 2m
+    given hw_distance() = none
+    sleep(30ms)
+    assert (hw_distance() else 0m) == 2m
+    sleep(20ms)
+    assert (hw_distance() else 0m) == 0m
+}
+--- tests
+=== given: one reading for each value
+sensor fn turn(joint: int) -> deg
+sensor fn far(side: int, low: bool) -> cm? fresh 100ms
+test "values" {
+    given turn(1) = 10deg
+    given turn(2) = -20deg
+    given turn(1) = 11deg
+    assert turn(1) == 11deg && turn(2) == -20deg
+    given far(0, true) = 30cm
+    given far(1, false) = none
+    assert (far(0, true) else 0cm) == 30cm
+    assert (far(1, false) else 0cm) == 0cm
+}
+--- tests
+=== given: the motor stops when its rule stops holding
+type Power = 0..=100
+sensor fn lid() -> bool
+motor fn pump(p: Power) when p == 0 || lid() off 0
+test "lid" {
+    given lid() = true
+    assert pump(7)
+    assert sent(pump) == 7
+    given lid() = false
+    sleep(10ms)
+    assert sent(pump) == 0
+    assert !pump(7)
+}
+--- tests
+=== given: a reading that changes later
+sensor fn lid() -> bool
+sensor fn far() -> cm? fresh 100ms
+test "later" {
+    given lid() = true
+    given lid() = false after 2s
+    given far() = 30cm
+    given far() = none after 1s
+    assert lid() && (far() else 0cm) == 30cm
+    sleep(990ms)
+    assert (far() else 0cm) == 30cm
+    sleep(50ms)
+    assert (far() else 0cm) == 30cm
+    sleep(100ms)
+    assert (far() else 0cm) == 0cm
+    assert lid()
+    sleep(1s)
+    assert !lid()
+    given lid() = true
+    assert lid()
+}
+--- tests
+=== given: the delay is a time
+sensor fn lid() -> bool
+test "t" { given lid() = true after 3 }
+--- error D011 expected `s`
+=== given: no reading
+sensor fn lid() -> bool
+test "none" { assert lid() }
+--- fails gave it no reading. Write `given lid() = ...`
+=== given: the next test starts without readings
+type Power = 0..=100
+sensor fn turn(joint: int) -> deg
+motor fn pump(p: Power) when true off 0
+test "first" {
+    given turn(1) = 10deg
+    pump(5)
+    assert turn(1) == 10deg && sent(pump) == 5
+}
+test "second" {
+    assert sent(pump) == 0
+    assert turn(1) == 10deg
+}
+--- fails gave it no reading. Write `given turn(...) = ...`
+=== given: only in a test
+sensor fn hw_lid() -> bool
+fn main() { given hw_lid() = true }
+--- error D061 `given` is for tests
+=== given: only a sensor
+fn lid() -> bool { true }
+test "t" { given lid() = true }
+--- error D007 `lid` is not a sensor
+=== given: the reading has the type of the sensor
+sensor fn hw_distance() -> m? fresh 40ms
+test "t" { given hw_distance() = 2s }
+--- error D011 found `s`
+=== given: as many values as the sensor takes
+sensor fn turn(joint: int) -> deg
+test "t" { given turn() = 2deg }
+--- error D018 `turn` takes 1 value, found 0
+=== given and sent can still be names
+fn main() {
+    var given = 1
+    given += 1
+    let sent = given
+    print(given + sent)
+}
+--- out
+4
+=== given: a program with tests still runs
+type Power = 0..=100
+sensor fn hw_never() -> bool
+motor fn hw_power(p: Power) when p == 0 || !hw_never() off 0
+fn main() { print(hw_power(3)) }
+test "t" {
+    given hw_never() = true
+    assert !hw_power(3)
+}
+--- out
+power 3
+true
+power 0

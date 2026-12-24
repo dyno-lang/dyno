@@ -67,6 +67,9 @@ pub struct Gen<'a> {
     motors: bool,
     /// How many steps a function takes at most, if that is known.
     costs: Vec<Option<u64>>,
+    /// A test program has no robot: motors only remember what they got, and
+    /// sensors read what the test gave them.
+    tests: bool,
 }
 
 macro_rules! ln {
@@ -134,12 +137,28 @@ fn constant(e: &TE) -> bool {
     }
 }
 
+/// How many readings one test can give to one sensor.
+const GIVEN: usize = 64;
+
+/// How many of them a sensor with `fresh` keeps the last reading for.
+const KEPT: usize = 64;
+
+/// Is row `i` of a sensor's table the one for these values? `t` is the table of
+/// a test, `s` the one with the last readings.
+fn same_key(table: &str, name: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        return "true".into();
+    }
+    let parts: Vec<String> = args.iter().enumerate().map(|(k, a)| format!("{table}_{name}.key[i][{k}] == (double)({a})")).collect();
+    parts.join(" && ")
+}
+
 fn c_name(i: usize, f: &FnInst) -> String {
     format!("f{i}_{}", if f.test { "test".into() } else { f.name.replace('.', "_").replace('\'', "__") })
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> (&'static str, String) {
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> (String, String) {
     let mut g = Gen {
         ck,
         src,
@@ -162,10 +181,22 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         touched: HashMap::new(),
         motors: false,
         costs: vec![],
+        tests,
     };
     let insts = std::mem::take(&mut g.ck.insts);
     g.motors = insts.iter().any(|f| matches!(f.role, Role::Motor(..)));
     let at_crash: Vec<String> = insts.iter().filter(|f| matches!(f.role, Role::Motor(_, _, true))).map(|f| f.name.clone()).collect();
+    // the name of each sensor, and what has to be forgotten between two tests
+    let sensors: Vec<(String, &str)> = insts
+        .iter()
+        .filter(|f| f.ret != Ty::Unit)
+        .filter_map(|f| match f.role {
+            Role::Sensor(true) if f.params.is_empty() => Some((f.name.clone(), ".any = false")),
+            Role::Sensor(true) => Some((f.name.clone(), ".n = 0")),
+            Role::Sensor(false) => Some((f.name.clone(), "")),
+            _ => None,
+        })
+        .collect();
     let insts_names: Vec<String> = insts.iter().map(|f| if f.test { String::new() } else { f.name.clone() }).collect();
     g.fnames = insts.iter().enumerate().map(|(i, f)| c_name(i, f)).collect();
     g.find_touched(&insts);
@@ -244,16 +275,29 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         }
         code.push_str("}\nstatic void dy_motors_reset(void) {\n");
         for n in &motors {
-            writeln!(code, "m_{n}.used = m_{n}.done = m_{n}.on = m_{n}.busy = false;").unwrap();
+            writeln!(code, "m_{n}.used = m_{n}.done = m_{n}.on = m_{n}.busy = m_{n}.any = false;").unwrap();
         }
         code.push_str("}\n");
     }
-    let settings = match (g.loops > 0, motors.is_empty()) {
-        (false, true) => "",
-        (true, true) => "#define DY_PARALLEL\n",
-        (false, false) => "#define DY_MOTORS\n",
-        (true, false) => "#define DY_PARALLEL\n#define DY_MOTORS\n",
-    };
+    let mut settings = String::new();
+    if g.loops > 0 {
+        settings.push_str("#define DY_PARALLEL\n");
+    }
+    if !motors.is_empty() {
+        settings.push_str("#define DY_MOTORS\n");
+    }
+    if tests && !sensors.is_empty() {
+        // every test starts without readings
+        settings.push_str("#define DY_GIVEN\n");
+        code.push_str("static void dy_given_reset(void) {\n");
+        for (n, kept) in &sensors {
+            writeln!(code, "t_{n}.n = 0;").unwrap();
+            if !kept.is_empty() {
+                writeln!(code, "s_{n}{kept};").unwrap();
+            }
+        }
+        code.push_str("}\n");
+    }
     (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1))
 }
 
@@ -875,6 +919,12 @@ impl Gen<'_> {
             args.push(format!("v{v}_{}", f.vars[*v].name));
         }
         let name = f.name.split('\'').next().unwrap();
+        match f.role {
+            Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
+            Role::Given => return (String::new(), self.given(name, f, &args)),
+            _ => {}
+        }
+        let plain = tys.clone();
         let (ret, body) = if let Some(t) = f.ret.as_option() {
             tys.push(format!("{} *", self.cty(t)));
             args.push("&r.u.v0.a0".into());
@@ -885,24 +935,80 @@ impl Gen<'_> {
             (self.cty(&f.ret), format!("return x_{name}({});", args.join(", ")))
         };
         let tys = if tys.is_empty() { "void".into() } else { tys.join(", ") };
-        let mut proto = format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});");
+        let mut proto = match (self.tests, f.role) {
+            (true, Role::Motor(..)) => format!("static void x_{name}({tys} v) {{ (void)v; }}"),
+            (true, Role::Stop) => format!("static void x_{name}({tys} v);"),
+            (true, Role::Sensor(_)) if f.ret != Ty::Unit => self.reading(name, f, &plain),
+            _ => format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});"),
+        };
         let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
         let body = match f.role {
             Role::Motor(..) => {
-                write!(proto, "\nstatic struct {{ bool used, done; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
-                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
+                write!(proto, "\nstatic struct {{ bool used, done, any; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
+                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
             }
-            Role::Stop => format!("m_{name}.on = false;\nm_{name}.busy = true;\n{}", body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
-            Role::Sensor(true) => {
+            Role::Stop => format!("m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
+            Role::Sensor(true) if plain.is_empty() => {
                 let t = self.cty(&f.ret);
                 write!(proto, "\nstatic struct {{ bool any; double at; {t} last; }} s_{name};").unwrap();
                 let limit = at(self, "fresh");
                 format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_now() - s_{name}.at <= {limit}()) return s_{name}.last;\nr.tag = 1;\nreturn r;", args.join(", "))
             }
+            Role::Sensor(true) => {
+                // a sensor that is asked with values keeps the last reading of each of
+                // them. When there are too many, a missed reading is just missing.
+                let t = self.cty(&f.ret);
+                let keys = &args[..plain.len()];
+                write!(proto, "\nstatic struct {{ int n; double key[{KEPT}][{}]; double at[{KEPT}]; {t} last[{KEPT}]; }} s_{name};", keys.len()).unwrap();
+                let limit = at(self, "fresh");
+                let mut b = format!("{t} r;\nint i = 0;\nwhile (i < s_{name}.n && !({})) i++;\nif (x_{name}({})) {{\nr.tag = 0;\nif (i == s_{name}.n && i < {KEPT}) {{\ns_{name}.n++;\n", same_key("s", name, keys), args.join(", "));
+                for (k, a) in keys.iter().enumerate() {
+                    writeln!(b, "s_{name}.key[i][{k}] = (double)({a});").unwrap();
+                }
+                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_now() - s_{name}.at[i] <= {limit}()) return s_{name}.last[i];\nr.tag = 1;\nreturn r;").unwrap();
+                b
+            }
             _ => body,
         };
         let _ = i;
         (proto, body)
+    }
+
+    /// In a test a sensor is a list of readings: what it was asked with, from
+    /// when on, and the reading that the test gave for that. This is the sensor's
+    /// side of it, which takes the newest one that has begun.
+    fn reading(&mut self, name: &str, f: &FnInst, tys: &[String]) -> String {
+        let value = self.cty(&f.ret);
+        let ps: Vec<String> = tys.iter().enumerate().map(|(k, t)| format!("{t} a{k}")).collect();
+        let same = same_key("t", name, &(0..tys.len()).map(|k| format!("a{k}")).collect::<Vec<_>>());
+        let dots = if tys.is_empty() { "" } else { "..." };
+        let find = format!(
+            "int at = -1;\nfor (int i = 0; i < t_{name}.n; i++) if ({same} && t_{name}.from[i] <= dy_virtual_now && (at < 0 || t_{name}.from[i] >= t_{name}.from[at])) at = i;\nif (at < 0) dy_panic({}, \"this test gave it no reading. Write `given {name}({dots}) = ...` first\");",
+            c_text(name)
+        );
+        let table = format!("static struct {{ int n; double key[{GIVEN}][{}]; double from[{GIVEN}]; {value} v[{GIVEN}]; }} t_{name};", tys.len().max(1));
+        if let Some(t) = f.ret.as_option() {
+            let ps = ps.iter().cloned().chain([format!("{} *out", self.cty(t))]).collect::<Vec<_>>().join(", ");
+            return format!("{table}\nstatic bool x_{name}({ps}) {{\n{find}\nif (t_{name}.v[at].tag) return false;\n*out = t_{name}.v[at].u.v0.a0;\nreturn true;\n}}");
+        }
+        let ps = if ps.is_empty() { "void".into() } else { ps.join(", ") };
+        format!("{table}\nstatic {value} x_{name}({ps}) {{\n{find}\nreturn t_{name}.v[at];\n}}")
+    }
+
+    /// And this is the test's side: `given name(...) = reading after 2s`.
+    fn given(&mut self, name: &str, f: &FnInst, args: &[String]) -> String {
+        if !self.tests {
+            return "return 0;".into(); // a test in a program that is built to run
+        }
+        let (keys, rest) = args.split_at(args.len() - 2);
+        let (v, _) = f.params[f.params.len() - 2];
+        let reading = if f.vars[v].ptr { format!("*{}", rest[0]) } else { rest[0].clone() };
+        let mut out = format!("if (t_{name}.n == {GIVEN}) dy_panic({}, \"a test can give one sensor {GIVEN} readings at most\");\nint i = t_{name}.n++;\n", c_text(name));
+        for (k, a) in keys.iter().enumerate() {
+            writeln!(out, "t_{name}.key[i][{k}] = (double)({a});").unwrap();
+        }
+        write!(out, "t_{name}.from[i] = dy_virtual_now + ({} > 0 ? {} : 0);\nt_{name}.v[i] = {reading};\nreturn 0;", rest[1], rest[1]).unwrap();
+        out
     }
 
     fn func(&mut self, f: &FnInst) {

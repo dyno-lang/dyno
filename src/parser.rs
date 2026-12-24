@@ -12,6 +12,8 @@ pub const KEYWORDS: &[&str] = &[
 
 pub struct Units(pub HashMap<String, (Dim, f64)>);
 
+const SECONDS: Dim = Dim([0, 0, 1, 0, 0, 0]);
+
 impl Default for Units {
     fn default() -> Self {
         Units(units::builtin().into_iter().map(|(n, d, k)| (n.to_string(), (d, k))).collect())
@@ -29,6 +31,8 @@ pub struct Parser<'a> {
     no_struct: bool,
     /// Newlines do not end an expression inside `(` and `[`.
     depth: u32,
+    /// `given` is only allowed in the body of a test.
+    in_test: bool,
     pub uses: Vec<(String, Span)>,
 }
 
@@ -36,7 +40,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, uses: vec![] })
     }
 
     fn tok(&self) -> &Tok {
@@ -249,7 +253,10 @@ impl<'a> Parser<'a> {
                         },
                         _ => return err("D003", span, "expected a test name in quotes"),
                     };
-                    let body = self.block()?;
+                    self.in_test = true;
+                    let body = self.block();
+                    self.in_test = false;
+                    let body = body?;
                     out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None, ext: false, role: Role::Plain });
                 }
                 _ => {
@@ -382,6 +389,12 @@ impl<'a> Parser<'a> {
         let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
         out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
         out.push(make("'off", &[], TyEx::Unit, stop));
+        if let Some(v) = off.clone() {
+            // `sent(name)` is what it got last, and its `off` value before anything was sent
+            let ty = f.params[0].ty.clone();
+            out.push(make("'sent", &[], ty.clone(), vec![call("last", v)]));
+            out.push(Func { name: format!("{}'last", f.name), ret: ty, role: Role::Sent, ..f.clone() });
+        }
         out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), when.is_some(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())
@@ -401,10 +414,21 @@ impl<'a> Parser<'a> {
         f.role = Role::Sensor(fresh.is_some());
         if let Some(e) = fresh {
             let body = Block { stmts: vec![Stmt::Expr(e)], span: f.span };
-            let ret = TyEx::Qty(Dim([0, 0, 1, 0, 0, 0]));
+            let ret = TyEx::Qty(SECONDS);
             out.push(Func { name: format!("{}'fresh", f.name), params: vec![], ret, body, ext: false, role: Role::Plain, ..f.clone() });
         }
+        // what `given` calls: the values of the sensor, its reading, and how much later
+        let mut given = f.clone();
+        given.name = format!("{}'given", f.name);
+        given.params.push(Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span });
+        given.params.push(Param { name: "after".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: f.span });
+        given.ret = TyEx::Unit;
+        given.role = Role::Given;
+        let reads = !matches!(f.ret, TyEx::Unit);
         out.push(f);
+        if reads {
+            out.push(given);
+        }
         Ok(())
     }
 
@@ -679,6 +703,27 @@ impl<'a> Parser<'a> {
         if self.eat_kw("assert") {
             let cond = self.expr()?;
             return Ok(Stmt::Assert { span: lo.to(cond.span), cond });
+        }
+        // `given lid_closed() = true`, or `... = false after 2s` for a reading that
+        // changes later. Only this shape, so `given` can still be a name.
+        if self.is_kw("given") && matches!(self.toks.get(self.p + 1), Some(t) if matches!(t.tok, Tok::Ident(_)) && !t.nl) {
+            self.bump();
+            let shape = "say which sensor and what it reads: `given lid_closed() = true`";
+            if !self.in_test {
+                return err_hint("D061", lo, "`given` is for tests", "it sets what a sensor reads, so it goes inside `test \"...\" { ... }`");
+            }
+            let call = self.postfix()?;
+            let EK::Call(f, mut args) = call.kind else { return err_hint("D003", call.span, "expected a sensor with `()`", shape) };
+            let EK::Ident(n) = f.kind else { return err_hint("D003", f.span, "expected the name of a sensor", shape) };
+            if !self.eat("=") {
+                return err_hint("D003", self.span(), format!("expected `=`, found {}", self.show()), shape);
+            }
+            let value = self.expr()?;
+            args.push((false, value));
+            let later = if self.eat_kw("after") { self.expr()? } else { self.mk(lo, EK::Qty(0.0, SECONDS)) };
+            args.push((false, later));
+            let to = Expr { kind: EK::Ident(format!("{n}'given")), span: f.span };
+            return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), args))));
         }
         let e = self.expr()?;
         for (op, base) in

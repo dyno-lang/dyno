@@ -638,7 +638,7 @@ impl Checker {
             for (g, span) in self.hang[i].shared.clone() {
                 let mut all = self.reach(g);
                 all.insert(g);
-                let mut hw: Vec<usize> = all.into_iter().filter(|f| matches!(self.insts[*f].role, Role::Motor(..) | Role::Sensor(..))).collect();
+                let mut hw: Vec<usize> = all.into_iter().filter(|f| matches!(self.insts[*f].role, Role::Motor(..) | Role::Sensor(..) | Role::Sent)).collect();
                 hw.sort();
                 if let Some(f) = hw.first() {
                     let n = self.insts[*f].name.split('\'').next().unwrap().to_string();
@@ -650,6 +650,9 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
+        if matches!(f.role, Role::Given | Role::Sent) {
+            return Ok(()); // these never reach C, and the motor or sensor itself is checked
+        }
         let name = f.name.split('\'').next().unwrap();
         if let Role::Motor(off, when, _) = f.role {
             let (p, t) = (&f.params[0], self.insts[i].vars[0].ty.clone());
@@ -2016,8 +2019,31 @@ impl Checker {
                     "ok" | "err" => return self.variant("Result", n, Some(args), h, span),
                     _ => {}
                 }
+                if n == "sent" {
+                    // `sent(set_pump)`: the argument is the name of a motor, not a value
+                    let motor = match args {
+                        [(false, Expr { kind: EK::Ident(m), .. })] => self.funcs.get(&format!("{m}'sent")).cloned(),
+                        _ => None,
+                    };
+                    let Some(d) = motor else {
+                        return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`");
+                    };
+                    return self.call_fn(&d, None, &[], h, span);
+                }
+                if let (Some(s), Some(d)) = (n.strip_suffix("'given"), self.funcs.get(n)) {
+                    // the last two are the reading and its delay, the others are what the sensor is asked with
+                    let want = d.params.len() - 2;
+                    if args.len() - 2 != want {
+                        let sig: Vec<String> = d.params[..want].iter().map(|p| p.name.clone()).collect();
+                        let hint = if want == 0 { format!("write `given {s}() = ...`") } else { format!("it takes: {}", sig.join(", ")) };
+                        return err_hint("D018", f.span, format!("`{s}` takes {want} value{}, found {}", if want == 1 { "" } else { "s" }, args.len() - 2), hint);
+                    }
+                }
                 if let Some(d) = self.funcs.get(n).cloned() {
                     return self.call_fn(&d, None, args, h, span);
+                }
+                if let Some(s) = n.strip_suffix("'given") {
+                    return err_hint("D007", f.span, format!("`{s}` is not a sensor"), "`given` sets what a `sensor fn` reads in a test: `given lid_closed() = true`");
                 }
                 if PRIMS.contains(&n.as_str()) || IK::parse(n).is_some() || matches!(n.as_str(), "float" | "f32") {
                     return self.prim(n, args, h, span);
@@ -2599,6 +2625,7 @@ impl Checker {
 
 pub const PRIMS: &[&str] = &[
     "print", "panic", "now", "sleep", "sqrt", "abs", "min", "max", "sin", "cos", "tan", "atan2", "floor", "ceil", "round",
+    "sent",
 ];
 
 fn stmt_span(s: &Stmt) -> Span {

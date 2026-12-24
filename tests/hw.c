@@ -24,6 +24,7 @@ void hw_brake(bool v) { printf("brake %d\n", v); }
 bool hw_lid(void) { return at() < 0.05; }   // closed for the first 50 ms
 bool hw_never(void) { return false; }
 bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; } // one reading, then none
+bool hw_side(int64_t side, double *out) { *out = 0.3; return side == 0; } // only side 0 has a reading
 void hw_stuck(void) { for (;;) pause(); }                         // never comes back
 void hw_exit(void) { exit(1); }
 void hw_jam(int64_t v) { printf("jam %lld\n", (long long)v); fflush(stdout); if (v == 0) hw_stuck(); }

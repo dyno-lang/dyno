@@ -39,6 +39,10 @@ pub enum Role {
     Stop,
     /// The flag says whether `fresh` is there.
     Sensor(bool),
+    /// `given` in a test: what a sensor reads from now on.
+    Given,
+    /// `sent`: the last value a motor got.
+    Sent,
 }
 
 #[derive(Clone, Debug)]

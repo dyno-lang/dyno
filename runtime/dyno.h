@@ -884,6 +884,9 @@ static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a,
 }
 
 typedef struct { const char *name; dy_unit (*run)(void); } dy_test;
+#ifdef DY_GIVEN
+static void dy_given_reset(void); // forgets what the last test gave the sensors
+#endif
 
 static int dy_run_tests(const dy_test *t, int n) {
     static volatile int failed;
@@ -892,6 +895,9 @@ static int dy_run_tests(const dy_test *t, int n) {
     for (i = 0; i < n; i++) {
         dy_live = 0;
         dy_virtual_now = 0;
+#ifdef DY_GIVEN
+        dy_given_reset();
+#endif
 #ifdef DY_MOTORS
         dy_motors_reset();
         dy_ended = dy_finished = dy_checking = dy_due = false;
