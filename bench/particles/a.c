@@ -22,6 +22,9 @@ int main(void) {
     }
     double sum = 0;
     for (int i = 0; i < n; i++) sum += ps[i].y;
+    // read one whole particle, so that no field can be optimised away
+    Particle q = ps[n / 2];
+    sum += q.x + q.y + q.z + q.vx + q.vy + q.vz + q.mass + q.radius + q.charge + q.heat + q.age + q.spin;
     printf("%lld\n", (long long)sum);
     free(ps);
 }

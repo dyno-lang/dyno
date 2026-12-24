@@ -1,4 +1,4 @@
-struct Particle {
+columns struct Particle {
     x: float, y: float, z: float, vx: float, vy: float, vz: float
     mass: float, radius: float, charge: float, heat: float, age: float, spin: float
 }
@@ -6,6 +6,7 @@ struct Particle {
 fn main() {
     let n = 1000000
     var ps: [Particle] = []
+    ps.reserve(n)
     for i in 0..n {
         let k = float(i)
         ps.push(Particle {
@@ -22,5 +23,8 @@ fn main() {
     }
     var sum = 0.0
     for p in ps { sum += p.y }
+    // read one whole particle, so that no field can be optimised away
+    let q = ps[n / 2]
+    sum += q.x + q.y + q.z + q.vx + q.vy + q.vz + q.mass + q.radius + q.charge + q.heat + q.age + q.spin
     print(int(sum))
 }

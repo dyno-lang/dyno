@@ -1,8 +1,8 @@
 struct Body { x: float, y: float, z: float, vx: float, vy: float, vz: float, mass: float }
 
-fn advance(mut b: [Body], dt: float) {
-    for i in 0..b.len {
-        for j in i + 1..b.len {
+fn advance(mut b: [Body; 5], dt: float) {
+    for i in 0..5 {
+        for j in i + 1..5 {
             let dx = b[i].x - b[j].x
             let dy = b[i].y - b[j].y
             let dz = b[i].z - b[j].z
@@ -25,11 +25,11 @@ fn advance(mut b: [Body], dt: float) {
     }
 }
 
-fn energy(b: [Body]) -> float {
+fn energy(b: [Body; 5]) -> float {
     var e = 0.0
-    for i in 0..b.len {
+    for i in 0..5 {
         e += 0.5 * b[i].mass * (b[i].vx * b[i].vx + b[i].vy * b[i].vy + b[i].vz * b[i].vz)
-        for j in i + 1..b.len {
+        for j in i + 1..5 {
             let dx = b[i].x - b[j].x
             let dy = b[i].y - b[j].y
             let dz = b[i].z - b[j].z
@@ -40,7 +40,7 @@ fn energy(b: [Body]) -> float {
 }
 
 fn main() {
-    var b = [
+    var b: [Body; 5] = [
         Body { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: 39.47 },
         Body { x: 4.84, y: -1.16, z: -0.1, vx: 0.6, vy: 2.81, vz: -0.02, mass: 0.037 },
         Body { x: 8.34, y: 4.12, z: -0.4, vx: -1.01, vy: 1.82, vz: 0.008, mass: 0.011 },

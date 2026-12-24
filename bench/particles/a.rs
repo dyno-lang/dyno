@@ -4,8 +4,8 @@ struct Particle {
 }
 
 fn main() {
-    let n = 1000000;
-    let mut ps = Vec::new();
+    let n = 1000000usize;
+    let mut ps = Vec::with_capacity(n);
     for i in 0..n {
         let k = i as f64;
         ps.push(Particle {
@@ -20,6 +20,9 @@ fn main() {
             p.y += p.vy * dt;
         }
     }
-    let sum: f64 = ps.iter().map(|p| p.y).sum();
+    let mut sum: f64 = ps.iter().map(|p| p.y).sum();
+    // read one whole particle, so that no field can be optimised away
+    let q = &ps[n / 2];
+    sum += q.x + q.y + q.z + q.vx + q.vy + q.vz + q.mass + q.radius + q.charge + q.heat + q.age + q.spin;
     println!("{}", sum as i64);
 }

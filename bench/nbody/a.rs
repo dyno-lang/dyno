@@ -1,8 +1,8 @@
 struct Body { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64 }
 
-fn advance(b: &mut [Body], dt: f64) {
-    for i in 0..b.len() {
-        for j in i + 1..b.len() {
+fn advance(b: &mut [Body; 5], dt: f64) {
+    for i in 0..5 {
+        for j in i + 1..5 {
             let (dx, dy, dz) = (b[i].x - b[j].x, b[i].y - b[j].y, b[i].z - b[j].z);
             let d2 = dx * dx + dy * dy + dz * dz;
             let mag = dt / (d2 * d2.sqrt());
@@ -22,11 +22,11 @@ fn advance(b: &mut [Body], dt: f64) {
     }
 }
 
-fn energy(b: &[Body]) -> f64 {
+fn energy(b: &[Body; 5]) -> f64 {
     let mut e = 0.0;
-    for i in 0..b.len() {
+    for i in 0..5 {
         e += 0.5 * b[i].mass * (b[i].vx * b[i].vx + b[i].vy * b[i].vy + b[i].vz * b[i].vz);
-        for j in i + 1..b.len() {
+        for j in i + 1..5 {
             let (dx, dy, dz) = (b[i].x - b[j].x, b[i].y - b[j].y, b[i].z - b[j].z);
             e -= b[i].mass * b[j].mass / (dx * dx + dy * dy + dz * dz).sqrt();
         }
@@ -35,7 +35,7 @@ fn energy(b: &[Body]) -> f64 {
 }
 
 fn main() {
-    let mut b = vec![
+    let mut b = [
         Body { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: 39.47 },
         Body { x: 4.84, y: -1.16, z: -0.1, vx: 0.6, vy: 2.81, vz: -0.02, mass: 0.037 },
         Body { x: 8.34, y: 4.12, z: -0.4, vx: -1.01, vy: 1.82, vz: 0.008, mass: 0.011 },

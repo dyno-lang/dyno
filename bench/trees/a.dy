@@ -12,6 +12,8 @@ fn count(t: Tree) -> int {
 
 fn main() {
     var total = 0
-    for i in 0..400 { total += count(make(14)) }
+    for i in 0..400 {
+        arena { total += count(make(14)) }
+    }
     print(total)
 }

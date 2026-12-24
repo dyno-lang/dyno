@@ -27,5 +27,8 @@ int main(void) {
     for (int s = 0; s < 100; s++) step(p.y, p.vy, n, 0.01);
     double sum = 0;
     for (int i = 0; i < n; i++) sum += p.y[i];
+    // read one whole particle, so that no field can be optimised away
+    int q = n / 2;
+    sum += p.x[q] + p.y[q] + p.z[q] + p.vx[q] + p.vy[q] + p.vz[q] + p.mass[q] + p.radius[q] + p.charge[q] + p.heat[q] + p.age[q] + p.spin[q];
     printf("%lld\n", (long long)sum);
 }
