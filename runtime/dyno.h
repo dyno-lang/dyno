@@ -161,18 +161,17 @@ static void dy_stuck(void);
 // Asks for a look at the rules every 5 ms. A program that doesn't come round to
 // it is stuck, maybe in C code, and is stopped from here.
 static void *dy_watcher(void *arg) {
-    double since = 0;
-    int rounds = 0;
+    double last = dy_clock(), waited = 0;
     for (;;) {
         dy_nap(0.005);
-        double s = dy_clock();
+        // the computer may have been asleep, so a long nap counts only in part
+        double s = dy_clock(), nap = s - last < 0.03 ? s - last : 0.03;
+        last = s;
         if (dy_finished || !(dy_ended || dy_motors_on()) || !dy_due) {
-            since = s;
-            rounds = 0;
+            waited = 0;
             dy_due = true;
-        } else if (++rounds >= 10 && s - since > 0.08) { // rounds, because the computer may have been asleep
-            since = s;
-            rounds = 0;
+        } else if ((waited += nap) > 0.08) {
+            waited = 0;
             dy_stuck();
         }
     }
