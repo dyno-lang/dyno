@@ -18,7 +18,27 @@ itself, without any help from Dyno. A program fails if
 experiments/attack/attack.py [seed] [files] [programs per file] [compiler]
 ```
 
-RESULT
+## Result
+
+| | programs | broke a rule |
+|---|---|---|
+| before | 1,920 | 185 |
+| now | 5,760 | 0 |
+
+"Before" looked at the rules only when a motor got a new value and in `sleep`
+and `every`. Now it does so in every loop, and a second thread stops a program
+that is stuck. The longest that any motor kept a forbidden value was 91 ms. These
+are seeds 101 to 106, which were first used when the code was finished, on one
+Mac. 106 had a stuck driver in half of the programs (`JAMS=0.5`).
+
+While we were working on it, the attack found a hole that we had missed: a motor
+whose driver was stuck got its `off` value first and held up the others.
+
+None of this proves that there is no way. If you find one, please open an issue.
+
+The checks cost nothing in a program without motors. With one, our eight
+benchmarks took between 0 and 9% longer.
+
 ## What this doesn't cover
 
 - A rule that is wrong or missing. Dyno keeps the rules you write.
