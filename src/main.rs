@@ -1,0 +1,194 @@
+mod ast;
+mod check;
+mod diag;
+mod gen;
+mod hir;
+mod lexer;
+mod machine;
+mod parser;
+mod units;
+
+use ast::Program;
+use diag::*;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command};
+
+const RUNTIME: &str = include_str!("../runtime/dyno.h");
+
+const HELP: &str = "\
+dyno 0.1.0
+
+  dyno run file.dy            build a program and run it
+  dyno build file.dy          build a program
+  dyno test file.dy           run the tests in a file
+  dyno check file.dy          look for mistakes without building
+  dyno emit file.dy           print the C code
+
+options
+  -o name      name of the program that `build` writes
+  --release    optimise, and stop checking whole numbers for overflow
+  --native     use every instruction this computer has
+  --sanitize   build with the address and undefined behaviour sanitizers
+  --tests      let `emit` print the test program
+  --json       print mistakes as JSON, one per line
+";
+
+fn load(path: &Path, src: &mut Sources, units: &mut parser::Units, out: &mut Program, seen: &mut HashSet<PathBuf>) -> Result<(), String> {
+    let key = path.canonicalize().map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    if !seen.insert(key) {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    if text.len() > u32::MAX as usize / 2 {
+        return Err(format!("{} is too large", path.display()));
+    }
+    let id = src.files.len() as u32;
+    src.files.push((path.display().to_string(), text.clone()));
+    // imports come first, so that their units are known here
+    for line in text.lines() {
+        if let Some(n) = line.strip_prefix("use ") {
+            let n = n.split("//").next().unwrap().trim();
+            if !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                load(&path.with_file_name(format!("{n}.dy")), src, units, out, seen)?;
+            }
+        }
+    }
+    let r = parser::Parser::new(&text, id, units).and_then(|mut p| p.program(out));
+    r.map_err(|d| if JSON.get().copied().unwrap_or(false) { src.json(&d) } else { src.render(&d) })
+}
+
+static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut flags = HashSet::new();
+    let mut rest = vec![];
+    let mut output = None;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" => output = it.next(),
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" => {
+                flags.insert(a);
+            }
+            "-h" | "--help" => {
+                print!("{HELP}");
+                return;
+            }
+            _ if a.starts_with('-') => fail(&format!("unknown option {a}\n\n{HELP}")),
+            _ => rest.push(a),
+        }
+    }
+    let [cmd, file] = rest.as_slice() else {
+        fail(HELP);
+    };
+    if !["run", "build", "test", "check", "emit"].contains(&cmd.as_str()) {
+        fail(&format!("unknown command {cmd}\n\n{HELP}"));
+    }
+    JSON.set(flags.contains("--json")).unwrap();
+    let path = Path::new(file);
+    let mut src = Sources::default();
+    let mut program = Program::default();
+    if let Err(e) = load(path, &mut src, &mut parser::Units::default(), &mut program, &mut HashSet::new()) {
+        fail(&e);
+    }
+    let mut ck = check::Checker::new();
+    let testing = cmd == "test" || (cmd == "emit" && flags.contains("--tests"));
+    ck.program(&program);
+    if ck.errors.is_empty() && matches!(cmd.as_str(), "run" | "build") {
+        match program.funcs.iter().find(|f| f.name == "main") {
+            None => fail(&format!("{file} has no `fn main()`")),
+            Some(f) if !f.params.is_empty() || !f.generics.is_empty() => {
+                ck.errors.push(*diag("D018", f.span, "`main` takes no values"));
+            }
+            _ => {}
+        }
+    }
+    if !ck.errors.is_empty() {
+        let mut v: Vec<String> = vec![];
+        for e in &mut ck.errors {
+            for n in &mut e.notes {
+                // positions inside notes become line numbers here
+                if let Some((a, b)) = n.split_once('@').map(|(a, b)| (a.to_string(), b.trim_end_matches('@').to_string())) {
+                    if let Ok(lo) = b.parse() {
+                        *n = format!("{a}{}", src.loc(Span { lo, ..e.span }));
+                    }
+                }
+            }
+            v.push(if flags.contains("--json") { src.json(e) } else { src.render(e) });
+        }
+        if !flags.contains("--json") {
+            let n = v.len();
+            v.push(format!("{n} mistake{}", if n == 1 { "" } else { "s" }));
+        }
+        fail(&v.join("\n"));
+    }
+    if cmd == "check" {
+        return;
+    }
+    if testing && program.tests.is_empty() {
+        println!("{file} has no tests");
+        return;
+    }
+    let body = gen::generate(&mut ck, &src, testing);
+    let release = flags.contains("--release");
+    let code = format!("{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
+    if cmd == "emit" {
+        print!("{code}");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("dyno-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("can't write to {}: {e}", dir.display())));
+    let c = dir.join("main.c");
+    std::fs::write(&c, code).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", c.display())));
+    let exe = match (cmd.as_str(), output) {
+        ("build", Some(o)) => PathBuf::from(o),
+        ("build", None) => PathBuf::from(path.file_stem().unwrap()),
+        _ => dir.join("main"),
+    };
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    let mut k = Command::new(&cc);
+    k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
+    if flags.contains("--native") {
+        k.arg("-mcpu=native");
+    }
+    if flags.contains("--sanitize") {
+        k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
+    }
+    k.arg(&c).arg("-o").arg(&exe).arg("-lm");
+    let r = k.output();
+    let clean = |code: i32| -> ! {
+        let _ = std::fs::remove_dir_all(&dir);
+        exit(code)
+    };
+    match r {
+        Err(e) => {
+            eprintln!("can't run the C compiler `{cc}`: {e}");
+            clean(2)
+        }
+        Ok(r) if !r.status.success() => {
+            eprintln!("the C compiler rejected the generated code. This is a bug in dyno:\n{}", String::from_utf8_lossy(&r.stderr));
+            clean(3)
+        }
+        _ => {}
+    }
+    if cmd == "build" {
+        clean(0)
+    }
+    match Command::new(&exe).status() {
+        Ok(s) => clean(s.code().unwrap_or_else(|| {
+            eprintln!("the program was stopped by the system ({s})");
+            134
+        })),
+        Err(e) => {
+            eprintln!("can't start the program: {e}");
+            clean(2)
+        }
+    }
+}
+
+fn fail(m: &str) -> ! {
+    eprintln!("{}", m.trim_end());
+    exit(1)
+}
