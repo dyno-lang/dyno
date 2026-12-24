@@ -331,7 +331,15 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         for (n, kept) in &sensors {
             writeln!(code, "t_{n}.n = 0;").unwrap();
             if !kept.is_empty() {
-                writeln!(code, "s_{n}{kept};").unwrap();
+                writeln!(code, "s_{n}{kept};\ns_{n}.held = false;").unwrap();
+            }
+        }
+        // a test that gave `none` and failed is told when the sensor went on with its last reading
+        code.push_str("}\nstatic void dy_given_notes(void) {\n");
+        for (n, kept) in &sensors {
+            let good = g.fnames.iter().find(|f| f.split_once('_').map_or(false, |x| x.1 == format!("{n}__fresh")));
+            if let (false, Some(good)) = (kept.is_empty(), good) {
+                writeln!(code, "if (s_{n}.held) dy_held({}, {good}());", c_text(n)).unwrap();
             }
         }
         code.push_str("}\n");
@@ -1183,22 +1191,22 @@ impl Gen<'_> {
             Role::Stop => format!("m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) if plain.is_empty() => {
                 let t = self.cty(&f.ret);
-                write!(proto, "\nstatic struct {{ bool any; double at; {t} last; }} s_{name};").unwrap();
+                write!(proto, "\nstatic struct {{ bool any, held; double at; {t} last; }} s_{name};").unwrap();
                 let limit = at(self, "fresh");
-                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_now() - s_{name}.at <= {limit}()) return s_{name}.last;\nr.tag = 1;\nreturn r;", args.join(", "))
+                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_now() - s_{name}.at <= {limit}()) {{\ns_{name}.held = true;\nreturn s_{name}.last;\n}}\nr.tag = 1;\nreturn r;", args.join(", "))
             }
             Role::Sensor(true) => {
                 // a sensor that is asked with values keeps the last reading of each of
                 // them. When there are too many, a missed reading is just missing.
                 let t = self.cty(&f.ret);
                 let keys = &args[..plain.len()];
-                write!(proto, "\nstatic struct {{ int n; double key[{KEPT}][{}]; double at[{KEPT}]; {t} last[{KEPT}]; }} s_{name};", keys.len()).unwrap();
+                write!(proto, "\nstatic struct {{ int n; bool held; double key[{KEPT}][{}]; double at[{KEPT}]; {t} last[{KEPT}]; }} s_{name};", keys.len()).unwrap();
                 let limit = at(self, "fresh");
                 let mut b = format!("{t} r;\nint i = 0;\nwhile (i < s_{name}.n && !({})) i++;\nif (x_{name}({})) {{\nr.tag = 0;\nif (i == s_{name}.n && i < {KEPT}) {{\ns_{name}.n++;\n", same_key("s", name, keys), args.join(", "));
                 for (k, a) in keys.iter().enumerate() {
                     writeln!(b, "s_{name}.key[i][{k}] = (double)({a});").unwrap();
                 }
-                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_now() - s_{name}.at[i] <= {limit}()) return s_{name}.last[i];\nr.tag = 1;\nreturn r;").unwrap();
+                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_now() - s_{name}.at[i] <= {limit}()) {{\ns_{name}.held = true;\nreturn s_{name}.last[i];\n}}\nr.tag = 1;\nreturn r;").unwrap();
                 b
             }
             _ => body,

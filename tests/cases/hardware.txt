@@ -798,4 +798,42 @@ type Power = 0..=100
 motor fn hw_power(p: Power) when true off 0
 test "t" { assert all_sent(3).len == 0 }
 --- error D007 `all_sent` takes the name of a motor
+=== a failed test says that a quiet sensor went on with its last reading
+type Power = 0..=100
+sensor fn hw_level() -> float? fresh 200ms
+motor fn hw_power(p: Power) when p == 0 || hw_level() > 1.0 off 0
+test "quiet" {
+    given hw_level() = 2.0
+    assert hw_power(50)
+    given hw_level() = none
+    assert !hw_power(50)
+}
+--- fails hw_level: it was given `none` and still gave its last reading, which is good for 200 ms. `sleep(200ms)` after the `given` lets it get old
+=== and the sleep it names is enough
+type Power = 0..=100
+sensor fn hw_level() -> float? fresh 200ms
+sensor fn hw_side(side: int) -> float? fresh 2s
+motor fn hw_power(p: Power) when p == 0 || hw_level() > 1.0 off 0
+test "quiet" {
+    given hw_level() = 2.0
+    assert hw_power(50)
+    given hw_level() = none
+    sleep(200ms)
+    assert !hw_power(50)
+}
+test "each side" {
+    given hw_side(1) = 3.0
+    given hw_side(2) = 4.0
+    assert (hw_side(1) else 0.0) == 3.0
+    given hw_side(1) = none
+    assert (hw_side(1) else 0.0) == 3.0
+    sleep(2s)
+    assert hw_side(1) == none
+    assert (hw_side(2) else 0.0) == 4.0
+}
+--- tests
+ok    quiet
+ok    each side
+
+2 passed, 0 failed
 

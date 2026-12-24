@@ -899,6 +899,13 @@ static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a,
 typedef struct { const char *name; dy_unit (*run)(void); } dy_test;
 #ifdef DY_GIVEN
 static void dy_given_reset(void); // forgets what the last test gave the sensors
+static void dy_given_notes(void);
+// The usual reason for a test that fails right after `given ... = none`.
+static void dy_held(const char *name, double good) {
+    const char *unit = good < 1 ? "ms" : "s";
+    double n = good < 1 ? good * 1000 : good;
+    fprintf(stderr, "  %s: it was given `none` and still gave its last reading, which is good for %g %s. `sleep(%g%s)` after the `given` lets it get old\n", name, n, unit, n, unit);
+}
 #endif
 #ifdef DY_RULES
 static void dy_rules_report(void);
@@ -942,6 +949,9 @@ static int dy_run_tests(const dy_test *t, int n) {
             }
             printf("ok    %s\n", t[i].name);
         } else {
+#ifdef DY_GIVEN
+            dy_given_notes();
+#endif
             printf("FAIL  %s\n", t[i].name);
             failed++;
         }
