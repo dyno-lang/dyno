@@ -206,7 +206,8 @@ void squeeze(double force /* N */);
   process is ended, as a program that is stuck.
 - The motors also get their `off` values when the process crashes or exits, and
   after a panic in the library. `dyno_stop()` is the normal end. After it a motor
-  answers `false`.
+  answers `false`. `dyno_failed()` is for a program that failed and has things
+  to do before it leaves: the motors are off as after a crash.
 - The tests stay in the same file and need no C: `dyno test gripper.dy`.
 
 For Python, or anything else that loads a library when it runs,
