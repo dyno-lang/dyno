@@ -107,11 +107,23 @@ after a normal end. The new check refuses 5 of the 36 programs, the two locks an
 three drills whose spindle could be stopped inside the metal. The table above was
 made before that change, with the compiler of commit `fb6e66f`.
 
+## 4. Changing a program that works
+
+Most code is changed, not written from nothing, and a check that somebody wrote by
+hand is easy to forget in a new step. So we took 11 of Sonnet's programs from the
+third test and asked for one more step in each: a second spin, a second part, a
+second seam. In the simulator the trouble comes while the new step runs.
+
+We tried it in Python first and decided beforehand to go on to all four languages
+only if mistakes were common there. They weren't. Haiku broke a rule in 1 of 11
+programs, and Sonnet in none of 11. There is next to nothing for Dyno to prevent,
+so we stopped, and there is no comparison.
+
 ## The rules
 
-They are in `sim.c`, `twenty/sim.c` and `hard/sim.c`, and were committed before the programs
-were written. `check_sim.py`, `check_twenty.py` and
-`check_hard.py` break correct programs on
+They are in `sim.c`, `twenty/sim.c`, `hard/sim.c` and `change/sim.c`, and were committed before the programs
+were written. `check_sim.py`, `check_twenty.py`,
+`check_hard.py` and `check_change.py` break correct programs on
 purpose to test them.
 
 ## Running it
