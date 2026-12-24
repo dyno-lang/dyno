@@ -684,3 +684,37 @@ fn main() {
     if hw_distance() > 1m { print("far") }
 }
 --- error D010 one side may be missing
+=== program_crashes: every motor gets its safe value
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+motor fn hw_brake(on: bool) when true off true on crash
+test "crash" {
+    hw_power(40)
+    hw_brake(false)
+    program_crashes()
+    assert sent(hw_power) == 0
+    assert sent(hw_brake)
+}
+test "normal end" {
+    hw_power(40)
+    hw_brake(false)
+    program_ends()
+    assert sent(hw_power) == 0
+    assert !sent(hw_brake)
+}
+test "nothing is sent after it" {
+    hw_power(40)
+    program_ends()
+    hw_power(70)
+    assert sent(hw_power) == 0
+}
+--- tests
+=== program_ends: only in a test
+fn main() { program_ends() }
+--- error D061 is for tests
+=== program_ends: without motors
+test "nothing to do" {
+    program_ends()
+    program_crashes()
+}
+--- tests

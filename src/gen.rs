@@ -2095,6 +2095,10 @@ impl Gen<'_> {
                 "0".into()
             }
             "now" => self.temp(&Ty::F64, "dy_now()"),
+            "program_ends" | "program_crashes" => {
+                ln!(self, "dy_program_over({});", p == "program_crashes");
+                "0".into()
+            }
             "sleep" => {
                 let c = self.val(&args[0]);
                 self.sleep(&c);

@@ -887,6 +887,20 @@ typedef struct { const char *name; dy_unit (*run)(void); } dy_test;
 #ifdef DY_GIVEN
 static void dy_given_reset(void); // forgets what the last test gave the sensors
 #endif
+#ifdef DY_RULES
+static void dy_rules_report(void);
+static void dy_rule_untried(bool *any, const char *where, const char *rule) {
+    if (!*any) printf("\nno test made these rules stop their motor:\n");
+    *any = true;
+    printf("  %s  %s\n", where, rule);
+}
+#endif
+// `program_ends()` and `program_crashes()` in a test
+#ifdef DY_MOTORS
+#define dy_program_over(crash) dy_shut_down(crash)
+#else
+#define dy_program_over(crash) ((void)0)
+#endif
 
 static int dy_run_tests(const dy_test *t, int n) {
     static volatile int failed;
@@ -921,6 +935,9 @@ static int dy_run_tests(const dy_test *t, int n) {
         fflush(stdout);
     }
     printf("\n%d passed, %d failed\n", n - failed, failed);
+#ifdef DY_RULES
+    dy_rules_report();
+#endif
     return failed != 0;
 }
 

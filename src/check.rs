@@ -2362,7 +2362,7 @@ impl Checker {
     fn prim(&mut self, n: &str, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
         let name = PRIMS.iter().find(|p| **p == n).copied().unwrap_or("cast");
         let count = match name {
-            "now" => 0,
+            "now" | "program_ends" | "program_crashes" => 0,
             "min" | "max" | "atan2" => 2,
             _ => 1,
         };
@@ -2380,6 +2380,12 @@ impl Checker {
         let angle = Ty::Qty(Dim([0, 0, 0, 0, 0, 1]));
         if name == "now" {
             return Ok(te(E::Prim("now", vec![]), second, span));
+        }
+        if name == "program_ends" || name == "program_crashes" {
+            if !self.cx.is_test {
+                return err_hint("D061", span, format!("`{name}` is for tests"), "in a test it gives every motor what it gets at that moment, so the test can look at it with `sent`");
+            }
+            return Ok(te(E::Prim(name, vec![]), Ty::Unit, span));
         }
         if name == "sleep" {
             let d = self.duration(&args[0].1, "a pause")?;
@@ -2684,6 +2690,8 @@ impl Checker {
 pub const PRIMS: &[&str] = &[
     "print", "panic", "now", "sleep", "sqrt", "abs", "min", "max", "sin", "cos", "tan", "atan2", "floor", "ceil", "round",
     "sent",
+    "program_ends",
+    "program_crashes",
 ];
 
 fn stmt_span(s: &Stmt) -> Span {
