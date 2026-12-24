@@ -1,0 +1,107 @@
+//! Builds tests/lib/pump.dy as a library and calls it from C, and from C++ where
+//! there is a compiler for it. Each run of the host goes wrong in another way.
+
+use std::path::Path;
+use std::process::Command;
+
+fn cc() -> String {
+    std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into())
+}
+
+/// The C++ compiler that belongs to it.
+fn cxx() -> String {
+    std::env::var("CXX").unwrap_or_else(|_| match cc().as_str() {
+        c if c.ends_with("gcc") => format!("{}g++", c.trim_end_matches("gcc")),
+        c if c.ends_with("clang") => format!("{c}++"),
+        _ => "c++".into(),
+    })
+}
+
+fn windows() -> bool {
+    cfg!(windows) || cc().contains("mingw")
+}
+
+fn run(c: &mut Command) -> (i32, String, String) {
+    let o = c.output().unwrap();
+    let s = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n").trim_end().to_string();
+    (o.status.code().unwrap_or(-1), s(&o.stdout), s(&o.stderr))
+}
+
+fn dyno() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_dyno"))
+}
+
+/// Compiles the host against the library in `dir`. `None` if there is no such compiler.
+fn host(compiler: &str, dir: &Path, name: &str, more: &[&str]) -> Option<std::path::PathBuf> {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
+    let exe = dir.join(name).with_extension(if windows() { "exe" } else { "" });
+    let mut c = Command::new(compiler);
+    c.args(more).arg("-I").arg(dir).arg(here.join("host.c")).arg("-L").arg(dir).arg("-lpump").arg("-o").arg(&exe);
+    c.args(if windows() { &["-static", "-lwinmm"][..] } else { &["-lm", "-pthread"][..] });
+    let o = c.output().ok()?;
+    assert!(o.status.success(), "{compiler} doesn't take the host:\n{}", String::from_utf8_lossy(&o.stderr));
+    Some(exe)
+}
+
+fn start(exe: &Path, what: &str) -> (i32, String, String) {
+    let mut p = if let Ok(r) = std::env::var("RUN") { Command::new(r) } else { Command::new(exe) };
+    if std::env::var("RUN").is_ok() {
+        p.arg(exe);
+    }
+    run(p.arg(what))
+}
+
+const BEGIN: &str = "pump 100\nasked for 250: 1\npower now 100\nmissing 0.30 m\nlight 0\n";
+
+fn check(exe: &Path) {
+    let all = [
+        // what goes wrong, the exit code, what it prints after BEGIN, and on stderr
+        ("plain", Some(0), "pump 0\npump 0\nasked with the lid open: 0\nthird is 3\npump 0", ""),
+        ("early", Some(0), "pump 0\npump 0\nasked with the lid open: 0\nthird is 3\npump 0", ""),
+        ("after", Some(0), "pump 0\nasked after the end: 0", ""),
+        ("exit", Some(3), "pump 0\nlight 1", ""),
+        ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
+        ("crash", None, "pump 0\nlight 1", ""),
+        ("panic", Some(101), "pump 0\nlight 1", "index 7 is outside a list of 3"),
+        ("thread", Some(101), "pump 0\nlight 1", "pump_run: called from a second thread"),
+    ];
+    for (what, code, out, err) in all {
+        let (s, o, e) = start(exe, what);
+        let good = code.map_or(s != 0, |c| c == s) && o == format!("{BEGIN}{out}") && e.contains(err);
+        assert!(good, "{}: `{what}` ended with {s}\n{o}\n{e}", exe.display());
+    }
+    // without a reading the rule of the pump doesn't hold
+    let (s, o, _) = start(exe, "blind");
+    assert!(s == 0 && o.starts_with("pump 0\nasked for 250: 0\npower now 0\nno level\n"), "blind: {s}\n{o}");
+}
+
+#[test]
+fn library() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
+    let dir = std::env::temp_dir().join(format!("dyno-lib-{}", std::process::id()));
+    for (build, flags) in [("checked", &[][..]), ("release", &["--release"][..])] {
+        let dir = dir.join(build);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (s, _, e) = run(dyno().arg("lib").arg(here.join("pump.dy")).arg("-o").arg(dir.join("pump")).args(flags));
+        assert!(s == 0, "the library doesn't build\n{e}");
+        check(&host(&cc(), &dir, "host", &[]).expect("no C compiler"));
+        // the header has to be good for C++ too
+        match host(&cxx(), &dir, "hostpp", &["-x", "c++"]) {
+            Some(exe) => check(&exe),
+            None => println!("no {}, so the library was only tried from C", cxx()),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nothing_to_export() {
+    let dir = std::env::temp_dir().join(format!("dyno-nolib-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("plain.dy");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(&file).arg("-o").arg(dir.join("plain")));
+    assert!(s == 1 && e.contains("exports nothing"), "{s}\n{e}");
+    assert!(!dir.join("plain.h").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

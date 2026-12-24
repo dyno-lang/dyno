@@ -275,6 +275,9 @@ static void dy_begin(void) {
 #elif defined(_WIN32)
 static void dy_begin(void) { atexit(dy_at_exit); }
 #else
+#ifdef DY_LIB
+static struct sigaction dy_before[65]; // what the program around the library did with each signal
+#endif
 static void dy_killed(int s) {
 #ifndef DY_HOST_CLOCK
     if (!pthread_equal(pthread_self(), dy_main)) {
@@ -289,7 +292,11 @@ static void dy_killed(int s) {
 #endif
     dy_shut_down(true);
     if (s == SIGXCPU) _Exit(101);
+#ifdef DY_LIB
+    sigaction(s, &dy_before[s], NULL); // it may have its own way to end
+#else
     signal(s, SIG_DFL);
+#endif
     raise(s);
 }
 static void dy_begin(void) {
@@ -298,7 +305,13 @@ static void dy_begin(void) {
     sigaltstack(&st, NULL);
     struct sigaction a = {.sa_handler = dy_killed, .sa_flags = SA_ONSTACK | SA_NODEFER};
     int all[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGXCPU};
-    for (int i = 0; i < 9; i++) sigaction(all[i], &a, NULL);
+    for (int i = 0; i < 9; i++) {
+#ifdef DY_LIB
+        sigaction(all[i], NULL, &dy_before[all[i]]);
+        if (dy_before[all[i]].sa_handler == SIG_IGN) continue;
+#endif
+        sigaction(all[i], &a, NULL);
+    }
     atexit(dy_at_exit);
     dy_watch();
 }
@@ -950,3 +963,46 @@ static int dy_finish(void) {
     }
     return 0;
 }
+
+// ---- a library ----
+
+// `dyno lib` builds the program without a `main`. The first call from C starts
+// what `main` starts, and the thread it comes from is the only one that may call.
+#ifdef DY_LIB
+#if defined(_WIN32)
+static DWORD dy_caller;
+#define DY_CALLER() GetCurrentThreadId()
+#define DY_SAME(a, b) ((a) == (b))
+#elif !defined(DY_HOST_CLOCK)
+#include <pthread.h>
+static pthread_t dy_caller;
+#define DY_CALLER() pthread_self()
+#define DY_SAME(a, b) pthread_equal(a, b)
+#else
+static int dy_caller;
+#define DY_CALLER() 0
+#define DY_SAME(a, b) true
+#endif
+static bool dy_started;
+
+static void dy_enter(const char *name) {
+    if (!dy_started) {
+        dy_started = true;
+        dy_caller = DY_CALLER();
+        dy_begin();
+    }
+    DY_IF_NOT(DY_SAME(dy_caller, DY_CALLER())) dy_panic(name, "called from a second thread, and a library is called from one");
+#ifdef DY_MOTORS
+    DY_LOOK();
+#endif
+}
+
+void dyno_look(void) { dy_enter("dyno_look"); }
+
+void dyno_stop(void) {
+    if (!dy_started) return;
+    dy_enter("dyno_stop");
+    dy_shut_down(false);
+    fflush(stdout);
+}
+#endif

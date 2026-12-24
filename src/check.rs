@@ -601,6 +601,9 @@ impl Checker {
         if f.ext {
             self.check_extern(i, f)?;
         } else {
+            if f.role == Role::Export {
+                self.check_export(i, f)?;
+            }
             self.queue.push_back((i, f.clone()));
         }
         Ok(i)
@@ -710,6 +713,26 @@ impl Checker {
         }
         if !matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit) || (*one == Ty::Unit && r != Ty::Unit) {
             return err_hint("D054", f.span, format!("`{r}` can't come back from C"), hint);
+        }
+        Ok(())
+    }
+
+    /// What C code calls has to fit into C, and nothing it passes can be trusted.
+    fn check_export(&mut self, i: usize, f: &Func) -> Res<()> {
+        let hint = "numbers, measurements and `bool` can, and `T?` can go back";
+        for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
+            let t = self.insts[i].vars[v].ty.clone();
+            if let Ty::Range(n) = &t {
+                return err_hint("D054", p.span, format!("C can't promise that `{}` is inside `{n}`", p.name), format!("take the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
+            }
+            if p.mode != Mode::Borrow || !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) {
+                return err_hint("D054", p.span, format!("`{}` can't come from C", p.name), hint);
+            }
+        }
+        let r = self.insts[i].ret.clone();
+        let one = r.as_option().unwrap_or(&r);
+        if !matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit | Ty::Range(_)) || (*one == Ty::Unit && r != Ty::Unit) {
+            return err_hint("D054", f.span, format!("`{r}` can't go back to C"), hint);
         }
         Ok(())
     }

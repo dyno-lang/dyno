@@ -158,7 +158,7 @@ fn c_name(i: usize, f: &FnInst) -> String {
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> (String, String) {
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>) -> (String, String, String) {
     let mut g = Gen {
         ck,
         src,
@@ -235,6 +235,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
             .map(|(i, f)| format!("    {{{}, f{i}_test}},\n", c_text(&f.name)))
             .collect();
         write!(end, "static const dy_test tests[] = {{\n{}    {{0}}\n}};\nint main(void) {{ return dy_run_tests(tests, {}); }}\n", t.concat(), t.len()).unwrap();
+    } else if lib.is_some() {
+        for (i, f) in insts.iter().enumerate().filter(|(_, f)| f.role == Role::Export) {
+            let (line, body) = g.export(i, f, "");
+            let name = format!("{}_{}", c_word(lib.unwrap()), f.name);
+            write!(end, "{line} DY_SYMBOL({name});\n{line} {{\ndy_enter({});\n{body}}}\n", c_text(&name)).unwrap();
+        }
     } else if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| f.name == "main" && !f.test) {
         if let Some((_, e)) = f.ret.as_result() {
             let show = g.show(e, "&b", "r.u.v1.a0", false);
@@ -320,8 +326,26 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         }
         code.push_str("}\n");
     }
-    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1))
+    let mut header = String::new();
+    if let Some(name) = lib {
+        settings.push_str("#define DY_LIB\n");
+        header = g.header(name, !motors.is_empty());
+    }
+    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header)
 }
+
+/// The name of a library as the first part of the names of its functions.
+pub fn c_word(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if s.starts_with(|c: char| c.is_ascii_digit()) { format!("_{s}") } else { s }
+}
+
+/// Words that a C or C++ compiler won't take as the name of a value.
+const C_WORDS: &[&str] = &[
+    "auto", "case", "char", "class", "default", "delete", "do", "double", "extern", "float", "friend", "goto", "inline", "int",
+    "long", "namespace", "new", "operator", "private", "protected", "public", "register", "short", "signed", "sizeof", "static",
+    "switch", "template", "this", "throw", "try", "typedef", "union", "unsigned", "virtual", "void", "volatile", "out",
+];
 
 impl Gen<'_> {
     // ---- types ----
@@ -929,6 +953,101 @@ impl Gen<'_> {
         }
         let ps = if ps.is_empty() { "void".into() } else { ps.join(", ") };
         format!("static {} {}({ps})", self.cty(&f.ret), self.fnames[i])
+    }
+
+    /// How an exported function looks from C: its declaration, and a body that
+    /// calls the real one. The header gets the names from the program, with the
+    /// unit of every measurement, and the name of the library in front: a plain
+    /// `open` or `raise` would take the place of the one that C already has.
+    fn export(&mut self, i: usize, f: &FnInst, lib: &str) -> (String, String) {
+        let header = !lib.is_empty();
+        let unit = |g: &Gen, t: &Ty| if header { g.unit_note(t) } else { String::new() };
+        let mut ps = vec![];
+        let mut args = vec![];
+        for (k, (v, _)) in f.params.iter().enumerate() {
+            let var = &f.vars[*v];
+            let word = C_WORDS.contains(&var.name.as_str());
+            let name = if header { format!("{}{}", var.name, if word { "_" } else { "" }) } else { format!("a{k}") };
+            ps.push(format!("{} {name}{}", self.cty(&var.ty), unit(self, &var.ty)));
+            args.push(format!("a{k}"));
+        }
+        let call = format!("{}({})", self.fnames[i], args.join(", "));
+        let (ret, body) = if let Some(t) = f.ret.as_option() {
+            ps.push(format!("{} *out{}", self.cty(t), unit(self, t)));
+            ("bool".to_string(), format!("{} r = {call};\nif (r.tag == 0) *out = r.u.v0.a0;\nreturn r.tag == 0;\n", self.cty(&f.ret)))
+        } else if f.ret == Ty::Unit {
+            ("void".to_string(), format!("{call};\n"))
+        } else {
+            (format!("{}{}", self.cty(&f.ret), unit(self, &f.ret)), format!("return {call};\n"))
+        };
+        let name = if header { format!("{lib}_{}", f.name) } else { format!("e_{}", f.name) };
+        (format!("{ret} {name}({})", if ps.is_empty() { "void".into() } else { ps.join(", ") }), body)
+    }
+
+    /// A measurement is a plain number in C, so the header says in which unit.
+    fn unit_note(&self, t: &Ty) -> String {
+        match t {
+            Ty::Qty(d) => format!(" /* {} */", d.name()),
+            Ty::Range(n) => self.unit_note(&self.ck.ranges[&**n].base),
+            _ => String::new(),
+        }
+    }
+
+    /// The header of a library: what C can call, and what it has to bring.
+    fn header(&mut self, lib: &str, motors: bool) -> String {
+        let insts = std::mem::take(&mut self.ck.insts);
+        let guard = c_word(lib).to_ascii_uppercase();
+        let file = &self.src.files[0];
+        let from = std::path::Path::new(&file.0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+        let mut h = format!("// Made by `dyno lib {from}`. Change {from}, not this file.\n//\n// Call the library from one thread.");
+        if motors {
+            h.push_str(" While a motor is on, call it at least every\n// 50 ms: `dyno_look()` if there is nothing else to ask. The rules of the motors\n// are looked at with every call. If no call comes for a tenth of a second, or the\n// process crashes or ends, every motor gets its `off` value. A process that\n// stopped calling is ended.");
+        }
+        write!(h, "\n#ifndef DYNO_{guard}_H\n#define DYNO_{guard}_H\n#include <stdbool.h>\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n").unwrap();
+        for (i, f) in insts.iter().enumerate().filter(|(_, f)| f.role == Role::Export) {
+            // the comment above the function, and the line it was declared with
+            let func = &self.ck.funcs[&f.name];
+            let text = &self.src.files[func.span.file as usize].1;
+            let at = func.span.lo as usize;
+            let start = text[..at].rfind('\n').map_or(0, |p| p + 1);
+            let mut notes: Vec<&str> = text[..start].lines().rev().take_while(|l| l.trim_start().starts_with("//")).collect();
+            notes.reverse();
+            let sig = text[start..].split('{').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+            h.push('\n');
+            for n in notes {
+                writeln!(h, "// {}", n.trim_start().trim_start_matches('/').trim()).unwrap();
+            }
+            writeln!(h, "// {sig}\n{};", self.export(i, f, &c_word(lib)).0).unwrap();
+        }
+        h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n");
+        // every motor, sensor and other function that the program takes from C
+        let mut theirs = String::new();
+        for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Plain | Role::Motor(..) | Role::Sensor(_))) {
+            let name = f.name.split('\'').next().unwrap();
+            if f.name != name && !f.name.ends_with("'run") {
+                continue;
+            }
+            let mut ps = vec![];
+            for (v, _) in &f.params {
+                let var = &f.vars[*v];
+                ps.push(format!("{} {}{}{}", self.cty(&var.ty), var.name, if C_WORDS.contains(&var.name.as_str()) { "_" } else { "" }, self.unit_note(&var.ty)));
+            }
+            let ret = if let Some(t) = f.ret.as_option() {
+                ps.push(format!("{} *out{}", self.cty(t), self.unit_note(t)));
+                "bool".to_string()
+            } else if f.ret == Ty::Unit || matches!(f.role, Role::Motor(..)) {
+                "void".to_string()
+            } else {
+                format!("{}{}", self.cty(&f.ret), self.unit_note(&f.ret))
+            };
+            writeln!(theirs, "{ret} {name}({});", if ps.is_empty() { "void".into() } else { ps.join(", ") }).unwrap();
+        }
+        if !theirs.is_empty() {
+            write!(h, "\n// The library calls these. Write them in your program.\n{theirs}").unwrap();
+        }
+        h.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif\n");
+        self.ck.insts = insts;
+        h
     }
 
     /// The C declaration of an `extern fn`, and a body that calls it. `T?` comes

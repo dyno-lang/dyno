@@ -1,0 +1,35 @@
+// The library that tests/lib.rs builds, and tests/lib/host.c calls.
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn level() -> cm? fresh 50ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || lid_closed()
+    when power == 0 || level() < 30cm
+    off 0
+
+motor fn set_light(on: bool) when true off true on crash
+
+// Runs the pump, with no more power than it can take.
+export fn run(power: int) -> bool {
+    set_pump(Power.clamp(power))
+}
+
+export fn light(on: bool) {
+    set_light(on)
+}
+
+export fn missing(target: cm) -> cm? {
+    let now = level() else { return none }
+    some(target - now)
+}
+
+export fn power_now() -> Power {
+    sent(set_pump)
+}
+
+export fn third(list: int) -> int {
+    let v = [1, 2, 3]
+    v[list]
+}

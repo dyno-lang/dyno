@@ -25,19 +25,21 @@ dyno 0.1.0
   dyno test file.dy           run the tests in a file
   dyno check file.dy          look for mistakes without building
   dyno emit file.dy           print the C code
+  dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
 `extern fn`.
 
 options
-  -o name      name of the program that `build` writes
+  -o name      name of the program that `build` writes, or of the library
   --release    optimise, and stop checking whole numbers for overflow
   --native     use every instruction this computer has
   --sanitize   build with the address and undefined behaviour sanitizers
   --host-clock take the time from `double dyno_now(void)` and
                `void dyno_sleep(double seconds)` in the linked C code
   --tests      let `emit` print the test program
+  --lib        let `emit` print the library
   --json       print mistakes as JSON, one per line
 ";
 
@@ -76,7 +78,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -94,7 +96,7 @@ fn main() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "emit", "lib"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
     JSON.set(flags.contains("--json")).unwrap();
@@ -138,12 +140,30 @@ fn main() {
     if cmd == "check" {
         return;
     }
+    let as_lib = cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
+    // `-o out/arm` writes out/arm.h and out/libarm.a
+    let lib_at = PathBuf::from(output.clone().unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned()));
+    let lib_name = lib_at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    if as_lib {
+        let mut exported = program.funcs.iter().filter(|f| f.role == ast::Role::Export).peekable();
+        if exported.peek().is_none() {
+            fail(&format!("{file} exports nothing. Write `export fn` before the functions that C may call"));
+        }
+        // every library has these four
+        let taken = ["dyno_look", "dyno_stop", "dyno_now", "dyno_sleep"];
+        if let Some(f) = exported.find(|f| taken.contains(&format!("{}_{}", gen::c_word(&lib_name), f.name).as_str())) {
+            fail(&format!("`{}` would get a name that every library has. Give this one another name with `-o`", f.name));
+        }
+    }
+    if cmd == "lib" && !linked.is_empty() {
+        fail("`dyno lib` takes the program alone. Its C code is linked where the library is used");
+    }
     if testing && program.tests.is_empty() {
         println!("{file} has no tests");
         return;
     }
     let release = flags.contains("--release");
-    let (settings, body) = gen::generate(&mut ck, &src, testing, release);
+    let (settings, body, header) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()));
     let settings = format!("{settings}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
@@ -164,6 +184,54 @@ fn main() {
     };
     let mut k = Command::new(&cc);
     k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
+    if cmd == "lib" {
+        let clean = |code: i32| -> ! {
+            let _ = std::fs::remove_dir_all(&dir);
+            exit(code)
+        };
+        let object = dir.join(format!("{lib_name}.o"));
+        let archive = lib_at.with_file_name(format!("lib{lib_name}.a"));
+        if flags.contains("--sanitize") {
+            k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
+        }
+        if !windows {
+            k.arg("-fPIC"); // so that it can also go into a shared library
+        }
+        match k.args(["-pthread", "-c"]).arg(&c).arg("-o").arg(&object).output() {
+            Err(e) => {
+                eprintln!("can't run the C compiler `{cc}`: {e}");
+                clean(2)
+            }
+            Ok(r) if !r.status.success() => {
+                eprintln!("the C compiler rejected the generated code. This is a bug in dyno:\n{}", String::from_utf8_lossy(&r.stderr));
+                clean(3)
+            }
+            _ => {}
+        }
+        // `x86_64-w64-mingw32-gcc` comes with `x86_64-w64-mingw32-ar`
+        let ar = std::env::var("AR").unwrap_or_else(|_| match cc.strip_suffix("gcc") {
+            Some(tools) if tools.ends_with('-') => format!("{tools}ar"),
+            _ => "ar".into(),
+        });
+        let _ = std::fs::remove_file(&archive);
+        match Command::new(&ar).arg("rcs").arg(&archive).arg(&object).output() {
+            Err(e) => {
+                eprintln!("can't run `{ar}` to make the library: {e}");
+                clean(2)
+            }
+            Ok(r) if !r.status.success() => {
+                eprintln!("can't write {}:\n{}", archive.display(), String::from_utf8_lossy(&r.stderr));
+                clean(2)
+            }
+            _ => {}
+        }
+        let h = lib_at.with_file_name(format!("{lib_name}.h"));
+        if let Err(e) = std::fs::write(&h, header) {
+            eprintln!("can't write {}: {e}", h.display());
+            clean(2)
+        }
+        clean(0)
+    }
     if flags.contains("--native") {
         k.arg(if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=native" });
     }

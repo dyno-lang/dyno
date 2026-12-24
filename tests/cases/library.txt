@@ -1,0 +1,49 @@
+=== export: a program can call it too
+export fn double(x: int) -> int { x * 2 }
+export fn far(d: m) -> bool { d > 2m }
+fn main() {
+    print(double(4))
+    print(far(250cm))
+}
+--- out
+8
+true
+=== export: a test can call it
+export fn double(x: int) -> int { x * 2 }
+test "twice" { assert double(4) == 8 }
+--- tests
+=== export: C can't promise a range
+type Power = 0..=100
+export fn run(p: Power) {}
+--- error D054 take the plain type, and use `Power.clamp(...)`
+=== export: a list can't come from C
+export fn sum(v: [int]) -> int { 0 }
+--- error D054 can't come from C
+=== export: text can't go back
+export fn name() -> str { "a" }
+--- error D054 can't go back to C
+=== export: a value that fails can't go back
+enum Bad { Low }
+export fn level() -> int ! Bad { fail Bad.Low }
+--- error D054 can't go back to C
+=== export: nothing to change in C
+export fn bump(mut x: int) { x += 1 }
+--- error D054 can't come from C
+=== export: a plain name
+struct Arm { x: int }
+export fn Arm.get(self) -> int { self.x }
+--- error D003 a function for C has a plain name
+=== export: a missing reading can go back
+sensor fn hw_distance() -> m? fresh 40ms
+export fn left(target: m) -> m? {
+    let d = hw_distance() else { return none }
+    some(target - d)
+}
+test "both" {
+    given hw_distance() = 2m
+    assert (left(5m) else 0m) == 3m
+    given hw_distance() = none
+    sleep(50ms)
+    assert left(5m) == none
+}
+--- tests

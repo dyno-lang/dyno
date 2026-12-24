@@ -233,6 +233,15 @@ impl<'a> Parser<'a> {
                     let f = self.func(true)?;
                     out.funcs.push(f);
                 }
+                "export" if self.is_pair("export", "fn") => {
+                    self.bump();
+                    let mut f = self.func(false)?;
+                    if f.name.contains('.') || !f.generics.is_empty() {
+                        return err("D003", f.span, "a function for C has a plain name");
+                    }
+                    f.role = Role::Export;
+                    out.funcs.push(f);
+                }
                 "motor" if self.is_pair("motor", "fn") => self.motor(&mut out.funcs)?,
                 "sensor" if self.is_pair("sensor", "fn") => self.sensor(&mut out.funcs)?,
                 "fn" => {
