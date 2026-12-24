@@ -10,7 +10,7 @@ sensor fn inlet_level() -> cm? fresh 500ms
 sensor fn tank_level() -> cm? fresh 500ms
 
 motor fn set_pump(power: Power)
-    when power == 0 || (lid_closed() && (inlet_level() else 0cm) > 5cm)
+    when power == 0 || (lid_closed() && inlet_level() > 5cm)
     off 0
 
 enum Fill {

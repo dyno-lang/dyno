@@ -52,7 +52,7 @@ sensor fn lid_closed() -> bool
 sensor fn water_level() -> cm? fresh 500ms
 
 motor fn set_pump(power: Power)
-    when power == 0 || (lid_closed() && (water_level() else 0cm) > 5cm)
+    when power == 0 || (lid_closed() && water_level() > 5cm)
     off 0
 ```
 

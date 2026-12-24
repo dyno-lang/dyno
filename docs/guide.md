@@ -63,7 +63,7 @@ sensor fn lid_closed() -> bool
 sensor fn water_level() -> cm? fresh 500ms
 
 motor fn set_pump(power: Power)
-    when power == 0 || (lid_closed() && (water_level() else 0cm) > 5cm)
+    when power == 0 || (lid_closed() && water_level() > 5cm)
     off 0
 ```
 
@@ -74,8 +74,9 @@ motor fn set_pump(power: Power)
   milliseconds as long as the motor is on, whatever the program is doing, so the
   motor stops by itself when the lid opens. Allow the values that are always safe, such as 0 or
   moving away, as `power == 0 ||` does here.
-- In a rule, give a missed reading the value that stops the motor:
-  `(water_level() else 0cm) > 5cm`, but `(heat() else 1000K) < 520K`.
+- In a rule, a reading that is missing means no: `water_level() > 5cm` doesn't
+  hold while there is none. Write `else` only where a missing reading is fine:
+  `(water_level() else 100cm) > 5cm`.
 - `off` is the safe value. The motor also gets it when the program ends, fails or
   crashes, in the order in which the motors are declared. Write a plain value
   such as `0` or `0m/s`, nothing that has to be worked out.
@@ -96,8 +97,8 @@ all of them have to hold:
 ```
 motor fn hoist(v: Speed)
     when v == 0m/s || door_closed()                 // never with the door open
-    when v <= 0m/s || (height() else 3m) < 3m       // never up past the top
-    when v >= 0m/s || (height() else 0m) > 0m       // never down past the floor
+    when v <= 0m/s || height() < 3m                 // never up past the top
+    when v >= 0m/s || height() > 0m                 // never down past the floor
     off 0m/s
 ```
 
@@ -327,11 +328,24 @@ test "the pump stops when the lid opens" {
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
+- `program_ends()` and `program_crashes()` give every motor what it gets at that
+  moment, so a test can look at the `off` values with `sent`.
 
 Write a test for every "never" and every limit of the task: bring the robot into
 the bad situation with `given`, and assert what the motors got. Try each rule in
 every direction the motor can go. A rule that is wrong passes a test that only
 looks at one of them.
+
+After the tests, `dyno test` lists the rules that never stopped their motor in
+any of them:
+
+```
+no test made these rules stop their motor:
+  arm.dy:11  when v == 0deg/s || !person_in_zone()
+```
+
+That happens when the program looks at the same thing first and never asks the
+motor. Ask the motor itself in the test: `assert !drive(10deg/s)`.
 
 ## A whole program
 
@@ -345,7 +359,7 @@ sensor fn inlet_level() -> cm? fresh 500ms
 sensor fn tank_level() -> cm? fresh 500ms
 
 motor fn set_pump(power: Power)
-    when power == 0 || (lid_closed() && (inlet_level() else 0cm) > 5cm)
+    when power == 0 || (lid_closed() && inlet_level() > 5cm)
     off 0
 
 enum Fill {
