@@ -309,3 +309,40 @@ enum E { Bad }
 fn main() ! E { print("fine") }
 --- out
 fine
+=== a function that never stops calling itself
+fn more(n: int) -> int {
+    if n < 0 { return 0 }
+    more(n + 1) + more(n + 2)
+}
+fn main() {
+    print("start")
+    print(more(1))
+}
+--- panic `more` called itself too deeply, the stack is full
+start
+=== two that never stop calling each other
+struct P { n: int }
+fn P.up(self, k: int) -> int { self.down(k + 1) + 1 }
+fn P.down(self, k: int) -> int { self.up(k + 1) + self.up(k + 2) }
+fn main() {
+    let p = P { n: 1 }
+    print(p.up(1))
+}
+--- panic called itself too deeply
+=== deep is fine when it ends
+fn sum(n: int) -> int {
+    if n == 0 { return 0 }
+    n + sum(n - 1)
+}
+fn main() { print(sum(10000)) }
+--- out
+50005000
+=== a test that calls itself without end fails, and the next one runs
+fn more(n: int) -> int {
+    if n < 0 { return 0 }
+    more(n + 1) + more(n + 2)
+}
+test "deep" { assert more(1) == 0 }
+test "after it" { assert 1 + 1 == 2 }
+--- fails `more` called itself too deeply
+

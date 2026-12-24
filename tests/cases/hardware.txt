@@ -836,4 +836,18 @@ ok    quiet
 ok    each side
 
 2 passed, 0 failed
+=== motor: off before a program that calls itself without end is over
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn more(n: int) -> int {
+    if n < 0 { return 0 }
+    more(n + 1) + more(n + 2)
+}
+fn main() {
+    hw_power(7)
+    print(more(1))
+}
+--- panic called itself too deeply
+power 7
+power 0
 

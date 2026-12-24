@@ -342,6 +342,53 @@ static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
     dy_stop();
 }
 
+#ifdef DY_RECURSES
+// A function that calls itself first looks at how much of the stack is left, so
+// one that never stops ends with a message and not with a crash.
+#if defined(_WIN32)
+static char *dy_stack_low(void) {
+    MEMORY_BASIC_INFORMATION m;
+    return VirtualQuery(__builtin_frame_address(0), &m, sizeof m) ? (char *)m.AllocationBase : NULL;
+}
+#elif defined(__APPLE__)
+#include <pthread.h>
+static char *dy_stack_low(void) {
+    pthread_t t = pthread_self();
+    return (char *)pthread_get_stackaddr_np(t) - pthread_get_stacksize_np(t);
+}
+#elif defined(__linux__)
+#include <pthread.h>
+static char *dy_stack_low(void) {
+    pthread_attr_t a;
+    void *low = NULL;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &a)) return NULL;
+    if (pthread_attr_getstack(&a, &low, &size)) low = NULL;
+    pthread_attr_destroy(&a);
+    return low;
+}
+#else
+static char *dy_stack_low(void) { return NULL; } // not known here, so nothing is looked at
+#endif
+DY_LOCAL char *dy_deep_at = (char *)UINTPTR_MAX; // nobody has asked yet
+// Asks again every time: a library may be called from another thread than before.
+static __attribute__((noinline, cold)) void dy_deep(const char *loc, const char *msg) {
+    char *low = dy_stack_low();
+    dy_deep_at = low ? low + (256 << 10) : NULL; // room for the message, and for turning the motors off
+    if (low && (char *)__builtin_frame_address(0) < dy_deep_at) dy_panic(loc, msg);
+}
+// Where the stack is now. Asking for the frame would make every call set one up,
+// also the ones that return at once.
+#if defined(__aarch64__)
+#define DY_SP(p) __asm__("mov %0, sp" : "=r"(p))
+#elif defined(__x86_64__)
+#define DY_SP(p) __asm__("mov %%rsp, %0" : "=r"(p))
+#else
+#define DY_SP(p) (p = (char *)__builtin_frame_address(0))
+#endif
+#define DY_DEEP(loc, msg) do { char *sp_; DY_SP(sp_); if (__builtin_expect(sp_ < dy_deep_at, 0)) dy_deep(loc, msg); } while (0)
+#endif
+
 // ---- memory ----
 
 #ifndef __has_feature

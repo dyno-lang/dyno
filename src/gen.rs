@@ -59,6 +59,9 @@ pub struct Gen<'a> {
     release: bool,
     /// Variables that a call changes, so their address is needed.
     lent: HashSet<usize>,
+    /// For a function that can call itself: its body, the statement in front
+    /// of which it looks at the stack, and the line that does.
+    deep: Option<(*const HB, usize, String)>,
     /// What is known about whole numbers that never change after they are set.
     known: HashMap<usize, (i128, i128)>,
     /// The fields a function uses of a parameter, if it doesn't use all.
@@ -184,6 +187,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         loops: 0,
         release,
         lent: HashSet::new(),
+        deep: None,
         known: HashMap::new(),
         touched: HashMap::new(),
         motors: false,
@@ -218,6 +222,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     }
     let mut protos = String::new();
     let mut code = String::new();
+    let mut deep = false;
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
         if f.ext {
@@ -227,10 +232,36 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             continue;
         }
         writeln!(protos, "{sig};").unwrap();
-        if g.motors && g.ck.reach(i).contains(&i) {
-            ln!(g, "DY_LOOK();"); // calling itself is a loop, too
+        if g.ck.reach(i).contains(&i) {
+            // One that never stops calling itself ends with a message, not with a crash.
+            // It looks at the stack before the first statement that can lead back to
+            // it, so a call that returns before that costs nothing.
+            let back = |e: &TE| matches!(e.kind, E::Call(to, _) if to == i || g.ck.reach(to).contains(&i));
+            let mut first = None;
+            for (k, part) in f.body.stmts.iter().map(|s| HB { stmts: vec![s.clone()], tail: None }).chain(f.body.tail.iter().map(|t| HB { stmts: vec![], tail: Some(t.clone()) })).enumerate() {
+                let mut found = None;
+                visit(&part, &mut |e| {
+                    if found.is_none() && back(e) {
+                        found = Some(e.span);
+                    }
+                    found.is_none()
+                });
+                if let Some(span) = found {
+                    first = Some((k, g.loc(span)));
+                    break;
+                }
+            }
+            let (k, at) = first.unwrap_or((0, c_text(&f.name)));
+            g.deep = Some((&f.body, k, format!("DY_DEEP({at}, {});", c_text(&format!("`{}` called itself too deeply, the stack is full", f.name)))));
+            deep = true;
+            if g.motors {
+                ln!(g, "DY_LOOK();"); // calling itself is a loop, too
+            }
         }
         g.func(f);
+        if let Some((_, _, line)) = g.deep.take() {
+            g.out.insert_str(0, &format!("{line}\n")); // its place was not found, so it looks first
+        }
         writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
     }
     let mut end = String::new();
@@ -320,6 +351,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     }
     if g.loops > 0 {
         settings.push_str("#define DY_PARALLEL\n");
+    }
+    if deep {
+        settings.push_str("#define DY_RECURSES\n");
     }
     if !motors.is_empty() {
         settings.push_str("#define DY_MOTORS\n");
@@ -1394,10 +1428,22 @@ impl Gen<'_> {
 
     fn block(&mut self, b: &HB, dest: Option<&str>) {
         self.push(Kind::Plain);
-        for s in &b.stmts {
+        let look = match &self.deep {
+            Some((body, k, _)) if std::ptr::eq(*body, b) => Some(*k),
+            _ => None,
+        };
+        for (k, s) in b.stmts.iter().enumerate() {
+            if look == Some(k) {
+                let line = self.deep.take().unwrap().2;
+                ln!(self, "{line}");
+            }
             self.stmt(s);
         }
         if let Some(t) = &b.tail {
+            if look == Some(b.stmts.len()) {
+                let line = self.deep.take().unwrap().2;
+                ln!(self, "{line}");
+            }
             match dest {
                 Some(d) if t.ty != Ty::Never => {
                     let c = self.own(t);
