@@ -113,7 +113,7 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     let src = dir.join(format!("{name}.c"));
     std::fs::write(&src, c).unwrap();
     let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
-    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).args(objects).args(["-lm", "-pthread"]).arg("-o").arg(dir.join(name)));
+    let (s, _, e) = run(Command::new("cc").args(flags).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(objects).args(["-lm", "-pthread"]).arg("-o").arg(dir.join(name)));
     assert!(s == 0, "linking failed\n{e}");
 }
 
@@ -125,7 +125,7 @@ fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
             "out" => s == 0 && o == c.want,
             "tests" => s == 0,
             "fails" | "exit" => s == 1 && e.contains(arg),
-            "panic" => s == 101 && e.contains(arg),
+            "panic" => s == 101 && e.contains(arg) && (c.want.is_empty() || o == c.want),
             k => panic!("{}: unknown ending `{k}`", c.name),
         };
         if !good {

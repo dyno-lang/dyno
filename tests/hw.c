@@ -1,0 +1,20 @@
+// A motor and a few sensors for the cases in tests/cases/hardware.txt.
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+static int asked;
+static double at(void) {
+    static double start;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    double now = (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    if (start == 0) start = now;
+    return now - start;
+}
+void hw_speed(double v) { printf("speed %g\n", v); }
+void hw_power(int64_t v) { printf("power %lld\n", (long long)v); }
+void hw_brake(bool v) { printf("brake %d\n", v); }
+bool hw_lid(void) { return at() < 0.05; }   // closed for the first 50 ms
+bool hw_never(void) { return false; }
+bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; } // one reading, then none

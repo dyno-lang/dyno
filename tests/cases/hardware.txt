@@ -34,3 +34,160 @@ fn main() {
 }
 --- out
 1
+
+=== motor: stops when the program ends
+type Speed = -1m/s..=1m/s
+motor fn hw_speed(v: Speed) when true off 0m/s
+fn main() { hw_speed(0.5m/s) }
+--- out
+speed 0.5
+speed 0
+=== motor: stops when the program crashes
+type Speed = -1m/s..=1m/s
+motor fn hw_speed(v: Speed) when true off 0m/s
+fn main() {
+    let xs = [1, 2]
+    hw_speed(1m/s)
+    for i in 0..3 { print(xs[i]) }
+}
+--- panic index
+speed 1
+1
+2
+speed 0
+=== motor: stops when the program fails
+type Power = 0..=100
+motor fn hw_power(p: Power)
+    when true
+    off 0
+fn go() -> int ! str {
+    hw_power(40)
+    fail "no"
+}
+fn main() -> int ! str { go()? }
+--- exit no
+=== motor: one that wasn't used is left alone
+type Power = 0..=100
+type Speed = -1m/s..=1m/s
+motor fn hw_power(p: Power) when true off 0
+motor fn hw_speed(v: Speed) when true off 0m/s
+fn main() {
+    if hw_never() { hw_speed(1m/s) }
+    hw_power(3)
+}
+extern fn hw_never() -> bool
+--- out
+power 3
+power 0
+=== motor: off goes in the order of the file
+type Power = 0..=100
+motor fn hw_brake(on: bool) off true when true
+motor fn hw_power(p: Power) off 0 when true
+fn main() {
+    hw_power(3)
+    hw_brake(false)
+}
+--- out
+power 3
+brake 0
+brake 1
+power 0
+=== motor: a rule that doesn't hold
+type Power = 0..=100
+motor fn hw_power(p: Power) when hw_never() off 0
+sensor fn hw_never() -> bool
+fn main() { print(hw_power(50)) }
+--- out
+power 0
+false
+=== motor: a rule can look at the value
+type Speed = -1m/s..=1m/s
+sensor fn hw_never() -> bool
+motor fn hw_speed(v: Speed) when v <= 0m/s || hw_never() off 0m/s
+fn main() { print("{hw_speed(1m/s)} {hw_speed(-1m/s)}") }
+--- out
+speed 0
+speed -1
+false true
+speed 0
+=== motor: the rule holds while the program waits
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+fn main() {
+    print(hw_power(7))
+    let start = now()
+    sleep(120ms)
+    print(now() - start >= 120ms && now() - start < 200ms)
+}
+--- out
+power 7
+true
+power 0
+true
+power 0
+=== motor: no limits
+motor fn hw_speed(v: m/s) when true off 0m/s
+fn main() { hw_speed(1m/s) }
+--- error D055 v: Limit
+=== motor: no rule
+type Power = 0..=100
+motor fn hw_power(p: Power) off 0
+fn main() { hw_power(1) }
+--- error D056 when may `hw_power` run?
+=== motor: no safe value
+type Power = 0..=100
+motor fn hw_power(p: Power) when true
+fn main() { hw_power(1) }
+--- error D057 for example `off 0`
+=== motor: the safe value has to be allowed
+type Power = 10..=100
+motor fn hw_power(p: Power) when true off 0
+fn main() { hw_power(20) }
+--- error D020 0 is outside `Power`
+=== motor: a value that isn't limited
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn go(n: int) { hw_power(n) }
+fn main() { go(3) }
+--- error D021 Power.clamp
+=== motor: the rule is a yes or no
+type Power = 0..=100
+motor fn hw_power(p: Power) when 3 off 0
+fn main() { hw_power(1) }
+--- error D010 bool
+=== motor: two values
+motor fn hw_power(p: int, q: int) when true off 0
+fn main() {}
+--- error D003 a motor takes one value
+=== sensor: a reading gets old
+sensor fn hw_distance() -> m? fresh 40ms
+fn main() {
+    print(hw_distance())
+    sleep(5ms)
+    print(hw_distance())
+    sleep(60ms)
+    print(hw_distance())
+}
+--- out
+some(1 m)
+some(1 m)
+none
+=== sensor: how long is it good for
+sensor fn hw_distance() -> m?
+fn main() { print(hw_distance()) }
+--- error D058 fresh 200ms
+=== sensor: a time, not a number
+sensor fn hw_distance() -> m? fresh 3
+fn main() { print(hw_distance()) }
+--- error D011
+=== motor and sensor can still be names
+fn main() {
+    let motor = 1
+    let sensor = 2
+    let off = 3
+    let fresh = 4
+    print(motor + sensor + off + fresh)
+}
+--- out
+10

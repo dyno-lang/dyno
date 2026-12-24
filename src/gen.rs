@@ -1,6 +1,6 @@
 //! Turns the checked program into C.
 
-use crate::ast::Mode;
+use crate::ast::{Mode, Role};
 use crate::check::{is_place, Checker, Const};
 use crate::diag::{Sources, Span};
 use crate::hir::*;
@@ -131,7 +131,7 @@ fn constant(e: &TE) -> bool {
 }
 
 fn c_name(i: usize, f: &FnInst) -> String {
-    format!("f{i}_{}", if f.test { "test".into() } else { f.name.replace('.', "_") })
+    format!("f{i}_{}", if f.test { "test".into() } else { f.name.replace('.', "_").replace('\'', "__") })
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
@@ -158,6 +158,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         touched: HashMap::new(),
     };
     let insts = std::mem::take(&mut g.ck.insts);
+    let insts_names: Vec<String> = insts.iter().map(|f| if f.test { String::new() } else { f.name.clone() }).collect();
     g.fnames = insts.iter().enumerate().map(|(i, f)| c_name(i, f)).collect();
     g.find_touched(&insts);
     let mut protos = String::new();
@@ -165,7 +166,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
         if f.ext {
-            let (proto, body) = g.outside(f);
+            let (proto, body) = g.outside(i, f);
             writeln!(protos, "{proto}\n{sig};").unwrap();
             writeln!(code, "{sig} {{\n{body}\n}}\n").unwrap();
             continue;
@@ -188,19 +189,42 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
             let show = g.show(e, "&b", "r.u.v1.a0", false);
             write!(
                 end,
-                "int main(void) {{\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
+                "int main(void) {{\n    dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down();\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
                 g.cty(&f.ret)
             )
             .unwrap();
         } else {
-            write!(end, "int main(void) {{\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
+            write!(end, "int main(void) {{\n    dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
         }
     }
     let helpers = g.helpers();
     let types = g.types();
     g.ck.insts = insts;
-    let parallel = if g.loops > 0 { "#define DY_PARALLEL\n" } else { "" };
-    (parallel, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1))
+    // what the runtime does with all motors at once
+    let motors: Vec<&str> = insts_names.iter().filter_map(|n| n.strip_suffix("'run")).collect();
+    let of = |n: &str, part: &str| g.fnames[insts_names.iter().position(|x| *x == format!("{n}'{part}")).unwrap()].clone();
+    if !motors.is_empty() {
+        code.push_str("static void dy_motors_off(void) {\n");
+        for n in &motors {
+            writeln!(code, "if (m_{n}.used) {}();", of(n, "off")).unwrap();
+        }
+        code.push_str("}\nstatic bool dy_motors_on(void) {\nreturn false");
+        for n in &motors {
+            write!(code, " || m_{n}.on").unwrap();
+        }
+        code.push_str(";\n}\nstatic void dy_motors_check(void) {\n");
+        for n in &motors {
+            writeln!(code, "if (m_{n}.on) {}(m_{n}.last);", of(n, "watch")).unwrap();
+        }
+        code.push_str("}\n");
+    }
+    let settings = match (g.loops > 0, motors.is_empty()) {
+        (false, true) => "",
+        (true, true) => "#define DY_PARALLEL\n",
+        (false, false) => "#define DY_MOTORS\n",
+        (true, false) => "#define DY_PARALLEL\n#define DY_MOTORS\n",
+    };
+    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1))
 }
 
 impl Gen<'_> {
@@ -813,14 +837,14 @@ impl Gen<'_> {
 
     /// The C declaration of an `extern fn`, and a body that calls it. `T?` comes
     /// back as `bool name(..., T *out)`.
-    fn outside(&mut self, f: &FnInst) -> (String, String) {
+    fn outside(&mut self, i: usize, f: &FnInst) -> (String, String) {
         let mut tys = vec![];
         let mut args = vec![];
         for (v, _) in &f.params {
             tys.push(self.cty(&f.vars[*v].ty));
             args.push(format!("v{v}_{}", f.vars[*v].name));
         }
-        let name = &f.name;
+        let name = f.name.split('\'').next().unwrap();
         let (ret, body) = if let Some(t) = f.ret.as_option() {
             tys.push(format!("{} *", self.cty(t)));
             args.push("&r.u.v0.a0".into());
@@ -831,7 +855,24 @@ impl Gen<'_> {
             (self.cty(&f.ret), format!("return x_{name}({});", args.join(", ")))
         };
         let tys = if tys.is_empty() { "void".into() } else { tys.join(", ") };
-        (format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});"), body)
+        let mut proto = format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});");
+        let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
+        let body = match f.role {
+            Role::Motor(..) => {
+                write!(proto, "\nstatic struct {{ bool used, on; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
+                format!("m_{name}.used = m_{name}.on = true;\nm_{name}.last = {};\n{body}", args[0])
+            }
+            Role::Stop => format!("m_{name}.on = false;\n{body}"),
+            Role::Sensor(true) => {
+                let t = self.cty(&f.ret);
+                write!(proto, "\nstatic struct {{ bool any; double at; {t} last; }} s_{name};").unwrap();
+                let limit = at(self, "fresh");
+                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_now() - s_{name}.at <= {limit}()) return s_{name}.last;\nr.tag = 1;\nreturn r;", args.join(", "))
+            }
+            _ => body,
+        };
+        let _ = i;
+        (proto, body)
     }
 
     fn func(&mut self, f: &FnInst) {

@@ -130,6 +130,12 @@ fn root(e: &TE) -> Option<(usize, Vec<Step>)> {
     }
 }
 
+/// A number of turns has to say how large a turn is.
+fn turn_hint(found: Dim, want: Dim) -> Option<String> {
+    (found.turns_into(want) && found.0[5] == 0)
+        .then(|| "this has no angle in it. Multiply by `1rev` if it counts whole turns, or by `1rad`".into())
+}
+
 pub fn fold(e: &TE) -> Option<Const> {
     use Const::*;
     Some(match &e.kind {
@@ -526,7 +532,7 @@ impl Checker {
         }
         let ret = self.ty(&f.ret, &sub)?;
         let i = self.insts.len();
-        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test, ext: f.ext });
+        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test, ext: f.ext, role: f.role });
         self.hang.push(Hang::default());
         if !test {
             self.index.insert(key, i);
@@ -541,6 +547,30 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
+        let name = f.name.split('\'').next().unwrap();
+        if let Role::Motor(off, when) = f.role {
+            let (p, t) = (&f.params[0], self.insts[i].vars[0].ty.clone());
+            let unit = if let Ty::Qty(d) = &t { d.name() } else { String::new() };
+            if t.is_num() {
+                self.errors.push(*diag_hint("D055", p.span, format!("how far may `{}` go?", p.name), format!("give it a range type: `type Limit = 0{unit}..=10{unit}`, and then `{}: Limit`", p.name)));
+            }
+            if !when {
+                self.errors.push(*diag_hint("D056", f.span, format!("when may `{name}` run?"), "add `when` and what has to be true, for example `when lid_closed()`. Write `when true` if there is no such rule"));
+            }
+            if !off {
+                let zero = if t == Ty::Bool { "false".into() } else { format!("0{unit}") };
+                self.errors.push(*diag_hint("D057", f.span, format!("what should `{name}` do when the program ends or crashes?"), format!("add `off` and the safe value, for example `off {zero}`")));
+            }
+        }
+        if let Role::Sensor(fresh) = f.role {
+            let maybe = self.insts[i].ret.as_option().is_some();
+            if maybe && !fresh {
+                return err_hint("D058", f.span, format!("how long is a reading from `{name}` good for?"), "add `fresh` and a time, for example `fresh 200ms`. It gives the last reading until then, and `none` after that");
+            }
+            if !maybe && fresh {
+                return err_hint("D058", f.span, format!("`{name}` always gives a reading, so it needs no `fresh`"), "a sensor that can miss a reading gives `T?`, for example `-> mm? fresh 200ms`");
+            }
+        }
         let hint = "numbers, measurements and `bool` can, and `T?` can come back";
         for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
             let t = self.insts[i].vars[v].ty.clone();
@@ -870,9 +900,9 @@ impl Checker {
                 d.code = "D011";
                 Some(format!("turn it into a plain number with `to`, for example `x to {}`", f.name()))
             }
-            (Ty::Qty(_), Ty::Qty(_)) => {
+            (Ty::Qty(w), Ty::Qty(f)) => {
                 d.code = "D011";
-                None
+                turn_hint(*f, *w)
             }
             (Ty::F64 | Ty::F32, Ty::Int(_)) => Some("convert it with `float(...)`".into()),
             (Ty::Int(k), Ty::F64 | Ty::F32 | Ty::Int(_)) => Some(format!("convert it with `{}(...)`", k.name())),
@@ -1324,7 +1354,13 @@ impl Checker {
                     Ty::Qty(x) if x == *d => {
                         ok(E::Bin("/", Box::new(v), Box::new(te(E::Float(*k), Ty::F64, span))), Ty::F64)
                     }
-                    _ => err("D011", span, format!("`{}` can't be shown in `{}`", v.ty, d.name())),
+                    _ => {
+                        let mut e = diag("D011", span, format!("`{}` can't be shown in `{}`", v.ty, d.name()));
+                        if let Ty::Qty(x) = v.ty {
+                            e.hint = turn_hint(x, *d);
+                        }
+                        Err(e)
+                    }
                 }
             }
             EK::List(items) => self.list(items, h, span),
@@ -1788,7 +1824,11 @@ impl Checker {
             }
             if let (Ty::Qty(_) | Ty::F64 | Ty::Int(_), Ty::Qty(_)) | (Ty::Qty(_), Ty::F64 | Ty::Int(_)) = (&a, &b) {
                 let show = |t: &Ty| if let Ty::Qty(d) = t { format!("in `{}`", d.name()) } else { "a plain number".into() };
-                return err("D011", span, format!("`{op}` needs the same unit on both sides: left is {}, right is {}", show(&a), show(&b)));
+                let mut d = diag("D011", span, format!("`{op}` needs the same unit on both sides: left is {}, right is {}", show(&a), show(&b)));
+                if let (Ty::Qty(x), Ty::Qty(y)) = (&a, &b) {
+                    d.hint = turn_hint(*x, *y).or(turn_hint(*y, *x));
+                }
+                return Err(d);
             }
             let mut d = diag("D010", span, format!("`{op}` needs the same type on both sides: left is `{a}`, right is `{b}`"));
             match (&a, &b) {

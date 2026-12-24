@@ -10,10 +10,22 @@ impl Dim {
         self.0 == [0; 6]
     }
     pub fn mul(self, o: Dim) -> Dim {
-        Dim(std::array::from_fn(|i| self.0[i].saturating_add(o.0[i])))
+        Dim(std::array::from_fn(|i| self.0[i].saturating_add(o.0[i]))).settle()
     }
     pub fn div(self, o: Dim) -> Dim {
-        Dim(std::array::from_fn(|i| self.0[i].saturating_sub(o.0[i])))
+        Dim(std::array::from_fn(|i| self.0[i].saturating_sub(o.0[i]))).settle()
+    }
+    /// An angle times a length is the length along the arc, so the angle goes
+    /// away. Without a length it stays, which keeps `rpm` and `Hz` apart.
+    fn settle(mut self) -> Dim {
+        if self.0[0] != 0 {
+            self.0[5] = 0;
+        }
+        self
+    }
+    /// The same apart from the angle.
+    pub fn turns_into(self, o: Dim) -> bool {
+        self.0[..5] == o.0[..5] && self.0[5] != o.0[5]
     }
     pub fn pow(self, n: i8) -> Dim {
         Dim(std::array::from_fn(|i| self.0[i].saturating_mul(n)))

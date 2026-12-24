@@ -30,6 +30,12 @@ pub fn err<T>(code: &'static str, span: Span, msg: impl Into<String>) -> Res<T> 
     Err(diag(code, span, msg))
 }
 
+pub fn diag_hint(code: &'static str, span: Span, msg: impl Into<String>, hint: impl Into<String>) -> Box<Diag> {
+    let mut d = diag(code, span, msg);
+    d.hint = Some(hint.into());
+    d
+}
+
 pub fn err_hint<T>(code: &'static str, span: Span, msg: impl Into<String>, hint: impl Into<String>) -> Res<T> {
     let mut d = diag(code, span, msg);
     d.hint = Some(hint.into());

@@ -1,6 +1,7 @@
 // Runtime for programs written in Dyno. It is included in every program.
 #include <math.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -44,8 +45,39 @@ static _Atomic bool dy_failed;
 #define DY_FIRST() true
 #endif
 
+#ifdef DY_MOTORS
+static void dy_motors_off(void);   // the generated code has these three
+static void dy_motors_check(void);
+static bool dy_motors_on(void);
+static bool dy_ended;
+
+/// Gives every motor that was used its `off` value, however the program ends.
+static void dy_shut_down(void) {
+    if (dy_ended) return;
+    dy_ended = true;
+    dy_motors_off();
+}
+static void dy_killed(int s) {
+    dy_shut_down();
+    signal(s, SIG_DFL);
+    raise(s);
+}
+static void dy_begin(void) {
+    static char stack[65536]; // a program that recursed too deeply has none left
+    stack_t st = {.ss_sp = stack, .ss_size = sizeof stack};
+    sigaltstack(&st, NULL);
+    struct sigaction a = {.sa_handler = dy_killed, .sa_flags = SA_ONSTACK};
+    int all[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (int i = 0; i < 8; i++) sigaction(all[i], &a, NULL);
+}
+#else
+static void dy_begin(void) {}
+static void dy_shut_down(void) {}
+#endif
+
 static DY_COLD void dy_stop(void) {
     if (dy_catch) longjmp(*dy_catch, 1);
+    dy_shut_down();
     if (dy_testing) longjmp(dy_test_exit, 1);
     exit(101);
 }
@@ -438,7 +470,7 @@ static double dy_now(void) {
 #endif
 }
 
-static void dy_sleep(double d) {
+static void dy_wait(double d) {
     if (!(d > 0)) return;
     if (dy_virtual) {
         dy_virtual_now += d;
@@ -452,6 +484,21 @@ static void dy_sleep(double d) {
     struct timespec t = {(time_t)d, (long)((d - (double)(time_t)d) * 1e9)};
     while (nanosleep(&t, &t) != 0) {}
 #endif
+}
+
+static void dy_sleep(double d) {
+#ifdef DY_MOTORS
+    // the rules of the motors hold while the program waits, too
+    if (dy_motors_on()) {
+        double end = dy_now() + d, left;
+        while ((left = end - dy_now()) > 0) {
+            dy_wait(left < 0.005 ? left : 0.005);
+            dy_motors_check();
+        }
+        return;
+    }
+#endif
+    dy_wait(d);
 }
 
 // ---- parallel loops ----
@@ -601,6 +648,7 @@ static int dy_run_tests(const dy_test *t, int n) {
 }
 
 static int dy_finish(void) {
+    dy_shut_down();
     fflush(stdout);
     if (getenv("DYNO_LEAKS") && dy_live != 0) {
         fprintf(stderr, "%lld blocks of memory were not freed\n", (long long)dy_live);

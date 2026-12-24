@@ -220,6 +220,7 @@ pub struct FnInst {
     pub body: HB,
     pub test: bool,
     pub ext: bool,
+    pub role: crate::ast::Role,
 }
 
 /// Calls `f` on every expression in a block. `f` says whether to look inside.

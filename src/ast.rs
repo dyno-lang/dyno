@@ -27,6 +27,19 @@ pub struct Param {
     pub span: Span,
 }
 
+/// What a function from C is connected to.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Role {
+    #[default]
+    Plain,
+    /// A command that stays on. The flags say whether `off` and `when` are there.
+    Motor(bool, bool),
+    /// The same motor, when it gets its `off` value.
+    Stop,
+    /// The flag says whether `fresh` is there.
+    Sensor(bool),
+}
+
 #[derive(Clone, Debug)]
 pub struct Func {
     pub name: String,
@@ -39,6 +52,7 @@ pub struct Func {
     pub machine: Option<String>,
     /// The body is somewhere else, in C.
     pub ext: bool,
+    pub role: Role,
 }
 
 #[derive(Clone, Debug)]

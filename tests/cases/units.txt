@@ -156,3 +156,30 @@ fn main() {
 unit m = 5cm
 fn main() {}
 --- error D005 already exists
+
+=== an angle times a length is a length
+fn rim(turn: deg/s, radius: cm) -> m/s { turn * radius }
+fn main() {
+    print(rim(180deg/s, 1m) to m/s)
+    let per_turn = 5mm/rev
+    print(round((3rev * per_turn) to mm))
+    let torque = 2N*m
+    print(torque / 1rad)
+}
+--- out
+3.141592653589793
+15.0
+2 J
+=== turns and angles stay apart
+fn f(v: m/s, r: m) -> rad/s { v / r }
+fn main() {}
+--- error D011 Multiply by `1rev`
+=== turns per second aren't rpm
+fn f(v: m/s, around: m) -> float { (v / around) to rpm }
+fn main() {}
+--- error D011 Multiply by `1rev`
+=== turns made into an angle
+fn f(v: m/s, around: m) -> float { (v / around * 1rev) to rpm }
+fn main() { print(round(f(1m/s, 1m))) }
+--- out
+60.0

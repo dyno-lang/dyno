@@ -229,6 +229,8 @@ impl<'a> Parser<'a> {
                     let f = self.func(true)?;
                     out.funcs.push(f);
                 }
+                "motor" if self.is_pair("motor", "fn") => self.motor(&mut out.funcs)?,
+                "sensor" if self.is_pair("sensor", "fn") => self.sensor(&mut out.funcs)?,
                 "fn" => {
                     let f = self.func(false)?;
                     out.funcs.push(f);
@@ -248,7 +250,7 @@ impl<'a> Parser<'a> {
                         _ => return err("D003", span, "expected a test name in quotes"),
                     };
                     let body = self.block()?;
-                    out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None, ext: false });
+                    out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None, ext: false, role: Role::Plain });
                 }
                 _ => {
                     return err_hint(
@@ -334,7 +336,71 @@ impl<'a> Parser<'a> {
             return err("D003", span, "a function from C has a plain name");
         }
         let body = if ext { Block { stmts: vec![], span } } else { self.block()? };
-        Ok(Func { name, generics, params, ret, body, span, machine: None, ext })
+        Ok(Func { name, generics, params, ret, body, span, machine: None, ext, role: Role::Plain })
+    }
+
+    /// `motor fn set_speed(v: Speed) when lid_closed() off 0m/s` becomes four
+    /// functions: the one the program calls, which looks at the rule first, the
+    /// two that reach C, and one that looks at the rule again while the program
+    /// waits. Their names can't be written in a program.
+    fn motor(&mut self, out: &mut Vec<Func>) -> Res<()> {
+        self.bump();
+        let f = self.func(true)?;
+        let sp = f.span;
+        if f.params.len() != 1 || f.params[0].mode != Mode::Borrow || !matches!(f.ret, TyEx::Unit) {
+            return err_hint("D003", sp, "a motor takes one value and gives nothing back", "for example `motor fn set_speed(speed: Speed) when true off 0m/s`");
+        }
+        let (mut off, mut when) = (None, None);
+        loop {
+            if off.is_none() && self.is_kw("off") {
+                self.bump();
+                off = Some(self.expr()?);
+            } else if when.is_none() && self.is_kw("when") {
+                self.bump();
+                when = Some(self.expr()?);
+            } else {
+                break;
+            }
+        }
+        let e = |kind| Expr { kind, span: sp };
+        let call = |to: &str, v: Expr| Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'{to}", f.name)))), vec![(false, v)])));
+        let block = |stmts| Block { stmts, span: sp };
+        let arg = || e(EK::Ident(f.params[0].name.clone()));
+        let make = |name: &str, params: &[Param], ret, stmts| Func { name: format!("{}{name}", f.name), params: params.to_vec(), ret, body: block(stmts), ext: false, role: Role::Plain, ..f.clone() };
+        let yes = |b| Stmt::Expr(e(EK::Bool(b)));
+        let rule = when.clone().unwrap_or(e(EK::Bool(true)));
+        let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
+        let mut refuse = stop.clone();
+        refuse.push(yes(false));
+        let go = e(EK::If(Box::new(rule.clone()), block(vec![call("run", arg()), yes(true)]), Some(block(refuse))));
+        out.push(make("", &f.params, TyEx::Name("bool".into(), vec![], sp), vec![Stmt::Expr(go)]));
+        let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
+        out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
+        out.push(make("'off", &[], TyEx::Unit, stop));
+        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), when.is_some()), ..f.clone() });
+        out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
+        Ok(())
+    }
+
+    /// `sensor fn distance() -> mm? fresh 200ms` keeps the last reading for that
+    /// long.
+    fn sensor(&mut self, out: &mut Vec<Func>) -> Res<()> {
+        self.bump();
+        let mut f = self.func(true)?;
+        let fresh = if self.is_kw("fresh") {
+            self.bump();
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        f.role = Role::Sensor(fresh.is_some());
+        if let Some(e) = fresh {
+            let body = Block { stmts: vec![Stmt::Expr(e)], span: f.span };
+            let ret = TyEx::Qty(Dim([0, 0, 1, 0, 0, 0]));
+            out.push(Func { name: format!("{}'fresh", f.name), params: vec![], ret, body, ext: false, role: Role::Plain, ..f.clone() });
+        }
+        out.push(f);
+        Ok(())
     }
 
     fn params(&mut self, owner: Option<TyEx>) -> Res<Vec<Param>> {
