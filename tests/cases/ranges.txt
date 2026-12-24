@@ -145,3 +145,50 @@ fn main() {
     let xs: [Percent] = [1, 2, 300]
 }
 --- error D020 300
+
+=== min of a limited value stays inside
+type Percent = 0..=100
+fn f(n: int) -> Percent {
+    var p = Percent.clamp(n)
+    p = min(p, 50)
+    p
+}
+fn main() { print("{f(400)} {f(-3)} {f(7)}") }
+--- out
+50 0 7
+=== max and min together
+type Percent = 0..=100
+fn f(n: int) -> Percent { max(0, min(n, 100)) }
+fn main() { print("{f(400)} {f(-3)} {f(7)}") }
+--- out
+100 0 7
+=== min alone isn't enough
+type Percent = 0..=100
+fn f(n: int) -> Percent { min(n, 100) }
+fn main() {}
+--- error D021
+=== a limit that is too high
+type Percent = 0..=100
+fn f(n: int) -> Percent { max(0, min(n, 101)) }
+fn main() {}
+--- error D021
+=== the other way round
+type Elbow = -90deg..=90deg
+type Up = 0deg..=90deg
+fn f(e: Elbow) -> Elbow { -e }
+fn g(e: Elbow) -> Up { abs(e) }
+fn h(e: Elbow) -> Elbow { max(-45deg, min(e, 45deg)) }
+fn main() { print("{round(f(30deg) to deg)} {round(g(-90deg) to deg)} {round(h(80deg) to deg)}") }
+--- out
+-30.0 90.0 45.0
+=== a float could be no number
+type Power = 0.0..=1.0
+fn f(x: float) -> Power { max(0.0, min(x, 1.0)) }
+fn main() {}
+--- error D021
+=== a different range
+type Small = 0..=10
+type Big = 5..=100
+fn f(b: Big) -> Small { min(b, 11) }
+fn main() {}
+--- error D021

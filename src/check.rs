@@ -734,6 +734,52 @@ impl Checker {
 
     // ---- conversions ----
 
+    /// The smallest and largest value this can have, where that is certain.
+    fn bounds(&self, e: &TE) -> (Option<Const>, Option<Const>) {
+        if let Some(c) = fold(e) {
+            return (Some(c), Some(c));
+        }
+        if let Ty::Range(n) = &e.ty {
+            let r = &self.ranges[&**n];
+            return (Some(r.lo), Some(r.hi));
+        }
+        let neg = |c: Option<Const>| match c {
+            Some(Const::I(n)) => Some(Const::I(-n)),
+            Some(Const::F(f)) => Some(Const::F(-f)),
+            _ => None,
+        };
+        let pick = |a: Option<Const>, b: Option<Const>, small: bool| match (a, b) {
+            (Some(a), Some(b)) => Some(if (a < b) == small { a } else { b }),
+            _ => None,
+        };
+        match &e.kind {
+            E::Retag(x) => self.bounds(x),
+            E::Neg(x) => {
+                let (lo, hi) = self.bounds(x);
+                (neg(hi), neg(lo))
+            }
+            E::Prim(p @ ("min" | "max"), v) => {
+                let (a, b) = (self.bounds(&v[0]), self.bounds(&v[1]));
+                // a float without known limits could be NaN
+                let whole = matches!(e.ty, Ty::Int(_));
+                if !whole && [a.0, a.1, b.0, b.1].contains(&None) {
+                    return (None, None);
+                }
+                if *p == "min" {
+                    (pick(a.0, b.0, true), pick(a.1, b.1, true).or(a.1).or(b.1))
+                } else {
+                    (pick(a.0, b.0, false).or(a.0).or(b.0), pick(a.1, b.1, false))
+                }
+            }
+            E::Prim("abs", v) => {
+                let (lo, hi) = self.bounds(&v[0]);
+                let zero = if matches!(e.ty, Ty::Int(_)) { Const::I(0) } else { Const::F(0.0) };
+                (lo.and(hi).map(|_| zero), pick(neg(lo), hi, false))
+            }
+            _ => (None, None),
+        }
+    }
+
     fn want(&mut self, e: &Expr, t: &Ty) -> Res<TE> {
         let v = self.check(e, H::Ty(t))?;
         let v = self.consume(v)?;
@@ -768,6 +814,11 @@ impl Checker {
                     }
                     let (c, lo, hi) = (self.show_const(c, &r.base), self.show_const(r.lo, &r.base), self.show_const(r.hi, &r.base));
                     return err("D020", span, format!("{c} is outside `{n}`, which goes from {lo} to {hi}"));
+                }
+                if let (Some(lo), Some(hi)) = self.bounds(&e) {
+                    if lo >= r.lo && hi <= r.hi {
+                        return Ok(te(E::Retag(Box::new(e)), t.clone(), span));
+                    }
                 }
                 if self.cx.machine.is_some() {
                     return Ok(te(E::Prim("in_range", vec![e]), t.clone(), span));
