@@ -1,0 +1,51 @@
+use hw
+
+enum Mode { Fast, Slow, Blind }
+
+struct Seen { distance: mm, at: s }
+
+machine Stop {
+    pressed: bool = false
+    latched: bool = false
+    driving: bool = false
+
+    on press {
+        pressed = true
+        latched = true
+        driving = false
+    }
+    on release { pressed = false }
+    on reset when !pressed { latched = false }
+    on drive when !latched { driving = true }
+    on halt { driving = false }
+
+    never driving && latched
+    never driving && pressed
+}
+
+fn choose(seen: Seen) -> Mode {
+    if now() - seen.at > 180ms { return Mode.Blind }
+    if seen.distance < 1050mm { Mode.Slow } else { Mode.Fast }
+}
+
+fn main() {
+    var stop = Stop()
+    var seen = Seen { distance: 0mm, at: -1s }
+    within 60s {
+        every 10ms {
+            if let d = read_distance() {
+                seen = Seen { distance: d, at: now() }
+                if d <= 300mm { break }
+            }
+            if estop_pressed() { stop.press() } else { stop.release() }
+            if reset_pressed() { stop.reset() }
+            let speed = match choose(seen) {
+                Mode.Fast => 0.5m/s
+                Mode.Slow => 0.2m/s
+                Mode.Blind => 0m/s
+            }
+            if stop.drive() { set_drive_speed(speed) } else { set_drive_speed(0m/s) }
+        }
+    } else { }
+    set_drive_speed(0m/s)
+}

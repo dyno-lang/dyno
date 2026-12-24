@@ -1,0 +1,28 @@
+use hw
+
+type Power = 0..=100
+
+fn main() {
+    var seen = -2s
+    var temp = 25.0
+    var calm = now()
+    var hot = false
+    var stuck = false
+    within 30s {
+        every 20ms {
+            if let t = read_temperature() {
+                seen = now()
+                temp = t
+            }
+            if temp >= 85.0 { hot = true }
+            if temp < 60.0 { hot = false }
+            if read_current() <= 2500mA { calm = now() }
+            if now() - calm > 500ms { stuck = true }
+            var power: Power = Power.clamp(requested_power())
+            if temp > 70.0 { power = min(power, 50) }
+            if hot || stuck || now() - seen > 1s { power = 0 }
+            set_power(power)
+        }
+    } else { }
+    set_power(0)
+}

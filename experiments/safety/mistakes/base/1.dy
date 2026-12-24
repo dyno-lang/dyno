@@ -1,0 +1,25 @@
+use hw
+
+type Reach = -90deg..=90deg
+type Speed = -60deg/s..=60deg/s
+
+fn wanted_speed(goal: Reach, angle: deg) -> Speed {
+    Speed.clamp((goal - angle) * 5.0 / 1s)
+}
+
+fn main() {
+    let goal: Reach = Reach.clamp(read_target())
+    let first = read_angle()
+    var last = [first, first, first]
+    var n = 0
+    within 9.9s {
+        every 5ms {
+            last[n % 3] = read_angle()
+            n += 1
+            let angle = (last[0] + last[1] + last[2]) / 3.0
+            if abs(goal - angle) < 0.5deg { break }
+            set_joint_speed(wanted_speed(goal, angle))
+        }
+    } else { }
+    set_joint_speed(0deg/s)
+}
