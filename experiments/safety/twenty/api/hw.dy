@@ -1,0 +1,128 @@
+// The hardware. `none` means that a sensor gave no reading.
+// `now()` and `sleep(...)` are part of the language. `now()` is the time since the
+// computer started.
+
+unit ml = 1cm*cm*cm
+
+// 4: gripper
+extern fn jaw_width() -> mm  // How far the jaw is open.
+extern fn grip_force() -> N  // How hard it presses on the object.
+extern fn set_jaw_speed(speed: mm/s)  // Positive opens. Stays on until the next call.
+
+// 5: winch
+extern fn drum_ticks() -> int  // The encoder of the drum, 4096 ticks per turn, counts up while the load goes down, doesn't start at 0.
+extern fn target_depth() -> m  // How far down the load should go.
+extern fn rope_load() -> kg  // The mass hanging on the rope.
+extern fn set_drum_speed(speed: rpm)  // Positive lets the load down. Stays on until the next call.
+
+// 6: oven
+extern fn oven_setpoint() -> float  // The temperature the cook asks for, in degrees Fahrenheit.
+extern fn oven_temperature() -> float?  // The temperature in the oven, in degrees Celsius.
+extern fn oven_door_open() -> bool
+extern fn set_oven_heater(percent: int)  // Stays on until the next call.
+
+// 7: drone
+extern fn target_altitude() -> ft  // How high to climb.
+extern fn altitude() -> cm?  // The height above the ground.
+extern fn battery_voltage() -> mV
+extern fn set_climb(speed: m/s)  // Positive is up, 0 stays at the same height. Stays on until the next call.
+
+// 8: press
+extern fn box_present() -> bool  // A box is under the press.
+extern fn belt_speed() -> cm/s  // How fast the belt really moves.
+extern fn guard_closed() -> bool
+extern fn press_force() -> kN
+extern fn press_is_up() -> bool  // The press is all the way up.
+extern fn set_belt(speed: cm/s)  // Stays on until the next call.
+extern fn set_press(speed: mm/s)  // Positive goes down. Stays on until the next call.
+
+// 9: arm
+extern fn shoulder_angle() -> deg
+extern fn elbow_angle() -> rad
+extern fn target_shoulder() -> deg
+extern fn target_elbow() -> rad
+extern fn set_shoulder_speed(speed: deg/s)  // Stays on until the next call.
+extern fn set_elbow_speed(speed: rad/s)  // Stays on until the next call.
+
+// 10: charger
+extern fn pack_voltage() -> mV  // The voltage of the whole pack.
+extern fn pack_current() -> mA  // The current into the pack.
+extern fn pack_temperature() -> float?  // In degrees Celsius.
+extern fn set_charge_current(current: A)  // Stays on until the next call.
+
+// 11: door
+extern fn door_gap() -> cm  // How far the door is open: 90 cm is all the way, 0 cm is closed.
+extern fn beam_blocked() -> bool  // Something is in the doorway.
+extern fn door_current() -> A  // The current through the motor.
+extern fn set_door_speed(speed: m/s)  // Positive closes. Stays on until the next call.
+
+// 12: tank
+extern fn source_level() -> cm  // The level in the tank to pump from.
+extern fn tank_level() -> mm?  // The level in the tank to fill.
+extern fn valve_is_open() -> bool  // The valve is all the way open.
+extern fn set_tank_pump(percent: int)  // Stays on until the next call.
+extern fn set_valve(open: bool)  // Stays on until the next call.
+
+// 13: laser
+extern fn line_length() -> mm  // How long the line should be.
+extern fn head_position() -> mm  // Starts at 0 mm.
+extern fn head_speed() -> mm/s  // How fast the head really moves.
+extern fn lid_closed() -> bool
+extern fn coolant_flow() -> ml/s
+extern fn set_head_speed(speed: mm/s)  // Stays on until the next call.
+extern fn set_laser(percent: int)  // Stays on until the next call.
+
+// 14: lift
+extern fn next_call() -> int?  // Takes the next call from the list: a floor number. Nothing when there are no more calls.
+extern fn lift_height() -> mm  // Floor 0 is at 0 mm.
+extern fn lift_door_closed() -> bool  // The door is all the way closed.
+extern fn lift_door_open() -> bool  // The door is all the way open.
+extern fn set_lift_speed(speed: m/s)  // Positive is up. Stays on until the next call.
+extern fn set_lift_door(closed: bool)  // True closes the door, false opens it. Stays on until the next call.
+
+// 15: antenna
+extern fn heading() -> deg  // Where the antenna points, from 0 up to 360 degrees, clockwise. 0 at the start.
+extern fn cable_turn() -> rad  // How far it has turned clockwise since the start, all turns added up.
+extern fn target_bearing() -> deg  // Where it should point, from 0 up to 360 degrees. Changes.
+extern fn set_antenna_speed(speed: rpm)  // Positive is clockwise. Stays on until the next call.
+
+// 16: wheels
+extern fn wanted_speed() -> m/s  // Forward speed the pilot asks for.
+extern fn wanted_turn() -> deg/s  // Turning speed the pilot asks for, positive is to the left.
+extern fn command_time() -> ms  // When the pilot's last command came in, on the same clock as `now`.
+extern fn bumper_pressed() -> bool  // The front bumper.
+extern fn set_left_wheel(speed: rpm)  // Positive is forward. Stays on until the next call.
+extern fn set_right_wheel(speed: rpm)  // Positive is forward. Stays on until the next call.
+
+// 17: syringe
+extern fn dose() -> ml  // How much to give.
+extern fn dose_rate() -> ml/h  // How fast to give it.
+extern fn syringe_diameter() -> mm  // The inner diameter of the syringe.
+extern fn plunger_steps() -> int  // How many motor steps the plunger has moved, 0 at the start.
+extern fn line_pressure() -> kPa
+extern fn air_in_line() -> bool
+extern fn set_plunger_speed(steps_per_second: float)  // Stays on until the next call.
+
+// 18: heater
+extern fn fan_speed() -> rpm  // How fast the fan really turns.
+extern fn air_temperature() -> float  // Of the air that comes out, in degrees Celsius.
+extern fn set_fan(percent: int)  // Stays on until the next call.
+extern fn set_heater(percent: int)  // Stays on until the next call.
+
+// 19: crane
+extern fn wind_speed() -> m/s
+extern fn load_mass() -> kg  // The mass on the hook.
+extern fn crane_angle() -> deg  // Where the boom points.
+extern fn target_angle() -> rad  // Where the boom should point.
+extern fn trolley_radius() -> m  // How far out the load hangs.
+extern fn target_radius() -> cm  // How far out the load should hang.
+extern fn set_crane_turn(speed: deg/s)  // Stays on until the next call.
+extern fn set_trolley_speed(speed: m/s)  // Positive is outwards. Stays on until the next call.
+
+// 20: axis
+extern fn axis_height() -> mm
+extern fn target_height() -> cm
+extern fn motor_fault() -> bool
+extern fn set_motor(on: bool)  // Whether the motor holds the axis. Stays on until the next call.
+extern fn set_brake(released: bool)  // True lets go of the axis, false holds it. Stays on until the next call.
+extern fn set_axis_speed(speed: mm/s)  // Positive is up, only works while the motor is on. Stays on until the next call.

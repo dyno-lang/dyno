@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Makes one folder per language for an author: the tasks, the hardware file and
-a `build` script that keeps every attempt. usage: setup.py folder"""
+a `build` script that keeps every attempt. usage: setup.py folder [twenty]"""
 import pathlib, shutil, sys
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
+part = here / "twenty" if "twenty" in sys.argv else here  # tasks 4 to 20, or 1 to 3
 CHECK = {
     "py": 'python3 -m py_compile "$f"',
     "cpp": 'clang++ -std=c++20 -Wall -Wextra -fsyntax-only "$f"',
@@ -14,9 +15,9 @@ CHECK = {
 for lang, check in CHECK.items():
     d = pathlib.Path(sys.argv[1]) / lang
     (d / "attempts").mkdir(parents=True)
-    for t in (here / "tasks").glob("*.md"):
+    for t in (part / "tasks").glob("*.md"):
         shutil.copy(t, d)
-    shutil.copy(here / "api" / {"py": "hw.py", "cpp": "hw.hpp", "rs": "hw.rs", "dy": "hw.dy"}[lang], d)
+    shutil.copy(part / "api" / {"py": "hw.py", "cpp": "hw.hpp", "rs": "hw.rs", "dy": "hw.dy"}[lang], d)
     if lang == "dy":
         shutil.copy(root / "docs/guide.md", d)
         shutil.copy(root / "target/release/dyno", d)

@@ -42,7 +42,7 @@ MISTAKES = [
         "dy": [("300mm", "0.3"), ("1050mm", "1.05")]}),
     ("a current limit is in ampere, the sensor in milliampere", PX4 + "2c2c65d44", 3, {
         "py": [("= 2500", "= 2.5")], "cpp": [("= 2500", "= 2.5")], "rs": [("= 2500.0", "= 2.5")], "dy": [("2500mA", "2.5")]}),
-    ("a timeout is in milliseconds, the clock in seconds", PX4 + "0937553e1", 2, {
+    ("a timeout is in milliseconds, the clock in seconds", "https://github.com/ros-navigation/navigation2/commit/84a129d0b", 2, {
         "py": [("> 0.18", "> 180")], "cpp": [("> 0.18", "> 180")], "rs": [("> 0.18", "> 180.0")], "dy": [("> 180ms", "> 180")]}),
     # limits
     ("a target isn't limited", PX4 + "c2f785d2c", 1, {

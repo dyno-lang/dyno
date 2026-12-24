@@ -28,9 +28,9 @@ kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
 - `x to mm` gives the plain number of millimetres
 - `n * 1m` turns a plain `float` into a measurement
 
-Built in: `m km cm mm um`, `kg g`, `s ms us min h`, `A mA`, `V mV`, `W mW kW`,
-`N`, `J`, `K`, `Hz`, `rad deg rev`, `rpm`, `Pa kPa bar`. More with
-`unit inch = 2.54cm`.
+Built in: `m km cm mm um ft`, `kg g lb`, `s ms us ns min h`, `A mA`, `V mV`,
+`W mW kW`, `J kJ Wh`, `N kN lbf`, `K`, `Hz kHz MHz`, `rad deg rev`, `rpm`,
+`Pa kPa bar`, `ohm`. More with `unit inch = 2.54cm`.
 
 ## Limits
 

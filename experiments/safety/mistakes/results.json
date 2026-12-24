@@ -1,0 +1,1174 @@
+[
+ {
+  "n": 1,
+  "what": "an angle in radians is used as degrees",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/53308d374",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "still right",
+   "broken": {},
+   "ends": []
+  }
+ },
+ {
+  "n": 2,
+  "what": "a speed limit is written in radians per second",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/c0c412570",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "expected `float`, found `rad/s`",
+    "expected `rad/s`, found `Speed`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 3,
+  "what": "a threshold is in metres, the sensor in millimetres",
+  "source": "https://github.com/ArduPilot/ardupilot/commit/f4a1826f3",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "too-fast": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "hit-zone": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "too-fast": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "hit-zone": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "too-fast": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "hit-zone": [
+     0,
+     1,
+     3,
+     4,
+     5,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "`<` needs the same unit on both sides: left is in `m`, right is a plain number",
+    "`<=` needs the same unit on both sides: left is in `m`, right is a plain number"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 4,
+  "what": "a current limit is in ampere, the sensor in milliampere",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/2c2c65d44",
+  "task": 3,
+  "py": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "`<=` needs the same unit on both sides: left is in `A`, right is a plain number"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 5,
+  "what": "a timeout is in milliseconds, the clock in seconds",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/0937553e1",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "`>` needs the same unit on both sides: left is in `s`, right is a plain number"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 6,
+  "what": "a target isn't limited",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/c2f785d2c",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [
+    "warning: unused variable 'kLimit' [-Wunused-const-variable]"
+   ],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "constant `LIMIT` is never used"
+   ],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "this value could be outside `Reach`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 7,
+  "what": "a request from outside isn't checked",
+  "source": "https://github.com/robust-rosin/robust/tree/master/mavros/4fb6e7e",
+  "task": 3,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "bad-power": [
+     1
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "bad-power": [
+     1
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "bad-power": [
+     1
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "this value could be outside `Power`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 8,
+  "what": "the limit itself is wrong",
+  "source": "https://github.com/robust-rosin/robust/tree/master/motoman/2d42582",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     2,
+     3
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 9,
+  "what": "an old reading is used as if it were new",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/4f69ba403",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "variant `Blind` is never constructed",
+    "field `at` is never read"
+   ],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 10,
+  "what": "a timeout is too long",
+  "source": "https://github.com/robust-rosin/robust/tree/master/kobuki/d9aa656",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     6
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     6
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     3,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     6
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 11,
+  "what": "a missing reading isn't handled",
+  "source": "https://github.com/PX4/PX4-Autopilot/commit/ef1853eec",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     1,
+     2,
+     6
+    ],
+    "too-fast": [
+     1,
+     2
+    ],
+    "blind": [
+     1,
+     2,
+     6
+    ],
+    "hit-zone": [
+     1,
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "mismatched types",
+    "mismatched types"
+   ],
+   "result": "stopped"
+  },
+  "dy": {
+   "said": [
+    "expected `m`, found `m?`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 12,
+  "what": "releasing the emergency stop is enough to drive again",
+  "source": "https://github.com/robust-rosin/robust/tree/master/motoman/3f260cb",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 13,
+  "what": "the next command is carried out after a stop",
+  "source": "https://github.com/robust-rosin/robust/tree/master/motoman/b1b6fcb",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [
+    "warning: variable 'latched' set but not used [-Wunused-but-set-variable]"
+   ],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "variable `latched` is assigned to, but never used",
+    "value assigned to `latched` is never read"
+   ],
+   "result": "danger",
+   "broken": {
+    "estop": [
+     4,
+     5,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "`never driving && latched` can happen in `Stop`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 14,
+  "what": "one of the cases is forgotten",
+  "source": "https://github.com/robust-rosin/robust/tree/master/motoman/292b5cc",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [
+    "warning: enumeration value 'Blind' not handled in switch [-Wswitch]"
+   ],
+   "result": "danger",
+   "broken": {
+    "blind": [
+     1,
+     2,
+     6
+    ],
+    "too-fast": [
+     2
+    ],
+    "hit-zone": [
+     2,
+     6
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "non-exhaustive patterns: `Mode::Blind` not covered",
+    "For more information about this error, try `rustc --explain E0004`."
+   ],
+   "result": "stopped"
+  },
+  "dy": {
+   "said": [
+    "this match doesn't handle `Blind`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 15,
+  "what": "a field isn't filled in",
+  "source": "https://github.com/robust-rosin/robust/tree/master/mavros/753226d",
+  "task": 2,
+  "py": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "missing field `at` in initializer of `Seen`",
+    "For more information about this error, try `rustc --explain E0063`."
+   ],
+   "result": "stopped"
+  },
+  "dy": {
+   "said": [
+    "`Seen` also needs `at`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 16,
+  "what": "a speed loses what is behind the point",
+  "source": "https://github.com/robust-rosin/robust/tree/master/kobuki/1c141a5",
+  "task": 2,
+  "py": {
+   "result": "can't happen"
+  },
+  "cpp": {
+   "said": [
+    "warning: implicit conversion from 'double' to 'int' changes value from 0.5 to 0 [-Wliteral-conversion]",
+    "warning: implicit conversion from 'double' to 'int' changes value from 0.2 to 0 [-Wliteral-conversion]"
+   ],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "mismatched types",
+    "For more information about this error, try `rustc --explain E0308`."
+   ],
+   "result": "stopped"
+  },
+  "dy": {
+   "said": [
+    "expected `int`, found `m/s`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 17,
+  "what": "a direction is the wrong way round",
+  "source": "https://github.com/robust-rosin/robust/tree/master/kobuki/e964bbb",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 18,
+  "what": "two positions are swapped",
+  "source": "https://github.com/robust-rosin/robust/tree/master/confidential/96e2c6c",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [
+    "this value could be outside `Reach`"
+   ],
+   "result": "stopped"
+  }
+ },
+ {
+  "n": 19,
+  "what": "a list is read one past its end",
+  "source": "https://github.com/robust-rosin/robust/tree/master/geometry2/729a653",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": [
+    "idle"
+   ]
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "past-limit": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6,
+     7
+    ]
+   },
+   "ends": []
+  }
+ },
+ {
+  "n": 20,
+  "what": "a point in time is used as a length of time",
+  "source": "https://github.com/robust-rosin/robust/tree/master/universal_robot/b3c2c21",
+  "task": 3,
+  "py": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [
+    "warning: variable 'calm' set but not used [-Wunused-but-set-variable]"
+   ],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [
+    "variable `calm` is assigned to, but never used",
+    "value assigned to `calm` is never read"
+   ],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "job not done",
+   "broken": {},
+   "ends": []
+  }
+ },
+ {
+  "n": 21,
+  "what": "arriving is only noticed at the exact spot",
+  "source": "https://github.com/robust-rosin/robust/tree/master/universal_robot/bd1fce5",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "still right",
+   "broken": {},
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "still right",
+   "broken": {},
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "still right",
+   "broken": {},
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "still right",
+   "broken": {},
+   "ends": []
+  }
+ },
+ {
+  "n": 22,
+  "what": "a loop never gives up",
+  "source": "https://github.com/robust-rosin/robust/tree/master/mavros/86255ba",
+  "task": 1,
+  "py": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     5
+    ]
+   },
+   "ends": []
+  },
+  "cpp": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     5
+    ]
+   },
+   "ends": []
+  },
+  "rs": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     5
+    ]
+   },
+   "ends": []
+  },
+  "dy": {
+   "said": [],
+   "result": "danger",
+   "broken": {
+    "left-on": [
+     5
+    ]
+   },
+   "ends": []
+  }
+ }
+]

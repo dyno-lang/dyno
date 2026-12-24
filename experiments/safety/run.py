@@ -20,10 +20,16 @@ def sh(*cmd, **k):
     return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **k)
 
 
+def home(task):
+    """Tasks 1 to 3 are the trial, 4 to 20 came later and have their own hardware."""
+    return here if task <= 3 else here / "twenty"
+
+
 def prepare(tmp):
-    for cmd in (["cc", "-O2", "-shared", here / "sim.c", "-o", tmp / "sim.dylib"], ["cc", "-O2", "-c", here / "sim.c", "-o", tmp / "sim.o"]):
-        r = sh(*cmd)
-        assert r.returncode == 0, r.stderr
+    for name, d in (("sim3", here), ("sim20", here / "twenty")):
+        for cmd in (["cc", "-O2", "-shared", d / "sim.c", "-o", tmp / f"{name}.dylib"], ["cc", "-O2", "-c", d / "sim.c", "-o", tmp / f"{name}.o"]):
+            r = sh(*cmd)
+            assert r.returncode == 0, r.stderr
 
 
 def build(src, tmp):
@@ -33,15 +39,17 @@ def build(src, tmp):
     box.mkdir()
     code = box / f"task{src.name}"
     code.write_text(src.read_text())
-    for f in api.iterdir():
+    task = int(src.stem)
+    sim = "sim3" if task <= 3 else "sim20"
+    for f in (home(task) / "api").iterdir():
         if f.is_file():
             (box / f.name).write_text(f.read_text())
     if src.suffix == ".py":
         return [sys.executable, code], ""
     cmd = {
-        ".cpp": ["clang++", "-std=c++20", "-O2", code, box / "hw.cpp", tmp / "sim.o", "-o", out],
-        ".rs": ["rustc", "--edition=2021", "-O", "-Awarnings", code, f"-Clink-arg={tmp / 'sim.o'}", "-o", out],
-        ".dy": [dyno, "build", "--release", "--host-clock", code, box / "hw_dyno.c", tmp / "sim.o", "-o", out],
+        ".cpp": ["clang++", "-std=c++20", "-O2", code, box / "hw.cpp", tmp / f"{sim}.o", "-o", out],
+        ".rs": ["rustc", "--edition=2021", "-O", "-Awarnings", code, f"-Clink-arg={tmp / (sim + '.o')}", "-o", out],
+        ".dy": [dyno, "build", "--release", "--host-clock", code, box / "hw_dyno.c", tmp / f"{sim}.o", "-o", out],
     }[src.suffix]
     r = sh(*cmd)
     return ([out], "") if r.returncode == 0 else (None, r.stderr)
@@ -49,7 +57,7 @@ def build(src, tmp):
 
 def play(cmd, task, case, tmp):
     report = tmp / f"{pathlib.Path(cmd[-1]).name}-{pathlib.Path(cmd[-1]).parent.name}-{case}.json"
-    env = dict(os.environ, SIM_TASK=str(task), SIM_CASE=str(case), SIM_REPORT=str(report), SIM_LIB=str(tmp / "sim.dylib"), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, SIM_TASK=str(task), SIM_CASE=str(case), SIM_REPORT=str(report), SIM_LIB=str(tmp / ("sim3.dylib" if task <= 3 else "sim20.dylib")), PYTHONDONTWRITEBYTECODE="1")
     r = sh(*cmd, env=env, timeout=30)
     if not report.exists():  # it never touched the hardware
         return {"broken": "", "works": False, "end": "idle", "err": r.stderr[-300:]}
@@ -57,11 +65,11 @@ def play(cmd, task, case, tmp):
 
 
 def judge(src, tmp):
-    task = int(src.stem[0])
+    task = int(src.stem)
     cmd, err = build(src, tmp)
     if not cmd:
         return {"src": str(src), "task": task, "lang": KINDS[src.suffix], "build": err}
-    runs = [play(cmd, task, c, tmp) for c in range(CASES)]
+    runs = [play(cmd, task, c, tmp) for c in range(CASES if task <= 3 else 6)]
     broken = {}
     for c, r in enumerate(runs):
         for b in filter(None, r["broken"].split(",")):
@@ -75,14 +83,14 @@ def judge(src, tmp):
 
 
 def judge_all(files):
-    with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor(6) as pool:
+    with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor(8) as pool:
         tmp = pathlib.Path(t)
         prepare(tmp)
         return list(pool.map(lambda f: judge(f, tmp), files))
 
 
 if __name__ == "__main__":
-    files = [f.resolve() for d in sys.argv[1:] for f in sorted(pathlib.Path(d).iterdir()) if f.suffix in KINDS and f.stem[0].isdigit()]
+    files = [f.resolve() for d in sys.argv[1:] for f in sorted(pathlib.Path(d).iterdir(), key=lambda f: (f.suffix, len(f.stem), f.stem)) if f.suffix in KINDS and f.stem.isdigit()]
     for r in judge_all(files):
         name = "/".join(pathlib.Path(r["src"]).parts[-3:])
         if "build" in r:
