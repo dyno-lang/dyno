@@ -46,19 +46,20 @@ static _Atomic bool dy_failed;
 #endif
 
 #ifdef DY_MOTORS
-static void dy_motors_off(void);   // the generated code has these three
+static void dy_motors_off(bool crash); // the generated code has these three
 static void dy_motors_check(void);
 static bool dy_motors_on(void);
 static bool dy_ended;
 
 /// Gives every motor that was used its `off` value, however the program ends.
-static void dy_shut_down(void) {
+/// Some want it only after a crash.
+static void dy_shut_down(bool crash) {
     if (dy_ended) return;
     dy_ended = true;
-    dy_motors_off();
+    dy_motors_off(crash);
 }
 static void dy_killed(int s) {
-    dy_shut_down();
+    dy_shut_down(true);
     signal(s, SIG_DFL);
     raise(s);
 }
@@ -72,12 +73,12 @@ static void dy_begin(void) {
 }
 #else
 static void dy_begin(void) {}
-static void dy_shut_down(void) {}
+static void dy_shut_down(bool crash) { (void)crash; }
 #endif
 
 static DY_COLD void dy_stop(void) {
     if (dy_catch) longjmp(*dy_catch, 1);
-    dy_shut_down();
+    dy_shut_down(true);
     if (dy_testing) longjmp(dy_test_exit, 1);
     exit(101);
 }
@@ -648,7 +649,7 @@ static int dy_run_tests(const dy_test *t, int n) {
 }
 
 static int dy_finish(void) {
-    dy_shut_down();
+    dy_shut_down(false);
     fflush(stdout);
     if (getenv("DYNO_LEAKS") && dy_live != 0) {
         fprintf(stderr, "%lld blocks of memory were not freed\n", (long long)dy_live);

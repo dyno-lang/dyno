@@ -130,6 +130,55 @@ fn root(e: &TE) -> Option<(usize, Vec<Step>)> {
     }
 }
 
+/// Whether a rule holds for a value, as far as that is known without running it.
+fn holds(e: &TE, off: &TE) -> Option<bool> {
+    fn put(e: &TE, off: &TE) -> TE {
+        let kind = match &e.kind {
+            E::Var(0) | E::Move(0) => off.kind.clone(),
+            E::Copy(x) => return put(x, off),
+            E::Neg(x) => E::Neg(Box::new(put(x, off))),
+            E::Retag(x) => E::Retag(Box::new(put(x, off))),
+            E::Bin(op, a, b) => E::Bin(op, Box::new(put(a, off)), Box::new(put(b, off))),
+            k => k.clone(),
+        };
+        TE { kind, ..e.clone() }
+    }
+    match &e.kind {
+        E::Not(x) => holds(x, off).map(|b| !b),
+        E::Bin("&&", a, b) => match (holds(a, off), holds(b, off)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        E::Bin("||", a, b) => match (holds(a, off), holds(b, off)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        E::Bin(op, a, b) => {
+            let order = match (fold(&put(a, off))?, fold(&put(b, off))?) {
+                (Const::I(a), Const::I(b)) => a.partial_cmp(&b),
+                (Const::F(a), Const::F(b)) => a.partial_cmp(&b),
+                (Const::B(a), Const::B(b)) => a.partial_cmp(&b),
+                _ => None,
+            }?;
+            Some(match *op {
+                "==" => order.is_eq(),
+                "!=" => order.is_ne(),
+                "<" => order.is_lt(),
+                "<=" => order.is_le(),
+                ">" => order.is_gt(),
+                ">=" => order.is_ge(),
+                _ => return None,
+            })
+        }
+        _ => match fold(&put(e, off))? {
+            Const::B(b) => Some(b),
+            _ => None,
+        },
+    }
+}
+
 /// A number of turns has to say how large a turn is.
 fn turn_hint(found: Dim, want: Dim) -> Option<String> {
     (found.turns_into(want) && found.0[5] == 0)
@@ -232,6 +281,7 @@ impl Checker {
         }
         if self.errors.is_empty() {
             self.check_hangs();
+            self.check_motors(p);
         }
         if self.errors.is_empty() {
             for m in &p.machines {
@@ -545,10 +595,30 @@ impl Checker {
         Ok(i)
     }
 
+    /// A motor gets its `off` value when its rule doesn't hold, so the rule can't
+    /// have anything against that value.
+    fn check_motors(&mut self, p: &Program) {
+        for f in p.funcs.iter().filter(|f| matches!(f.role, Role::Motor(..))) {
+            let name = f.name.split('\'').next().unwrap();
+            let body = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_ref().map(|t| &t.kind).or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(&e.kind) } else { None })));
+            let (Some(E::If(rule, ..)), Some(E::Call(_, off))) = (body("watch"), body("off")) else { continue };
+            let E::Not(rule) = &rule.kind else { continue };
+            let mut asks = false;
+            visit_expr(rule, &mut |e| {
+                asks |= matches!(e.kind, E::Var(0) | E::Move(0));
+                true
+            });
+            if asks && holds(rule, &off[0].1) != Some(true) {
+                let v = &f.params[0].name;
+                self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of the rule. If it's wrong after a normal end, write `off ... on crash`")));
+            }
+        }
+    }
+
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
         let name = f.name.split('\'').next().unwrap();
-        if let Role::Motor(off, when) = f.role {
+        if let Role::Motor(off, when, _) = f.role {
             let (p, t) = (&f.params[0], self.insts[i].vars[0].ty.clone());
             let unit = if let Ty::Qty(d) = &t { d.name() } else { String::new() };
             if t.is_num() {

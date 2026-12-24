@@ -191,3 +191,53 @@ fn main() {
 }
 --- out
 10
+
+=== motor: a rule that refuses the safe value
+sensor fn hw_never() -> bool
+motor fn hw_brake(on: bool) when on || hw_never() off false
+fn main() { hw_brake(true) }
+--- error D059 can refuse its own `off` value
+=== motor: a rule that refuses the safe number
+type Speed = -1m/s..=1m/s
+sensor fn hw_never() -> bool
+motor fn hw_speed(v: Speed) when v < 0m/s || hw_never() off 0m/s
+fn main() { hw_speed(0m/s) }
+--- error D059 `v == ... ||`
+=== motor: a rule that allows the safe value
+type Speed = -1m/s..=1m/s
+sensor fn hw_never() -> bool
+motor fn hw_brake(on: bool) when !on || hw_never() off false
+motor fn hw_speed(v: Speed) when hw_never() || (v >= -0.5m/s && !(v > 0m/s)) off 0m/s
+fn main() { print("{hw_brake(true)} {hw_speed(1m/s)}") }
+--- out
+brake 0
+speed 0
+false false
+=== motor: off only after a crash, normal end
+motor fn hw_brake(on: bool) when true off true on crash
+fn main() {
+    hw_brake(true)
+    hw_brake(false)
+}
+--- out
+brake 1
+brake 0
+=== motor: off only after a crash, crash
+motor fn hw_brake(on: bool) when true off true on crash
+fn main() {
+    hw_brake(false)
+    let xs = [1]
+    for i in 0..2 { print(xs[i]) }
+}
+--- panic index
+brake 0
+1
+brake 1
+=== motor: off only after a crash, failing
+motor fn hw_brake(on: bool) off true on crash when true
+fn go() -> int ! str { fail "no" }
+fn main() -> int ! str {
+    hw_brake(false)
+    go()?
+}
+--- exit no

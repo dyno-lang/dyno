@@ -350,11 +350,16 @@ impl<'a> Parser<'a> {
         if f.params.len() != 1 || f.params[0].mode != Mode::Borrow || !matches!(f.ret, TyEx::Unit) {
             return err_hint("D003", sp, "a motor takes one value and gives nothing back", "for example `motor fn set_speed(speed: Speed) when true off 0m/s`");
         }
-        let (mut off, mut when) = (None, None);
+        let (mut off, mut when, mut crash) = (None, None, false);
         loop {
             if off.is_none() && self.is_kw("off") {
                 self.bump();
                 off = Some(self.expr()?);
+                if self.is_pair("on", "crash") {
+                    self.bump();
+                    self.bump();
+                    crash = true;
+                }
             } else if when.is_none() && self.is_kw("when") {
                 self.bump();
                 when = Some(self.expr()?);
@@ -377,7 +382,7 @@ impl<'a> Parser<'a> {
         let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
         out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
         out.push(make("'off", &[], TyEx::Unit, stop));
-        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), when.is_some()), ..f.clone() });
+        out.push(Func { name: format!("{}'run", f.name), role: Role::Motor(off.is_some(), when.is_some(), crash), ..f.clone() });
         out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
         Ok(())
     }

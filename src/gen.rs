@@ -158,6 +158,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
         touched: HashMap::new(),
     };
     let insts = std::mem::take(&mut g.ck.insts);
+    let at_crash: Vec<String> = insts.iter().filter(|f| matches!(f.role, Role::Motor(_, _, true))).map(|f| f.name.clone()).collect();
     let insts_names: Vec<String> = insts.iter().map(|f| if f.test { String::new() } else { f.name.clone() }).collect();
     g.fnames = insts.iter().enumerate().map(|(i, f)| c_name(i, f)).collect();
     g.find_touched(&insts);
@@ -189,7 +190,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
             let show = g.show(e, "&b", "r.u.v1.a0", false);
             write!(
                 end,
-                "int main(void) {{\n    dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down();\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
+                "int main(void) {{\n    dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down(true);\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
                 g.cty(&f.ret)
             )
             .unwrap();
@@ -204,9 +205,10 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
     let motors: Vec<&str> = insts_names.iter().filter_map(|n| n.strip_suffix("'run")).collect();
     let of = |n: &str, part: &str| g.fnames[insts_names.iter().position(|x| *x == format!("{n}'{part}")).unwrap()].clone();
     if !motors.is_empty() {
-        code.push_str("static void dy_motors_off(void) {\n");
+        code.push_str("static void dy_motors_off(bool crash) {\n");
         for n in &motors {
-            writeln!(code, "if (m_{n}.used) {}();", of(n, "off")).unwrap();
+            let only = if at_crash.contains(&format!("{n}'run")) { " && crash" } else { "" };
+            writeln!(code, "if (m_{n}.used{only}) {}();", of(n, "off")).unwrap();
         }
         code.push_str("}\nstatic bool dy_motors_on(void) {\nreturn false");
         for n in &motors {

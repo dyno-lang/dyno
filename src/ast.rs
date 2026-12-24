@@ -32,8 +32,9 @@ pub struct Param {
 pub enum Role {
     #[default]
     Plain,
-    /// A command that stays on. The flags say whether `off` and `when` are there.
-    Motor(bool, bool),
+    /// A command that stays on. The flags say whether `off` and `when` are there,
+    /// and whether `off` is only for crashes.
+    Motor(bool, bool, bool),
     /// The same motor, when it gets its `off` value.
     Stop,
     /// The flag says whether `fresh` is there.

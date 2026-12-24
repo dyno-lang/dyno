@@ -73,6 +73,10 @@ motor fn set_pump(power: Power)
   moving away, as `power == 0 ||` does here.
 - `off` is the safe value. The motor also gets it when the program ends, fails or
   crashes, in the order in which the motors are declared.
+  It is sent at bad moments, so it has to be safe at any time, and the rule must
+  allow it. A lock on a spinning machine is safe when it is shut, not when it is
+  open. If you want to leave it open after a normal end, write
+  `off true on crash`: the end of `main` then leaves the motor as it is.
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
   are blind, and there is no need to remember old readings yourself.
