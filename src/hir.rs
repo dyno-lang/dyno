@@ -219,6 +219,7 @@ pub struct FnInst {
     pub vars: Vec<Var>,
     pub body: HB,
     pub test: bool,
+    pub ext: bool,
 }
 
 /// Calls `f` on every expression in a block. `f` says whether to look inside.

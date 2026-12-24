@@ -224,8 +224,13 @@ impl<'a> Parser<'a> {
                     let hi = self.expr()?;
                     out.ranges.push(Range { name, lo, hi, span });
                 }
+                "extern" if self.is_pair("extern", "fn") => {
+                    self.bump();
+                    let f = self.func(true)?;
+                    out.funcs.push(f);
+                }
                 "fn" => {
-                    let f = self.func()?;
+                    let f = self.func(false)?;
                     out.funcs.push(f);
                 }
                 "machine" => {
@@ -243,7 +248,7 @@ impl<'a> Parser<'a> {
                         _ => return err("D003", span, "expected a test name in quotes"),
                     };
                     let body = self.block()?;
-                    out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None });
+                    out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None, ext: false });
                 }
                 _ => {
                     return err_hint(
@@ -303,7 +308,7 @@ impl<'a> Parser<'a> {
         Ok(v)
     }
 
-    fn func(&mut self) -> Res<Func> {
+    fn func(&mut self, ext: bool) -> Res<Func> {
         self.bump();
         let (mut name, span) = self.ident("a function name")?;
         let mut generics = self.generic_names()?;
@@ -325,8 +330,11 @@ impl<'a> Parser<'a> {
         } else {
             ret
         };
-        let body = self.block()?;
-        Ok(Func { name, generics, params, ret, body, span, machine: None })
+        if ext && (name.contains('.') || !generics.is_empty()) {
+            return err("D003", span, "a function from C has a plain name");
+        }
+        let body = if ext { Block { stmts: vec![], span } } else { self.block()? };
+        Ok(Func { name, generics, params, ret, body, span, machine: None, ext })
     }
 
     fn params(&mut self, owner: Option<TyEx>) -> Res<Vec<Param>> {

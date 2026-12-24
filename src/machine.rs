@@ -34,6 +34,7 @@ pub fn lower(m: &Machine) -> (Struct, Vec<Func>) {
         ret,
         body: Block { stmts, span },
         span,
+        ext: false,
         machine: Some(m.name.clone()),
     };
     let me_param = |mode| Param { name: "self".into(), mode, ty: me.clone(), span };

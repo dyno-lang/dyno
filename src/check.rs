@@ -526,13 +526,37 @@ impl Checker {
         }
         let ret = self.ty(&f.ret, &sub)?;
         let i = self.insts.len();
-        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test });
+        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test, ext: f.ext });
         self.hang.push(Hang::default());
         if !test {
             self.index.insert(key, i);
         }
-        self.queue.push_back((i, f.clone()));
+        if f.ext {
+            self.check_extern(i, f)?;
+        } else {
+            self.queue.push_back((i, f.clone()));
+        }
         Ok(i)
+    }
+
+    /// Only values that mean the same thing in C can go there and back.
+    fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
+        let hint = "numbers, measurements and `bool` can, and `T?` can come back";
+        for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
+            let t = self.insts[i].vars[v].ty.clone();
+            if p.mode != Mode::Borrow || !self.is_scalar(&t) || t == Ty::Unit || matches!(t, Ty::Named(..)) {
+                return err_hint("D054", p.span, format!("`{}` can't be passed to C", p.name), hint);
+            }
+        }
+        let r = self.insts[i].ret.clone();
+        let one = r.as_option().unwrap_or(&r);
+        if let Ty::Range(n) = one {
+            return err_hint("D054", f.span, format!("C can't promise that a value stays inside `{n}`"), format!("return the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
+        }
+        if !matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit) || (*one == Ty::Unit && r != Ty::Unit) {
+            return err_hint("D054", f.span, format!("`{r}` can't come back from C"), hint);
+        }
+        Ok(())
     }
 
     fn body(&mut self, i: usize, f: &Rc<Func>) -> Res<()> {

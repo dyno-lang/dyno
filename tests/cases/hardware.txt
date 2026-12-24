@@ -1,0 +1,36 @@
+=== extern: math from C
+extern fn fmax(a: m, b: m) -> m
+extern fn labs(n: int) -> int
+fn main() { print("{fmax(3m, 40cm)} {labs(-4)}") }
+--- out
+3 m 4
+
+=== extern: units are checked
+extern fn fmax(a: m, b: m) -> m
+fn main() { print(fmax(3m, 4s)) }
+--- error D011 found `s`
+
+=== extern: limits are checked
+type Power = 0..=100
+extern fn labs(n: Power) -> int
+fn main() { print(labs(101)) }
+--- error D020 outside `Power`
+
+=== extern: no text
+extern fn puts(s: str) -> int
+fn main() { print(puts("a")) }
+--- error D054 can't be passed to C
+
+=== extern: no promise about limits
+type Power = 0..=100
+extern fn labs(n: int) -> Power
+fn main() { print(labs(1)) }
+--- error D054 C can't promise
+
+=== extern can still be a name
+fn main() {
+    let extern = 1
+    print(extern)
+}
+--- out
+1

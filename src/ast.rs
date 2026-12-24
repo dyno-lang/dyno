@@ -37,6 +37,8 @@ pub struct Func {
     pub span: Span,
     /// Set for functions made from a machine, which may write its fields.
     pub machine: Option<String>,
+    /// The body is somewhere else, in C.
+    pub ext: bool,
 }
 
 #[derive(Clone, Debug)]

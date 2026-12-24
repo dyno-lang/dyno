@@ -23,6 +23,11 @@ typedef char dy_unit;
 typedef struct { char *p; int64_t len, cap; } dy_str; // cap 0: the text is part of the program
 
 #define DY_LIT(s, n) ((dy_str){(char *)(s), (n), 0})
+// The name a function from C has in the linker. A second name here keeps it from
+// clashing with the headers above.
+#define DY_TEXT_(x) #x
+#define DY_TEXT(x) DY_TEXT_(x)
+#define DY_SYMBOL(name) __asm__(DY_TEXT(__USER_LABEL_PREFIX__) #name)
 #define DY_COLD __attribute__((noinline, cold, noreturn))
 #define DY_IF_NOT(c) if (__builtin_expect(!(c), 0))
 
@@ -417,11 +422,20 @@ static void dy_show_quoted(dy_str *b, dy_str s) {
 
 // Tests run on a clock that only moves when the program looks at it or sleeps,
 // so a test that waits an hour is over at once.
+#ifdef DY_HOST_CLOCK
+extern double dyno_now(void);
+extern void dyno_sleep(double seconds);
+#endif
+
 static double dy_now(void) {
     if (dy_virtual) return dy_virtual_now += 1e-6;
+#ifdef DY_HOST_CLOCK
+    return dyno_now();
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+#endif
 }
 
 static void dy_sleep(double d) {
@@ -431,9 +445,13 @@ static void dy_sleep(double d) {
         return;
     }
     fflush(stdout);
+#ifdef DY_HOST_CLOCK
+    dyno_sleep(d);
+#else
     if (d > 1e9) d = 1e9;
     struct timespec t = {(time_t)d, (long)((d - (double)(time_t)d) * 1e9)};
     while (nanosleep(&t, &t) != 0) {}
+#endif
 }
 
 // ---- parallel loops ----

@@ -164,6 +164,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool) -> 
     let mut code = String::new();
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
+        if f.ext {
+            let (proto, body) = g.outside(f);
+            writeln!(protos, "{proto}\n{sig};").unwrap();
+            writeln!(code, "{sig} {{\n{body}\n}}\n").unwrap();
+            continue;
+        }
         writeln!(protos, "{sig};").unwrap();
         g.func(f);
         writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
@@ -803,6 +809,29 @@ impl Gen<'_> {
         }
         let ps = if ps.is_empty() { "void".into() } else { ps.join(", ") };
         format!("static {} {}({ps})", self.cty(&f.ret), self.fnames[i])
+    }
+
+    /// The C declaration of an `extern fn`, and a body that calls it. `T?` comes
+    /// back as `bool name(..., T *out)`.
+    fn outside(&mut self, f: &FnInst) -> (String, String) {
+        let mut tys = vec![];
+        let mut args = vec![];
+        for (v, _) in &f.params {
+            tys.push(self.cty(&f.vars[*v].ty));
+            args.push(format!("v{v}_{}", f.vars[*v].name));
+        }
+        let name = &f.name;
+        let (ret, body) = if let Some(t) = f.ret.as_option() {
+            tys.push(format!("{} *", self.cty(t)));
+            args.push("&r.u.v0.a0".into());
+            ("bool".into(), format!("{} r;\nr.tag = !x_{name}({});\nreturn r;", self.cty(&f.ret), args.join(", ")))
+        } else if f.ret == Ty::Unit {
+            ("void".into(), format!("x_{name}({});\nreturn 0;", args.join(", ")))
+        } else {
+            (self.cty(&f.ret), format!("return x_{name}({});", args.join(", ")))
+        };
+        let tys = if tys.is_empty() { "void".into() } else { tys.join(", ") };
+        (format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});"), body)
     }
 
     fn func(&mut self, f: &FnInst) {

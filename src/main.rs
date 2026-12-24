@@ -25,11 +25,16 @@ dyno 0.1.0
   dyno check file.dy          look for mistakes without building
   dyno emit file.dy           print the C code
 
+C files, objects and libraries after the program are linked into it, for
+`extern fn`.
+
 options
   -o name      name of the program that `build` writes
   --release    optimise, and stop checking whole numbers for overflow
   --native     use every instruction this computer has
   --sanitize   build with the address and undefined behaviour sanitizers
+  --host-clock take the time from `double dyno_now(void)` and
+               `void dyno_sleep(double seconds)` in the linked C code
   --tests      let `emit` print the test program
   --json       print mistakes as JSON, one per line
 ";
@@ -69,7 +74,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -80,7 +85,7 @@ fn main() {
             _ => rest.push(a),
         }
     }
-    let [cmd, file] = rest.as_slice() else {
+    let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
     if !["run", "build", "test", "check", "emit"].contains(&cmd.as_str()) {
@@ -133,6 +138,7 @@ fn main() {
     }
     let release = flags.contains("--release");
     let (settings, body) = gen::generate(&mut ck, &src, testing, release);
+    let settings = format!("{settings}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
         print!("{code}");
@@ -156,7 +162,7 @@ fn main() {
     if flags.contains("--sanitize") {
         k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);
     }
-    k.arg(&c).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
+    k.arg(&c).args(linked).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
     let r = k.output();
     let clean = |code: i32| -> ! {
         let _ = std::fs::remove_dir_all(&dir);
@@ -168,6 +174,10 @@ fn main() {
             clean(2)
         }
         Ok(r) if !r.status.success() => {
+            if !linked.is_empty() || program.funcs.iter().any(|f| f.ext) {
+                eprintln!("linking with the C code failed:\n{}", String::from_utf8_lossy(&r.stderr));
+                clean(3)
+            }
             eprintln!("the C compiler rejected the generated code. This is a bug in dyno:\n{}", String::from_utf8_lossy(&r.stderr));
             clean(3)
         }
