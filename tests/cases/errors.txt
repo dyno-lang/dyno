@@ -173,3 +173,9 @@ fn main() {
 --- out
 inf -inf
 true
+=== a keyword as a name
+fn main() {
+    let fail = 3
+    print(fail)
+}
+--- error D003 `fail` is a keyword, so it can't be a variable name

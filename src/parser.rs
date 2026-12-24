@@ -110,7 +110,7 @@ impl<'a> Parser<'a> {
     fn ident(&mut self, what: &str) -> Res<(String, Span)> {
         match self.tok().clone() {
             Tok::Ident(s) if !KEYWORDS.contains(&s.as_str()) => Ok((s, self.bump().span)),
-            Tok::Ident(s) => err("D003", self.span(), format!("`{s}` is a keyword, so it can't be {what}")),
+            Tok::Ident(s) => err_hint("D003", self.span(), format!("`{s}` is a keyword, so it can't be {what}"), format!("use another name. The keywords are {}", KEYWORDS.join(" "))),
             _ => err("D003", self.span(), format!("expected {what}, found {}", self.show())),
         }
     }
