@@ -1,0 +1,59 @@
+// A gripper that holds an egg without breaking it. It is a library for the C++
+// program in gripper.cpp: `dyno lib examples/gripper.dy`.
+
+type Force = 0N..=4N
+
+sensor fn guard_closed() -> bool
+sensor fn finger_force() -> N? fresh 50ms
+
+motor fn squeeze(force: Force)
+    when force == 0N || guard_closed()
+    when force == 0N || finger_force() < 5N
+    off 0N
+
+// Closes on the egg with this force, or with the most that is allowed.
+// False when the gripper may not close now.
+export fn hold(force: N) -> bool {
+    squeeze(Force.clamp(force))
+}
+
+export fn let_go() {
+    squeeze(0N)
+}
+
+// What the fingers feel, if the sensor answers.
+export fn felt() -> N? {
+    finger_force()
+}
+
+export fn holding() -> bool {
+    sent(squeeze) > 0N
+}
+
+test "never more than the egg can take" {
+    given guard_closed() = true
+    given finger_force() = 1N
+    assert hold(30N)
+    assert sent(squeeze) == 4N
+}
+
+test "the guard opens" {
+    given guard_closed() = true
+    given finger_force() = 1N
+    assert hold(2N)
+    given guard_closed() = false
+    sleep(10ms)
+    assert sent(squeeze) == 0N
+    assert !hold(2N)
+}
+
+test "the force sensor goes quiet, or reads too much" {
+    given guard_closed() = true
+    given finger_force() = 1N
+    assert hold(2N)
+    given finger_force() = none
+    sleep(100ms)
+    assert sent(squeeze) == 0N
+    given finger_force() = 6N
+    assert !hold(2N)
+}

@@ -94,6 +94,29 @@ fn library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The example in examples/gripper.cpp has to keep working.
+#[test]
+fn example() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("dyno-gripper-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(root.join("examples/gripper.dy")).arg("-o").arg(dir.join("gripper")));
+    assert!(s == 0, "the library doesn't build\n{e}");
+    let exe = dir.join("gripper").with_extension(if windows() { "exe" } else { "bin" });
+    let mut c = Command::new(cxx());
+    c.arg("-std=c++17").arg(root.join("examples/gripper.cpp")).arg("-I").arg(&dir).arg("-L").arg(&dir).arg("-lgripper").arg("-o").arg(&exe);
+    c.args(if windows() { &["-static", "-lwinmm"][..] } else { &["-lm", "-pthread"][..] });
+    let Ok(o) = c.output() else {
+        println!("no {}, so the example wasn't built", cxx());
+        return;
+    };
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let (s, o, e) = start(&exe, "");
+    let want = "fingers: 4.0 N\nasked for 30 N: holding\nthe guard opens\nfingers: 0.0 N\nstill holding: no\nasked again: refused\nthe fingers feel 0.0 N";
+    assert!(s == 0 && o == want, "{s}\n{o}\n{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn nothing_to_export() {
     let dir = std::env::temp_dir().join(format!("dyno-nolib-{}", std::process::id()));
