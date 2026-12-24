@@ -1,0 +1,146 @@
+// A joint with a servo that is told where to go. Its motor here is a speed, so
+// stopping it means that it stays where it is. servo.c turns the speed into the
+// next place to go.
+//
+//   dyno test examples/servo.dy
+//   dyno run examples/servo.dy examples/servo.c
+
+type Speed = -1rad/s..=1rad/s
+
+sensor fn joint_angle() -> rad? fresh 100ms
+sensor fn stop_pressed() -> bool
+
+// The joint can turn from -1.5 to 1.5 rad. A reading may be 100 ms old, and at
+// 1 rad/s the joint is 0.1 rad further by then, so the rules end at 1.4.
+motor fn turn(v: Speed)
+    when v == 0rad/s || !stop_pressed()
+    when v <= 0rad/s || joint_angle() < 1.4rad
+    when v >= 0rad/s || joint_angle() > -1.4rad
+    off 0rad/s
+
+enum End {
+    There
+    Refused
+    Blind
+    Late
+}
+
+fn turn_to(goal: rad) -> End {
+    let end = within 5s {
+        var how = End.There
+        every 20ms {
+            let at = joint_angle() else {
+                how = End.Blind
+                break
+            }
+            let left = goal - at
+            if abs(left) < 0.01rad { break }
+            // slower when it is nearly there
+            if !turn(Speed.clamp(left * 4.0 / 1s)) {
+                how = End.Refused
+                break
+            }
+        }
+        how
+    } else {
+        End.Late
+    }
+    turn(0rad/s)
+    end
+}
+
+fn main() {
+    for goal in [1rad, -0.5rad, 2rad] {
+        let end = turn_to(goal)
+        let at = joint_angle() else 0rad
+        print("to {goal}: {end} at {round(at / 1rad * 100.0) / 100.0} rad")
+    }
+}
+
+test "it turns both ways in the middle" {
+    given stop_pressed() = false
+    given joint_angle() = 0rad
+    assert turn(1rad/s)
+    assert turn(-1rad/s)
+}
+
+test "not past either end, but back from it" {
+    given stop_pressed() = false
+    given joint_angle() = 1.4rad
+    assert !turn(0.5rad/s)
+    assert turn(-0.5rad/s)
+    given joint_angle() = -1.4rad
+    assert !turn(-0.5rad/s)
+    assert turn(0.5rad/s)
+}
+
+test "it stops by itself at the end" {
+    given stop_pressed() = false
+    given joint_angle() = 1rad
+    assert turn(1rad/s)
+    given joint_angle() = 1.4rad after 1s
+    sleep(2s)
+    assert all_sent(turn) == [1rad/s, 0rad/s]
+    given joint_angle() = -1rad
+    assert turn(-1rad/s)
+    given joint_angle() = -1.4rad after 1s
+    sleep(2s)
+    assert sent(turn) == 0rad/s
+}
+
+test "the stop button" {
+    given joint_angle() = 0rad
+    given stop_pressed() = false
+    assert turn(1rad/s)
+    given stop_pressed() = true
+    sleep(10ms)
+    assert sent(turn) == 0rad/s
+    assert !turn(-1rad/s)
+    assert turn(0rad/s)
+}
+
+test "no reading, no turning" {
+    given stop_pressed() = false
+    given joint_angle() = 0rad
+    assert turn(1rad/s)
+    given joint_angle() = none
+    sleep(100ms)
+    assert sent(turn) == 0rad/s
+    assert !turn(-1rad/s)
+}
+
+test "turn_to slows down and stops" {
+    given stop_pressed() = false
+    given joint_angle() = 0rad
+    given joint_angle() = 0.9rad after 1s
+    given joint_angle() = 1rad after 2s
+    assert turn_to(1rad) == End.There
+    let got = all_sent(turn)
+    assert got[0] == 1rad/s
+    assert got[got.len - 1] == 0rad/s
+    var slowed = false
+    for v in got {
+        if v > 0rad/s && v < 0.5rad/s { slowed = true }
+    }
+    assert slowed
+}
+
+test "turn_to says why it gave up" {
+    given stop_pressed() = false
+    given joint_angle() = 0rad
+    assert turn_to(1rad) == End.Late
+    given stop_pressed() = true
+    assert turn_to(1rad) == End.Refused
+    given joint_angle() = none
+    sleep(100ms)
+    assert turn_to(1rad) == End.Blind
+    assert sent(turn) == 0rad/s
+}
+
+test "a crash leaves it where it is" {
+    given stop_pressed() = false
+    given joint_angle() = 0rad
+    assert turn(1rad/s)
+    program_crashes()
+    assert sent(turn) == 0rad/s
+}

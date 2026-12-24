@@ -24,3 +24,5 @@ jobs:
       - run: cargo test --release
       - run: ./target/release/dyno run examples/shapes.dy
       - run: ./target/release/dyno test examples/tank.dy
+      - run: ./target/release/dyno test examples/servo.dy
+      - run: ./target/release/dyno run examples/servo.dy examples/servo.c
