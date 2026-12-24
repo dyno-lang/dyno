@@ -1,0 +1,147 @@
+=== a value inside
+type Percent = 0..=100
+fn main() {
+    let p: Percent = 40
+    print(p)
+}
+--- out
+40
+=== clamp
+type Percent = 0..=100
+fn main() {
+    let n = 250
+    print(Percent.clamp(n))
+}
+--- out
+100
+=== clamp from below with units
+type Tilt = -10deg..=10deg
+fn main() {
+    let a = -45deg
+    print(round(Tilt.clamp(a) to deg))
+}
+--- out
+-10.0
+=== check
+type Percent = 0..=100
+fn main() {
+    let a = 50
+    let b = 101
+    print(Percent.check(a))
+    print(Percent.check(b))
+}
+--- out
+some(50)
+none
+=== a range works as its base
+type Percent = 0..=100
+fn half(n: int) -> int { n / 2 }
+fn main() {
+    let p: Percent = 80
+    print(half(p) + p)
+}
+--- out
+120
+=== match on a range needs no default
+type Level = 0..=3
+fn name(l: Level) -> str {
+    match l {
+        0 => "off"
+        1 | 2 => "on"
+        3 => "max"
+    }
+}
+fn main() { print(name(2)) }
+--- out
+on
+=== a range in a struct
+type Duty = 0.0..=1.0
+struct Motor { duty: Duty }
+fn main() {
+    let m = Motor { duty: 0.5 }
+    print(m)
+}
+--- out
+Motor { duty: 0.5 }
+=== constant sums are checked
+type Percent = 0..=100
+fn main() {
+    let p: Percent = 60 + 40
+    print(p)
+}
+--- out
+100
+=== a literal outside
+type Elbow = -90deg..=90deg
+fn main() { let a: Elbow = 400deg }
+--- error D020 400deg is outside `Elbow`, which goes from -90deg to 90deg
+=== a sum outside
+type Percent = 0..=100
+fn main() { let p: Percent = 60 + 41 }
+--- error D020 101 is outside
+=== a value that isn't known
+type Percent = 0..=100
+fn f(n: int) -> Percent { n }
+fn main() {}
+--- error D021 Percent.clamp
+=== arithmetic leaves the range
+type Percent = 0..=100
+fn f(p: Percent) -> Percent { p + 1 }
+fn main() {}
+--- error D021
+=== changing in place leaves the range
+type Percent = 0..=100
+fn main() {
+    var p: Percent = 5
+    p += 1
+}
+--- error D021
+=== a range can't be changed through its base
+type Percent = 0..=100
+fn bump(mut n: int) { n += 1000 }
+fn main() {
+    var p: Percent = 5
+    bump(mut p)
+}
+--- error D010
+=== one range into another
+type Small = 0..=10
+type Big = 0..=100
+fn f(b: Big) -> Small { b }
+fn main() {}
+--- error D021
+=== an empty range
+type Bad = 5..=1
+fn main() {}
+--- error D009
+=== mixed ends
+type Bad = 1m..=5s
+fn main() {}
+--- error D010
+=== wrong unit in a range
+type Elbow = -90deg..=90deg
+fn main() { let a: Elbow = 5m }
+--- error D010
+=== not a number can't be limited
+type Duty = 0.0..=1.0
+fn main() {
+    var x = 0.0
+    x = x / x
+    print(Duty.clamp(x))
+}
+--- panic not a number
+=== not a number is not in a range
+type Duty = 0.0..=1.0
+fn main() {
+    var x = 0.0
+    x = x / x
+    print(Duty.check(x))
+}
+--- out
+none
+=== a range in a list
+type Percent = 0..=100
+fn main() {
+    let xs: [Percent] = [1, 2, 300]
+}
+--- error D020 300

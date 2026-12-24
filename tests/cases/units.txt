@@ -1,0 +1,158 @@
+=== speed from distance and time
+fn main() {
+    let v = 100m / 10s
+    print(v)
+}
+--- out
+10 m/s
+=== units convert when written
+fn main() { print(1km + 5m) }
+--- out
+1005 m
+=== show in another unit
+fn main() { print(90km/h to m/s) }
+--- out
+25.0
+=== force from mass and acceleration
+fn main() { print(2kg * 3m/s^2) }
+--- out
+6 N
+=== torque and speed give power
+fn main() {
+    let p = 10N * 2m / 4s
+    print(p)
+}
+--- out
+5 W
+=== the same unit cancels
+fn main() { print(10m / 4m) }
+--- out
+2.5
+=== number times unit
+fn main() { print(3 * 2m + 2m * 0.5) }
+--- out
+7 m
+=== negative units
+fn main() { print(-5m + 2m) }
+--- out
+-3 m
+=== square root of an area
+fn main() { print(sqrt(16m^2)) }
+--- out
+4 m
+=== sine of an angle
+fn main() { print(round(sin(90deg))) }
+--- out
+1.0
+=== a unit type in a function
+fn stop(v: m/s, brake: m/s^2) -> s { v / brake }
+fn main() { print(stop(10m/s, 5m/s^2)) }
+--- out
+2 s
+=== ohms law
+fn main() { print(12V / 4ohm to A) }
+--- out
+3.0
+=== own unit
+unit inch = 2.54cm
+fn main() { print(10inch to cm) }
+--- out
+25.4
+=== spaces divide by a variable
+fn main() {
+    let s = 2.0
+    print(10m / s)
+}
+--- out
+5 m
+=== rpm
+fn main() { print(round(60rpm to rev/s)) }
+--- out
+1.0
+=== comparing units
+fn main() { print(1km > 999m) }
+--- out
+true
+=== atan2 gives an angle
+fn main() { print(round(atan2(1m, 1m) to deg)) }
+--- out
+45.0
+=== min of units
+fn main() { print(min(3m, 200cm)) }
+--- out
+2 m
+=== list of units
+fn main() { print([1m, 50cm]) }
+--- out
+[1 m, 0.5 m]
+=== frequency
+fn main() { print(1 / 10ms) }
+--- out
+100 Hz
+=== metres and seconds
+fn main() { let x = 5m + 3s }
+--- error D011 left is in `m`, right is in `s`
+=== a plain number is not a length
+fn main() { let x = 5m + 3 }
+--- error D011 a plain number
+=== comparing different units
+fn main() { print(5m < 3kg) }
+--- error D011
+=== a number where a length is needed
+fn f(x: m) {}
+fn main() { f(5) }
+--- error D011 a plain number has no unit
+=== wrong unit for a function
+fn f(x: m) {}
+fn main() { f(5kg) }
+--- error D011 expected `m`, found `kg`
+=== wrong unit for the result
+fn f(d: m, t: s) -> m/s { d * t }
+fn main() {}
+--- error D011 expected `m/s`, found `m*s`
+=== a pound of force is converted
+struct Impulse { total: N*s }
+fn burn(force: lbf, time: s) -> Impulse { Impulse { total: force * time } }
+fn main() { print(round((burn(1lbf, 1s).total to N*s) * 100.0)) }
+--- out
+445.0
+=== the mars orbiter, in the right unit
+fn burn(force: N, time: s) -> N*s { force * time }
+fn main() {
+    let p = burn(1lbf, 1s) to N*s
+    print(round(p * 100.0))
+}
+--- out
+445.0
+=== the mars orbiter, without a unit
+fn burn(force: N, time: s) -> N*s { force * time }
+fn main() { burn(4.45, 1s) }
+--- error D011
+=== sine needs an angle
+fn main() { print(sin(1.5)) }
+--- error D011 needs an angle
+=== a unit can't become a plain number by accident
+fn main() { let x: float = 5m }
+--- error D011 with `to`
+=== int of a unit
+fn main() { print(int(5m)) }
+--- error D011 say which unit
+=== unknown unit
+fn main() { let x = 5parsec }
+--- error D006 unknown unit `parsec`
+=== to a wrong unit
+fn main() { print(5m to s) }
+--- error D011 can't be shown
+=== square root without a unit
+fn main() { print(sqrt(5m)) }
+--- error D011 has no unit
+=== whole numbers don't mix with units
+fn main() {
+    let n = 3
+    print(n * 2m)
+}
+--- error D010 float(...)
+=== a unit twice
+unit m = 5cm
+fn main() {}
+--- error D005 already exists
