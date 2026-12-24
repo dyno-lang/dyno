@@ -30,13 +30,14 @@ Wine without a window has no Ctrl+Break, so there the programs are stopped with
 | macOS | 1,680 | 0 | 85 ms |
 | Linux | 2,040 | 0 | 61 ms |
 | Windows (Wine) | 800 | 0 | 87 ms |
+| Windows | 960 | 0 | 61 ms |
 
 "Before" looked at the rules only when a motor got a new value and in `sleep`
 and `every`. Now it does so in every loop, and a second thread stops a program
 that is stuck. The longest wait is how long a motor kept a forbidden value.
 
-These are seeds 421 and 422 on a Mac, 401 and 402 on Linux, 411 and 412 on
-Windows, all first used when the code was finished. In the second seed of each,
+These are seeds 421 and 422 on a Mac, 401 and 402 on Linux, 411 and 412 under
+Wine, 511 and 5111 on Windows (a GitHub runner), all first used when the code was finished. In the second seed of each,
 half of the programs had a stuck driver (`JAMS=0.5`). An earlier version was also
 attacked with 5,760 programs on the Mac (seeds 101 to 106), and none broke a rule.
 

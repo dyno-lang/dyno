@@ -30,9 +30,8 @@ This is very early. Things will break and change.
 ## Try it
 
 You need Rust and a C compiler: `cc` on macOS and Linux, and `gcc` from MinGW-w64
-on Windows. I use it on an Apple Silicon Mac and have tested it on Linux (x86-64, gcc and
-clang). The Windows version passes the same tests under Wine, but I haven't had it
-on a real Windows machine yet.
+on Windows. I use it on an Apple Silicon Mac. The tests also run on Linux (gcc and
+clang) and Windows after every push.
 
 ```sh
 git clone https://github.com/dyno-lang/dyno && cd dyno
