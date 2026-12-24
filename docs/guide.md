@@ -84,6 +84,11 @@ motor fn set_pump(power: Power)
   allow it. A lock on a spinning machine is safe when it is shut, not when it is
   open. If you want to leave it open after a normal end, write
   `off true on crash`: the end of `main` then leaves the motor as it is.
+- A joint that is told where to go, as most servos are, has no value that is
+  safe at any time: `off 0rad` would swing it to zero whenever it is stopped.
+  Declare it by its speed, `motor fn turn(v: Speed) ... off 0rad/s`, with a
+  sensor for its angle, and let the C side turn the speed into the next place
+  to go. Then stopping means staying where it is.
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
   are blind, and there is no need to remember old readings yourself.
@@ -151,6 +156,11 @@ void set_pump(int64_t power) { ... }        // motor fn set_pump(power: Power)
 bool lid_closed(void) { ... }               // sensor fn lid_closed() -> bool
 bool water_level(double *out) { ... }       // sensor fn water_level() -> cm? fresh 500ms
 ```
+
+These functions are called often, every few milliseconds while a motor is on, so
+they have to answer at once. When a reading takes long to get, as over a network,
+fetch it on a thread of your own in C, and let the sensor function give each new
+reading once and `false` in between. `fresh` covers the time between two readings.
 
 ## A library for C and C++
 
