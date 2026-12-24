@@ -10,6 +10,8 @@ jobs:
         include:
           - { os: ubuntu-latest, cc: gcc }
           - { os: ubuntu-latest, cc: clang }
+          - { os: ubuntu-24.04-arm, cc: gcc } # like a Raspberry Pi or a Jetson
+          - { os: ubuntu-24.04-arm, cc: clang }
           - { os: macos-latest, cc: cc }
           - { os: windows-latest, cc: gcc }
     runs-on: ${{ matrix.os }}
