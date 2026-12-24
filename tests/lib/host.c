@@ -47,6 +47,13 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "stuck")) wait_ms(3000);
     if (!strcmp(what, "exit")) exit(3);
     if (!strcmp(what, "crash")) abort();
+    if (!strcmp(what, "failed")) {
+        // the program above failed, and takes its time to leave
+        dyno_failed();
+        wait_ms(300);
+        printf("asked after it failed: %d\n", (int)pump_run(40));
+        return 4;
+    }
     if (!strcmp(what, "panic")) pump_third(7);
     if (!strcmp(what, "thread")) from_another_thread();
     if (!strcmp(what, "after")) {

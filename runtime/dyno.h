@@ -1005,4 +1005,12 @@ void dyno_stop(void) {
     dy_shut_down(false);
     fflush(stdout);
 }
+
+// What is above the library failed and may take long over saying so. From any
+// other thread this does nothing: the one that calls is still at work.
+void dyno_failed(void) {
+    if (!dy_started || !DY_SAME(dy_caller, DY_CALLER())) return;
+    dy_shut_down(true);
+    fflush(stdout);
+}
 #endif

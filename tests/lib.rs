@@ -62,6 +62,7 @@ fn check(exe: &Path) {
         ("exit", Some(3), "pump 0\nlight 1", ""),
         ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
         ("crash", None, "pump 0\nlight 1", ""),
+        ("failed", Some(4), "pump 0\nlight 1\nasked after it failed: 0", ""),
         ("panic", Some(101), "pump 0\nlight 1", "index 7 is outside a list of 3"),
         ("thread", Some(101), "pump 0\nlight 1", "pump_run: called from a second thread"),
     ];
@@ -121,8 +122,9 @@ fn from_python() {
         ("slow", &[0], &slow, ""),
         ("after", &[0], "pump 0\nasked after the end: False", ""),
         ("exit", &[3], "pump 0\nlight 1", ""),
-        // some Pythons take longer than a tenth of a second to report an error
-        ("raise", &[1, 101], "pump 0\nlight 1", "a bug in the program"),
+        ("exit slowly", &[3], "pump 0\nlight 1", ""),
+        ("raise", &[1], "pump 0\nlight 1", "a bug in the program"),
+        ("raise slowly", &[1], "pump 0\nlight 1", "a bug in the program"),
         ("stuck", &[101], "pump 0\nlight 1", "stuck for a tenth of a second"),
         ("panic", &[101], "pump 0\nlight 1", "index 7 is outside a list of 3"),
     ];

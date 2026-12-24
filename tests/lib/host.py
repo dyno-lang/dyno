@@ -1,15 +1,28 @@
 # Calls the library made from pump.dy through its Python module. The first
 # argument is the folder with the module, the second says what goes wrong.
+import atexit
 import os
 import signal
 import sys
 import threading
 import time
 
+what = sys.argv[2]
+
+
+def slow_report(*error):
+    time.sleep(0.3)
+    sys.__excepthook__(*error)
+
+
+# some systems take their time to report an error, or to leave
+if what == "raise slowly":
+    sys.excepthook = slow_report
+if what == "exit slowly":
+    atexit.register(time.sleep, 0.3)
+
 sys.path.insert(0, sys.argv[1])
 import pump
-
-what = sys.argv[2]
 
 
 def say(text):
@@ -25,9 +38,9 @@ say("no level" if missing is None else f"missing {missing:.2f} m")
 pump.light(False)
 if what == "stuck":
     time.sleep(3)
-if what == "exit":
+if what.startswith("exit"):
     sys.exit(3)
-if what == "raise":
+if what.startswith("raise"):
     raise ValueError("a bug in the program")
 if what == "interrupt":
     os.kill(os.getpid(), signal.SIGINT)

@@ -1018,9 +1018,9 @@ impl Gen<'_> {
         let from = std::path::Path::new(&self.src.files[0].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
         let mut p = format!("\"\"\"Made by `dyno lib {from} --python`. Change {from}, not this file.\n\nA measurement is a plain number in metres, kilograms, seconds, amperes, kelvin\nand radians. Call these functions from one thread.");
         if motors {
-            p.push_str(" While a motor is on, call\nat least every 50 ms: `dyno_look()` if there is nothing else to ask. If no call\ncomes for a tenth of a second, or Python crashes or ends, every motor gets its\n`off` value. A program that stopped calling is ended.");
+            p.push_str(" While a motor is on, call\nat least every 50 ms: `dyno_look()` if there is nothing else to ask. If no call\ncomes for a tenth of a second, or Python crashes or ends, every motor gets its\n`off` value. A program that stopped calling is ended. After an error that\nnothing catches the motors are off before Python reports it.");
         }
-        write!(p, "\n\"\"\"\nimport ctypes as _c\nimport os as _os\nimport sys as _sys\n\n_file = {{\"darwin\": \"lib{lib}.dylib\", \"win32\": \"{lib}.dll\"}}.get(_sys.platform, \"lib{lib}.so\")\n_lib = _c.CDLL(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _file))\n\n\ndef _c_function(name, result, *values):\n    f = getattr(_lib, name)\n    f.restype = result\n    f.argtypes = list(values)\n    return f\n").unwrap();
+        write!(p, "\n\"\"\"\nimport atexit as _atexit\nimport ctypes as _c\nimport os as _os\nimport sys as _sys\n\n_file = {{\"darwin\": \"lib{lib}.dylib\", \"win32\": \"{lib}.dll\"}}.get(_sys.platform, \"lib{lib}.so\")\n_lib = _c.CDLL(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _file))\n\n\ndef _c_function(name, result, *values):\n    f = getattr(_lib, name)\n    f.restype = result\n    f.argtypes = list(values)\n    return f\n").unwrap();
         let safe = |n: &str| if PY_WORDS.contains(&n) || n.starts_with("dyno_") { format!("{n}_") } else { n.to_string() };
         for f in insts.iter().filter(|f| f.role == Role::Export) {
             let ctype = |g: &mut Gen, t: &Ty| format!("_c.c_{}", g.cty(t).trim_end_matches("_t"));
@@ -1050,6 +1050,11 @@ impl Gen<'_> {
             };
             let types: String = types.iter().map(|t| format!(", {t}")).collect();
             write!(p, "\n\n_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
+        }
+        if motors {
+            // Python can take longer than a tenth of a second to report an error or to
+            // leave, and a program that was ended for that never shows its error
+            p.push_str("\n\ndef _failed(*error):\n    _lib.dyno_failed()\n    _reported(*error)\n\n\n_reported = _sys.excepthook\n_sys.excepthook = _failed\n_atexit.register(_lib.dyno_failed)\n");
         }
         p.push_str("\n\ndef dyno_look():\n    \"\"\"Looks at the rules of the motors.\"\"\"\n    _lib.dyno_look()\n\n\ndef dyno_stop():\n    \"\"\"The normal end: every motor gets its `off` value, and none runs after it.\"\"\"\n    _lib.dyno_stop()\n");
         self.ck.insts = insts;
@@ -1084,7 +1089,7 @@ impl Gen<'_> {
             }
             writeln!(h, "// {sig}\n{};", self.export(i, f, &c_word(lib)).0).unwrap();
         }
-        h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n");
+        h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid dyno_failed(void);\n");
         // every motor, sensor and other function that the program takes from C
         let mut theirs = String::new();
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Plain | Role::Motor(..) | Role::Sensor(_))) {
