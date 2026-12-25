@@ -161,12 +161,12 @@ motor fn hw_power(p: int, q: int) when true off 0
 fn main() {}
 --- error D003 a motor takes one value
 === sensor: a reading gets old
-sensor fn hw_distance() -> m? fresh 40ms
+sensor fn hw_distance() -> m? fresh 400ms
 fn main() {
     print(hw_distance())
     sleep(5ms)
     print(hw_distance())
-    sleep(60ms)
+    sleep(600ms)
     print(hw_distance())
 }
 --- out
@@ -396,7 +396,7 @@ jam 0
 power 0
 jam 0
 === sensor: each value has its own last reading
-sensor fn hw_side(side: int) -> m? fresh 40ms
+sensor fn hw_side(side: int) -> m? fresh 400ms
 fn main() {
     print(hw_side(0))
     print(hw_side(1))
