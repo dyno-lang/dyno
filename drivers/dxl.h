@@ -11,6 +11,9 @@
 #ifndef DYNO_DXL_H
 #define DYNO_DXL_H
 #include <stdbool.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct {
     const char *port; // such as "/dev/ttyUSB0". Left out, it is what DXL_PORT says
@@ -25,4 +28,7 @@ bool dxl_angle(dxl_bus *bus, int id, double *out);
 // How fast servo `id` is to turn, in radians a second. 0 means: stay where you are.
 void dxl_speed(dxl_bus *bus, int id, double v);
 
+#ifdef __cplusplus
+}
+#endif
 #endif
