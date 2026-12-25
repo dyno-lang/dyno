@@ -871,6 +871,7 @@ dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno mcu file.dy              write C code for a microcontroller
 dyno ros2 file.dy             write a ROS 2 package with the program as a node
 dyno fmt file.dy              put a file into the layout of this page
+dyno lsp                      a language server, for an editor
 dyno guide                    print this page
 ```
 
@@ -892,3 +893,9 @@ is never closed is left alone, with the mistake.
 `dyno fmt --check arm.dy` changes nothing. It prints the files that are not in
 the layout and exits with 1 if there are any, for a check before a commit.
 `dyno fmt -` reads a program on stdin and prints it, for an editor.
+
+`dyno lsp` speaks the Language Server Protocol over its input and output. An
+editor that starts it gets the mistakes in a file while it is typed, the type
+of what the cursor is on, with its unit and its frame, and the place where a
+name is declared. It reads the text from the editor and not from the disk, so
+nothing has to be saved first.
