@@ -404,6 +404,9 @@ impl Checker {
             self.check_motors(p);
         }
         if self.errors.is_empty() {
+            self.check_answers(p);
+        }
+        if self.errors.is_empty() {
             for m in &p.machines {
                 if let Err(e) = self.explore(m) {
                     self.errors.push(*e);
@@ -844,6 +847,64 @@ impl Checker {
                 let v = &f.params[0].name;
                 self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of every `when` that looks at `{v}`. If it's wrong after a normal end, write `off ... on crash`")));
             }
+        }
+    }
+
+    /// A motor that says no has to be heard. Its answer can be dropped only
+    /// where it can't be a no: the value is its `off` value, or it has no rule.
+    fn check_answers(&mut self, p: &Program) {
+        let mut motors: HashMap<&str, Option<Const>> = HashMap::new();
+        for f in p.funcs.iter().filter(|f| matches!(f.role, Role::Motor(..))) {
+            let name = f.name.split('\'').next().unwrap();
+            let last = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_deref().or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(e) } else { None })));
+            if (0..).map_while(|k| last(&format!("when{k}"))).all(|e| matches!(e.kind, E::Bool(true))) {
+                continue;
+            }
+            let off = match last("off").map(|e| &e.kind) {
+                Some(E::Call(_, off)) => fold(&off[0].1),
+                _ => None,
+            };
+            motors.insert(name, off);
+        }
+        // what a statement gives is dropped, and so is the last line of each
+        // block that stands for it
+        fn dropped<'a>(e: &'a TE, out: &mut Vec<&'a TE>) {
+            let mut end = |b: &'a HB| {
+                if let Some(e) = &b.tail {
+                    dropped(e, out)
+                }
+            };
+            match &e.kind {
+                E::Call(..) => out.push(e),
+                E::If(_, a, b) | E::Within(_, a, b) => {
+                    end(a);
+                    end(b)
+                }
+                E::Match(_, _, arms) => arms.iter().for_each(|a| end(&a.1)),
+                E::Block(b) | E::Arena(b) => end(b),
+                _ => {}
+            }
+        }
+        let mut found = vec![];
+        for inst in self.insts.iter().filter(|i| !i.name.contains('\'')) {
+            walk(&inst.body, &mut |n| {
+                if let Node::Stmt(HS::Expr(e)) = n {
+                    let mut calls = vec![];
+                    dropped(e, &mut calls);
+                    for c in calls {
+                        let E::Call(f, args) = &c.kind else { continue };
+                        let name = self.insts[*f].name.as_str();
+                        let Some(off) = motors.get(name) else { continue };
+                        if off.is_none() || *off != fold(&args[0].1) {
+                            found.push((name.to_string(), c.span));
+                        }
+                    }
+                }
+                true
+            });
+        }
+        for (name, span) in found {
+            self.errors.push(*diag_hint("D081", span, format!("`{name}` can say no, and the answer is ignored"), format!("when its rule doesn't hold the motor gets its `off` value and the call gives `false`. Use the answer, as in `if !{name}(...) {{ ... }}`, or write `let _ = {name}(...)` where a no doesn't matter")));
         }
     }
 
