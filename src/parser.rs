@@ -655,7 +655,13 @@ impl<'a> Parser<'a> {
 
     fn ty_atom(&mut self) -> Res<TyEx> {
         if self.eat("[") {
+            let at = self.span();
             let t = self.ty()?;
+            if self.eat(":") {
+                let v = self.ty()?;
+                self.need("]")?;
+                return Ok(TyEx::Map(Box::new(t), Box::new(v), at));
+            }
             if self.eat(";") {
                 let s = self.span();
                 let Tok::Int(n) = self.bump().tok else {
@@ -787,9 +793,24 @@ impl<'a> Parser<'a> {
                 return err_hint("D053", lo, "a parallel loop has to change the items it goes through", "write `parallel for mut x in list { ... }`");
             }
             let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
+            // `for key, value in map`
+            let second = if self.eat(",") {
+                if mutable {
+                    return err_hint("D003", lo, "`for mut` is for changing the items of a list", "go through `map.keys()` and change `map[key]`");
+                }
+                if self.eat("_") {
+                    Some("_".to_string())
+                } else {
+                    Some(self.value_name("a variable name")?.0)
+                }
+            } else {
+                None
+            };
             self.need_kw("in")?;
             let a = self.head()?;
-            let iter = if self.is("..") || self.is("..=") {
+            let iter = if let Some(value) = second {
+                Iter::Pairs(value, a)
+            } else if self.is("..") || self.is("..=") {
                 let closed = self.is("..=");
                 self.bump();
                 if mutable {
@@ -1093,8 +1114,26 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let kind = self.nested(|p| {
                     let mut v = vec![];
+                    // `[:]` is a map with nothing in it
+                    if p.is(":") && matches!(p.toks.get(p.p + 1).map(|t| &t.tok), Some(Tok::Op("]"))) {
+                        p.bump();
+                        p.bump();
+                        return Ok(EK::Map(vec![]));
+                    }
+                    let mut pairs = vec![];
                     while !p.eat("]") {
                         v.push(p.expr()?);
+                        if v.len() == 1 && pairs.is_empty() && p.is(":") || !pairs.is_empty() {
+                            let key = v.pop().unwrap();
+                            if !p.eat(":") {
+                                return err_hint("D003", p.span(), "every key of a map needs its value", "write `key: value`, as in `[\"left\": 1, \"right\": 2]`");
+                            }
+                            pairs.push((key, p.expr()?));
+                            if !p.is("]") {
+                                p.need(",")?;
+                            }
+                            continue;
+                        }
                         if v.len() == 1 && p.eat(";") {
                             let n = p.expr()?;
                             p.need("]")?;
@@ -1104,7 +1143,7 @@ impl<'a> Parser<'a> {
                             p.need(",")?;
                         }
                     }
-                    Ok(EK::List(v))
+                    Ok(if pairs.is_empty() { EK::List(v) } else { EK::Map(pairs) })
                 })?;
                 Ok(self.mk(lo, kind))
             }

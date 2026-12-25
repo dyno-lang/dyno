@@ -289,7 +289,7 @@ fn only_reads(f: &FnInst) -> Res<()> {
             }
             HS::Expr(e) => inside(f, e),
             // these don't get past the checker of the states
-            HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::Every(..) => Ok(()),
+            HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::ForPairs(..) | HS::Every(..) => Ok(()),
         }
     }
     // the values that `e` is put together from
@@ -459,7 +459,7 @@ impl<'a> Run<'a> {
                     return Err(Stop::Broken(e.span, "this assertion can fail".into()));
                 }
             }
-            HS::While(e, _) | HS::Every(e, _) | HS::ForRange(_, e, ..) | HS::ForItems(_, e, ..) => return self.unsupported(e.span),
+            HS::While(e, _) | HS::Every(e, _) | HS::ForRange(_, e, ..) | HS::ForItems(_, e, ..) | HS::ForPairs(_, _, e, _) => return self.unsupported(e.span),
         }
         Ok(())
     }

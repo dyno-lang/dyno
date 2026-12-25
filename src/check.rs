@@ -513,6 +513,11 @@ impl Checker {
                 }
                 Ty::Array(Rc::new(x), *n)
             }
+            TyEx::Map(k, v, s) => {
+                let (k, v) = (self.ty(k, sub)?, self.ty(v, sub)?);
+                self.check_key(&k, *s)?;
+                Ty::Map(Rc::new(k), Rc::new(v))
+            }
             TyEx::Opt(t) => Ty::option(self.ty(t, sub)?),
             TyEx::Fallible(t, e) => Ty::result(self.ty(t, sub)?, self.ty(e, sub)?),
             TyEx::Name(n, args, span) => {
@@ -554,7 +559,14 @@ impl Checker {
                 }
                 let args = args.iter().map(|a| self.ty(a, sub)).collect::<Res<Vec<_>>>()?;
                 let t = Ty::Named(n.as_str().into(), args.into());
-                self.check_finite(&t, &mut vec![], *span)?;
+                if let Err(mut d) = self.check_finite(&t, &mut vec![], *span) {
+                    // a key that came in as a type parameter: the mistake is here
+                    if d.code == "D072" {
+                        d.notes.push(format!("the map is at @{}:{}@", d.span.file, d.span.lo));
+                        d.span = *span;
+                    }
+                    return Err(d);
+                }
                 t
             }
         })
@@ -619,6 +631,11 @@ impl Checker {
             }
             TyEx::List(t) => Ok(Ty::List(Rc::new(self.raw_ty(t, sub)?))),
             TyEx::Array(t, n, _) => Ok(Ty::Array(Rc::new(self.raw_ty(t, sub)?), *n)),
+            TyEx::Map(k, v, s) => {
+                let (k, v) = (self.raw_ty(k, sub)?, self.raw_ty(v, sub)?);
+                self.check_key(&k, *s)?;
+                Ok(Ty::Map(Rc::new(k), Rc::new(v)))
+            }
             TyEx::Opt(t) => Ok(Ty::option(self.raw_ty(t, sub)?)),
             TyEx::Fallible(t, e) => Ok(Ty::result(self.raw_ty(t, sub)?, self.raw_ty(e, sub)?)),
             _ => self.ty(t, sub),
@@ -644,7 +661,7 @@ impl Checker {
 
     pub fn needs_drop(&mut self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::List(_) => true,
+            Ty::Str | Ty::List(_) | Ty::Map(..) => true,
             Ty::Array(t, _) => self.needs_drop(t),
             Ty::Named(..) => self.parts(t).unwrap_or_default().iter().any(|p| self.needs_drop(p)),
             _ => false,
@@ -664,7 +681,7 @@ impl Checker {
 
     pub fn is_scalar(&mut self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::List(_) | Ty::Array(..) => false,
+            Ty::Str | Ty::List(_) | Ty::Array(..) | Ty::Map(..) => false,
             Ty::Named(..) => self.plain_enum(t),
             _ => true,
         }
@@ -674,7 +691,7 @@ impl Checker {
         matches!(t, Ty::Str | Ty::List(_)) || self.is_scalar(t)
     }
 
-    fn base(&self, t: &Ty) -> Ty {
+    pub fn base(&self, t: &Ty) -> Ty {
         match t {
             Ty::Range(n) => self.ranges[&**n].base.clone(),
             t => t.clone(),
@@ -1010,7 +1027,7 @@ impl Checker {
                 "D052",
                 e.span,
                 format!("`{n}` lives longer than the arena, so it can't hold memory from it"),
-                "numbers can leave the arena, text and lists can't",
+                "numbers can leave the arena, text, lists and maps can't",
             );
         }
         let var = &self.cx.vars[v];
@@ -1433,7 +1450,7 @@ impl Checker {
     /// A value that owns memory can't leave the arena that memory came from.
     fn check_escape(&mut self, t: &Ty, span: Span) -> Res<()> {
         if self.cx.arena.is_some() && self.needs_drop(t) {
-            return err_hint("D052", span, format!("this `{t}` is freed with the arena, so it can't leave it"), "numbers can leave the arena, text and lists can't");
+            return err_hint("D052", span, format!("this `{t}` is freed with the arena, so it can't leave it"), "numbers can leave the arena, text, lists and maps can't");
         }
         Ok(())
     }
@@ -1493,6 +1510,20 @@ impl Checker {
                 }
                 if let Some((v, s)) = gone {
                     self.cx.flow.moved.insert(v, s);
+                }
+                // `m[key] = value` puts the key in if it is new, and that takes room
+                if let (None, E::Index(m, _)) = (op, &p.kind) {
+                    if let Ty::Map(..) = m.ty {
+                        self.check_mutable(m)?;
+                        let mark = self.cx.frozen.len();
+                        if let Some((r, path)) = root(m) {
+                            self.cx.frozen.push((r, path, "it is already used in this line"));
+                        }
+                        let v = self.want(value, &p.ty);
+                        self.cx.frozen.truncate(mark);
+                        let E::Index(m, k) = p.kind else { unreachable!() };
+                        return Ok(HS::Expr(te(E::Prim("map_put", vec![*m, *k, v?]), Ty::Unit, *span)));
+                    }
                 }
                 self.check_mutable(&p)?;
                 let v = match op {
@@ -1563,10 +1594,32 @@ impl Checker {
                     })?;
                     Ok(HS::ForRange(v, a, b, *closed, body))
                 }
+                Iter::Pairs(value, e) => {
+                    let e = self.check(e, H::None)?;
+                    let Ty::Map(k, v) = &e.ty else {
+                        return err_hint("D010", e.span, format!("`for` with two names goes through a map, found `{}`", e.ty), "a list has one name: `for x in xs`. To know where each item is, count: `for i in 0..xs.len`");
+                    };
+                    let (k, v) = ((**k).clone(), (**v).clone());
+                    let r = root(&e).filter(|_| is_place(&e));
+                    let (kp, vp) = (!self.is_scalar(&k), !self.is_scalar(&v));
+                    let (mut a, mut b) = (0, 0);
+                    let (body, _) = self.loop_body(body, |s| {
+                        if let Some((r, p)) = r {
+                            s.cx.frozen.push((r, p, "the loop is going through it"));
+                        }
+                        s.saw_next(*span);
+                        a = s.add_var(name, k, false, kp, false);
+                        s.saw_next(*span);
+                        b = s.add_var(value, v, false, vp, false);
+                        Ok(())
+                    })?;
+                    Ok(HS::ForPairs(a, b, e, body))
+                }
                 Iter::Items(e) => {
                     let e = self.check(e, H::None)?;
                     let t = match &e.ty {
                         Ty::List(t) | Ty::Array(t, _) => (**t).clone(),
+                        Ty::Map(..) => return err_hint("D010", e.span, "`for` over a map takes two names", format!("name the key and the value: `for {name}, value in ...`. For the keys alone, go through `.keys()`")),
                         t => return err("D010", e.span, format!("`for` goes through a list, found `{t}`")),
                     };
                     if *mutable {
@@ -1759,7 +1812,7 @@ impl Checker {
                     if let Ty::Array(_, n) = b.ty {
                         return ok(E::Int(n as i128), Ty::Int(INT));
                     }
-                    if matches!(b.ty, Ty::Str | Ty::List(_)) {
+                    if matches!(b.ty, Ty::Str | Ty::List(_) | Ty::Map(..)) {
                         return ok(E::Prim("len", vec![b]), Ty::Int(INT));
                     }
                 }
@@ -1767,6 +1820,11 @@ impl Checker {
             }
             EK::Index(b, i) => {
                 let b = self.check(b, H::None)?;
+                if let Ty::Map(k, v) = &b.ty {
+                    let (k, v) = ((**k).clone(), (**v).clone());
+                    let key = self.map_key(&b, i, &k)?;
+                    return ok(E::Index(Box::new(b), Box::new(key)), v);
+                }
                 let frozen = self.cx.frozen.len();
                 if let (Some((r, p)), true) = (root(&b), is_place(&b)) {
                     self.cx.frozen.push((r, p, "it is being read in the same expression"));
@@ -1788,7 +1846,7 @@ impl Checker {
                         (**t).clone()
                     }
                     Ty::Str => return ok(E::Prim("byte", vec![b, i]), Ty::Int(IK { bits: 8, signed: false })),
-                    t => return err("D010", b.span, format!("only a list can be indexed, found `{t}`")),
+                    t => return err("D010", b.span, format!("only a list or a map can be indexed, found `{t}`")),
                 };
                 ok(E::Index(Box::new(b), Box::new(i)), t)
             }
@@ -1831,6 +1889,7 @@ impl Checker {
                 }
             }
             EK::List(items) => self.list(items, h, span),
+            EK::Map(pairs) => self.map_lit(pairs, h, span),
             EK::Repeat(x, n) => {
                 if let Some(Ty::Array(t, len)) = self.lit(h) {
                     let v = self.want(x, &t)?;
@@ -2286,7 +2345,7 @@ impl Checker {
         let bare = |e: &Expr| matches!(e.kind, EK::Int(_) | EK::Float(_));
         let hint = self.lit(h).filter(|t| !cmp && t.is_num() && !(matches!(op, "*" | "/") && matches!(t, Ty::Qty(_))));
         let hh = hint.as_ref().map_or(H::None, H::Ty);
-        let untyped = |e: &Expr| matches!(&e.kind, EK::Ident(n) if n == "none") || matches!(&e.kind, EK::List(v) if v.is_empty());
+        let untyped = |e: &Expr| matches!(&e.kind, EK::Ident(n) if n == "none") || matches!(&e.kind, EK::List(v) if v.is_empty()) || matches!(&e.kind, EK::Map(v) if v.is_empty());
         if (bare(a) && !bare(b)) || (cmp && untyped(a)) {
             let r = self.check(b, hh)?;
             let t = self.base(&r.ty);
@@ -2540,6 +2599,7 @@ impl Checker {
                 }
                 match &recv.ty {
                     Ty::List(_) | Ty::Array(..) | Ty::Str => self.list_method(recv, n, args, span),
+                    Ty::Map(..) => self.map_method(recv, n, args, span),
                     t if framed(t).is_some() => self.frame_method(recv, n, args, span),
                     Ty::Named(o, _) => {
                         let Some(d) = self.funcs.get(&format!("{o}.{n}")).cloned() else {
@@ -2694,6 +2754,149 @@ impl Checker {
             }
         }
         Ok(())
+    }
+
+    /// The keys of a map are compared and hashed, so they are values that come
+    /// out the same every time.
+    fn check_key(&mut self, k: &Ty, span: Span) -> Res<()> {
+        let base = self.base(k);
+        // `nothing` stands for a type parameter while its struct is declared
+        if matches!(base, Ty::Int(_) | Ty::Str | Ty::Bool | Ty::Unit) || self.plain_enum(&base) {
+            return Ok(());
+        }
+        let fix = match &base {
+            Ty::F64 | Ty::F32 => "use a whole number as the key, for example `int(round(x))`",
+            Ty::Qty(_) => "use a whole number as the key, for example the millimetres: `int(round(x / 1mm))`",
+            Ty::Named(n, _) if self.enums.contains_key(&**n) => "an enum is a key when none of its cases holds a value",
+            _ => "use a whole number or a text that stands for it",
+        };
+        let why = match base {
+            Ty::Qty(_) => ". A measurement seldom comes out the same twice",
+            Ty::F64 | Ty::F32 => ". A number with a fraction seldom comes out the same twice",
+            _ => "",
+        };
+        err_hint("D072", span, format!("a key of a map is a whole number, a text or a `bool`, found `{k}`{why}"), fix)
+    }
+
+    /// The key in `m[key]` and in the methods of a map. The map is only read
+    /// while the key is worked out.
+    fn map_key(&mut self, m: &TE, key: &Expr, k: &Ty) -> Res<TE> {
+        let mark = self.cx.frozen.len();
+        if let (Some((r, p)), true) = (root(m), is_place(m)) {
+            self.cx.frozen.push((r, p, "it is being read in the same expression"));
+        }
+        let x = self.check(key, H::Ty(k));
+        self.cx.frozen.truncate(mark);
+        let x = x?;
+        if self.base(&x.ty) != self.base(k) && x.ty != Ty::Never {
+            return err("D010", x.span, format!("the keys of this map are `{k}`, found `{}`", x.ty));
+        }
+        self.coerce(x, k)
+    }
+
+    /// What a key is, when that is written in the program.
+    fn written_key(&mut self, e: &TE) -> Option<String> {
+        match &e.kind {
+            E::Str(s) => Some(format!("{s:?}")),
+            E::Variant(i, v) if v.is_empty() => Some(format!("{}.{}", e.ty, self.variants(&e.ty).ok()?.get(*i)?.0)),
+            E::Retag(x) => self.written_key(x),
+            _ => match fold(e)? {
+                Const::I(n) => Some(n.to_string()),
+                Const::B(b) => Some(b.to_string()),
+                Const::F(_) => None,
+            },
+        }
+    }
+
+    fn map_lit(&mut self, pairs: &[(Expr, Expr)], h: H, span: Span) -> Res<TE> {
+        let (mut k, mut v) = match self.lit(h) {
+            Some(Ty::Map(k, v)) => (Some((*k).clone()), Some((*v).clone())),
+            _ => (None, None),
+        };
+        let mut out: Vec<(TE, TE)> = vec![];
+        let mut written: HashMap<String, Span> = HashMap::new();
+        for (a, b) in pairs {
+            let key = match &k {
+                Some(t) => {
+                    let x = self.check(a, H::Ty(t))?;
+                    if self.base(&x.ty) != self.base(t) && x.ty != Ty::Never {
+                        return err("D010", x.span, format!("the keys of this map are `{t}`, found `{}`", x.ty));
+                    }
+                    self.coerce(x, t)?
+                }
+                None => {
+                    let x = self.check(a, H::None)?;
+                    if x.ty == Ty::Unit {
+                        return err("D014", x.span, "this key gives no value");
+                    }
+                    self.check_key(&x.ty, x.span)?;
+                    x
+                }
+            };
+            k.get_or_insert_with(|| key.ty.clone());
+            // a text that is the key is read after its value is worked out
+            let mark = self.cx.frozen.len();
+            if let (Some((r, p)), false) = (root(&key).filter(|_| is_place(&key)), self.is_scalar(&key.ty)) {
+                self.cx.frozen.push((r, p, "it is being read in the same expression"));
+            }
+            let val = match &v {
+                Some(t) => self.want(b, t),
+                None => self.check(b, H::None).and_then(|x| self.consume(x)),
+            };
+            self.cx.frozen.truncate(mark);
+            let val = val?;
+            v.get_or_insert_with(|| val.ty.clone());
+            if let Some(w) = self.written_key(&key) {
+                if let Some(first) = written.insert(w.clone(), key.span) {
+                    let mut d = diag("D073", key.span, format!("the key `{w}` is in this map twice"));
+                    d.notes.push(format!("the first one is at @{}:{}@", first.file, first.lo));
+                    d.hint = Some("a key stands for one value. Take one of the two out".into());
+                    return Err(d);
+                }
+            }
+            out.push((key, val));
+        }
+        let (Some(k), Some(v)) = (k, v) else {
+            return err_hint("D016", span, "the type of this empty map isn't known", "give the variable a type, for example `var m: [str: int] = [:]`");
+        };
+        if v == Ty::Unit {
+            return err("D014", span, "these values give no value");
+        }
+        Ok(te(E::Map(out), Ty::Map(Rc::new(k), Rc::new(v)), span))
+    }
+
+    fn map_method(&mut self, recv: TE, n: &str, args: &[(bool, Expr)], span: Span) -> Res<TE> {
+        let Ty::Map(k, v) = recv.ty.clone() else { unreachable!() };
+        let (k, v) = ((*k).clone(), (*v).clone());
+        let count = match n {
+            "get" | "has" | "remove" => 1,
+            "keys" | "clear" => 0,
+            "len" => return err_hint("D017", span, "`len` is not called", "write `x.len` without `()`"),
+            "push" | "put" | "set" | "insert" | "add" => return err_hint("D017", span, format!("`{}` has no method `{n}`", recv.ty), "a value goes in with `map[key] = value`"),
+            _ => return err_hint("D017", span, format!("`{}` has no method `{n}`", recv.ty), "it has `get`, `has`, `remove`, `keys`, `clear`, `copy`"),
+        };
+        if args.len() != count {
+            return err("D018", span, format!("`{n}` takes {count} value{}, found {}", if count == 1 { "" } else { "s" }, args.len()));
+        }
+        if let Some((_, a)) = args.iter().find(|a| a.0) {
+            return err("D043", a.span, "`mut` is not used here");
+        }
+        if matches!(n, "remove" | "clear") {
+            self.check_mutable(&recv)?;
+        }
+        Ok(match n {
+            "keys" => te(E::Prim("map_keys", vec![recv]), Ty::List(Rc::new(k)), span),
+            "clear" => te(E::Prim("map_clear", vec![recv]), Ty::Unit, span),
+            _ => {
+                let key = self.map_key(&recv, &args[0].1, &k)?;
+                let (p, t) = match n {
+                    "get" => ("map_get", Ty::option(v)),
+                    "has" => ("map_has", Ty::Bool),
+                    _ => ("map_remove", Ty::option(v)),
+                };
+                te(E::Prim(p, vec![recv, key]), t, span)
+            }
+        })
     }
 
     fn list_method(&mut self, recv: TE, n: &str, args: &[(bool, Expr)], span: Span) -> Res<TE> {
@@ -3144,7 +3347,7 @@ fn open(t: &TyEx, generics: &[String], map: &Subst) -> bool {
     match t {
         TyEx::Name(n, a, _) => (generics.contains(n) && !map.contains_key(n)) || a.iter().any(|t| open(t, generics, map)),
         TyEx::List(t) | TyEx::Array(t, _, _) | TyEx::Opt(t) => open(t, generics, map),
-        TyEx::Fallible(a, b) => open(a, generics, map) || open(b, generics, map),
+        TyEx::Fallible(a, b) | TyEx::Map(a, b, _) => open(a, generics, map) || open(b, generics, map),
         _ => false,
     }
 }
@@ -3159,6 +3362,10 @@ fn unify(t: &TyEx, a: &Ty, generics: &[String], map: &mut Subst) {
         (TyEx::Name(n, x, _), Ty::Named(m, y)) if **m == *n.trim_start_matches('\'') => x.iter().zip(y.iter()).for_each(|(t, a)| unify(t, a, generics, map)),
         (TyEx::List(t), Ty::List(a)) => unify(t, a, generics, map),
         (TyEx::Array(t, _, _), Ty::Array(a, _)) => unify(t, a, generics, map),
+        (TyEx::Map(k, v, _), Ty::Map(a, b)) => {
+            unify(k, a, generics, map);
+            unify(v, b, generics, map);
+        }
         (TyEx::Opt(t), a) => unify(t, a.as_option().unwrap_or(a), generics, map),
         (TyEx::Fallible(t, e), a) => {
             if let Some((x, y)) = a.as_result() {

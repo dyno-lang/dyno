@@ -207,12 +207,14 @@ impl Checker {
         let text = "put the text together outside this loop";
         match &e.kind {
             E::List(_) | E::Repeat(..) if matches!(e.ty, Ty::List(_)) => slow(e.span, "a new list", "needs memory", MEMORY, list),
+            E::Map(v) if !v.is_empty() => slow(e.span, "a new map", "needs memory", MEMORY, "make it before the loop"),
             E::Interp(_) => slow(e.span, "a text that is put together", "needs memory", MEMORY, text),
             E::Bin("+", ..) if e.ty == Ty::Str => slow(e.span, "a text that is put together", "needs memory", MEMORY, text),
             E::Copy(x) if self.needs_drop(&x.ty) => {
                 let what = match x.ty {
                     Ty::Str => "a copy of a text",
                     Ty::List(_) => "a copy of a list",
+                    Ty::Map(..) => "a copy of a map",
                     _ => "a copy of this",
                 };
                 slow(e.span, what, "needs memory", MEMORY, "")
@@ -222,6 +224,9 @@ impl Checker {
             E::Prim("print", _) => slow(e.span, "`print`", "can wait for whoever reads it", WAIT, "keep the value, and print it from a loop that is not `steady`"),
             E::Prim("push", _) => slow(e.span, "`push`", "can need more memory for its list", MEMORY, "a list of a fixed length never grows: `[float; 8]`, and a count of how many are in use"),
             E::Prim("reserve", _) => slow(e.span, "`reserve`", "asks for memory", MEMORY, "call it before the loop"),
+            E::Prim("map_put", _) => slow(e.span, "a value put into a map", "needs more memory when its key is new", MEMORY, "put every key in before the loop. A value that is there changes in place: `map[key] += 1`, `map[key].field = ...`"),
+            E::Prim("map_keys", _) => slow(e.span, "`keys`", "makes a new list, which needs memory", MEMORY, "go through the map itself: `for key, value in map`"),
+            E::Prim("map_get", _) if self.needs_drop(&e.ty) => slow(e.span, "`get`", "copies the value, which needs memory here", MEMORY, "ask `has(key)` and read `map[key]`, which copies nothing"),
             E::Prim("slice", _) => slow(e.span, "a piece of a text", "is a new text, which needs memory", MEMORY, text),
             _ => None,
         }

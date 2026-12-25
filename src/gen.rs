@@ -48,6 +48,9 @@ pub struct Gen<'a> {
     order: Vec<Ty>,
     helpers: Vec<(&'static str, Ty)>,
     asked: HashSet<(&'static str, Ty)>,
+    /// The pairs of each map type. They come after every other type, since a
+    /// pair holds its key and its value whole.
+    pairs: String,
     /// Set when a helper looks at the stack, as a function that calls itself does.
     deep_values: bool,
     out: String,
@@ -176,7 +179,7 @@ fn pure(e: &TE) -> bool {
         E::Field(a, _) | E::Neg(a) | E::Not(a) | E::Cast(a) | E::Retag(a) => pure(a),
         E::Index(a, b) => pure(a) && pure(b),
         E::Bin(_, a, b) => e.ty != Ty::Str && pure(a) && pure(b),
-        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "reserve" | "slice" | "check") && v.iter().all(pure),
+        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "reserve" | "slice" | "check") && !(p.starts_with("map_") && *p != "map_has") && v.iter().all(pure),
         _ => false,
     }
 }
@@ -257,6 +260,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         order: vec![],
         helpers: vec![],
         asked: HashSet::new(),
+        pairs: String::new(),
         deep_values: false,
         out: String::new(),
         fnames: vec![],
@@ -609,6 +613,7 @@ impl Gen<'_> {
         let n = match t {
             Ty::Named(n, _) => format!("T{}_{n}", self.order.len()),
             Ty::List(_) => format!("L{}", self.order.len()),
+            Ty::Map(..) => format!("M{}", self.order.len()),
             _ => format!("A{}", self.order.len()),
         };
         self.names.insert(t.clone(), n.clone());
@@ -629,16 +634,24 @@ impl Gen<'_> {
         for t in &self.order {
             let n = &self.names[t];
             writeln!(out, "typedef struct {n} {n};").unwrap();
+            if let Ty::Map(..) = t {
+                writeln!(out, "typedef struct {n}_e {n}_e;").unwrap();
+            }
         }
-        out + &defs
+        out + &defs + &self.pairs
     }
 
     fn define(&mut self, t: &Ty, done: &mut HashSet<Ty>, defs: &mut String) {
-        if !matches!(t, Ty::Named(..) | Ty::List(_) | Ty::Array(..)) || self.ck.plain_enum(t) || !done.insert(t.clone()) {
+        if !matches!(t, Ty::Named(..) | Ty::List(_) | Ty::Array(..) | Ty::Map(..)) || self.ck.plain_enum(t) || !done.insert(t.clone()) {
             return;
         }
         let n = self.cty(t);
         let body = match t {
+            Ty::Map(k, v) => {
+                let (k, v) = (self.cty(k), self.cty(v));
+                writeln!(self.pairs, "struct {n}_e {{ uint32_t h; {k} k; {v} v; }};").unwrap();
+                "dy_map m;".into()
+            }
             Ty::List(x) if self.ck.columns(x) => {
                 for (f, x, at) in self.layout(t).0 {
                     let c = self.cty(&x);
@@ -968,6 +981,7 @@ impl Gen<'_> {
                 "copy" => (format!("static {n} copy_{n}(const {n} *v)"), self.copy_body(&t, &n)),
                 "eq" => (format!("static bool eq_{n}(const {n} *a, const {n} *b)"), self.eq_body(&t)),
                 "show" => (format!("static void show_{n}(dy_str *b, const {n} *v)"), self.show_body(&t)),
+                _ if matches!(t, Ty::Map(..)) => self.map_helper(what, &t, &n),
                 _ => self.column_helper(what, &t, &n),
             };
             // a chain of a million links goes as deep as a function that calls
@@ -999,6 +1013,7 @@ impl Gen<'_> {
     fn inside(&mut self, t: &Ty) -> Vec<Ty> {
         match t {
             Ty::List(x) | Ty::Array(x, _) => vec![(**x).clone()],
+            Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
             Ty::Str | Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Bool | Ty::Qty(_) | Ty::Unit | Ty::Never => vec![],
             _ => self.paths(t).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.1)).collect(),
         }
@@ -1044,9 +1059,94 @@ impl Gen<'_> {
         vs.into_iter().enumerate().map(|(i, v)| (Some(i), path(i, v.1))).collect()
     }
 
+    /// What a key of this map hashes to.
+    fn hash(&mut self, k: &Ty, c: &str) -> String {
+        match self.ck.base(k) {
+            Ty::Str => format!("dy_hash_str({c})"),
+            _ => format!("dy_hash_int((uint64_t){c})"),
+        }
+    }
+
+    /// The functions of one map type that look at its keys.
+    fn map_helper(&mut self, what: &str, t: &Ty, n: &str) -> (String, String) {
+        let Ty::Map(k, v) = t else { unreachable!() };
+        let (k, v) = ((**k).clone(), (**v).clone());
+        let (kc, vc) = (self.cty(&k), self.cty(&v));
+        let (seek, hash) = (self.ask("seek", t), self.hash(&k, "k"));
+        match what {
+            // where the pair of a key is in the row, or -1
+            "seek" => {
+                let same = self.eq_call(&k, "p[i - 1].k", "k");
+                let s = format!("    if (!m->m.cap) return -1;\n    const {n}_e *p = (const {n}_e *)m->m.p;\n    uint64_t mask = (uint64_t)m->m.cap * 2 - 1;\n    for (uint64_t s = h & mask;; s = (s + 1) & mask) {{\n        uint32_t i = m->m.ix[s];\n        if (!i) return -1;\n        if (p[i - 1].h == h && {same}) return (int64_t)i - 1;\n    }}\n");
+                (format!("static int64_t seek_{n}(const {n} *m, {kc} k, uint32_t h)"), s)
+            }
+            "find" => (format!("static inline int64_t find_{n}(const {n} *m, {kc} k)"), format!("    return {seek}(m, k, {hash});\n")),
+            // the value of a key that has to be there
+            "at" => {
+                let show = self.show(&k, "&b", "k", true);
+                let s = format!("    int64_t i = {seek}(m, k, {hash});\n    if (i < 0) {{ dy_str b = {{0}}; {show} dy_map_missing(loc, b); }}\n    return &(({n}_e *)m->m.p)[i].v;\n");
+                (format!("static {vc} *at_{n}(const {n} *m, {kc} k, const char *loc)"), s)
+            }
+            // a new key goes to the end of the row, a known one keeps its place
+            "put" => {
+                let mut s = format!("    uint32_t h = {hash};\n    int64_t i = {seek}(m, k, h);\n    {n}_e *p = ({n}_e *)m->m.p;\n    if (i >= 0) {{\n");
+                if self.drops(&k) {
+                    writeln!(s, "        if (own) {}", self.drop_call(&k, "k")).unwrap();
+                }
+                if self.drops(&v) {
+                    writeln!(s, "        {}", self.drop_call(&v, "p[i].v")).unwrap();
+                }
+                let key = if self.drops(&k) { format!("own ? k : {}", self.copy_call(&k, "k")) } else { "k".to_string() };
+                write!(s, "        p[i].v = v;\n        return;\n    }}\n    if (m->m.used == m->m.cap) {{\n        dy_map_room(&m->m, sizeof({n}_e), m->m.len < 4 ? 4 : m->m.len + 1);\n        p = ({n}_e *)m->m.p;\n    }}\n    i = m->m.used++;\n    m->m.len++;\n    p[i].h = h;\n    p[i].k = {key};\n    p[i].v = v;\n    dy_map_link(&m->m, h, i);\n    (void)own;\n").unwrap();
+                (format!("static void put_{n}({n} *m, {kc} k, bool own, {vc} v)"), s)
+            }
+            // takes a pair out and hands its value over
+            "take" => {
+                let mut s = format!("    int64_t i = {seek}(m, k, {hash});\n    if (i < 0) return false;\n    {n}_e *e = &(({n}_e *)m->m.p)[i];\n");
+                if self.drops(&k) {
+                    writeln!(s, "    {}", self.drop_call(&k, "e->k")).unwrap();
+                }
+                s += "    *out = e->v;\n    e->h = 0;\n    m->m.len--;\n    return true;\n";
+                (format!("static bool take_{n}({n} *m, {kc} k, {vc} *out)"), s)
+            }
+            "clear" => {
+                let mut s = self.drop_pairs(&k, &v, n, "m");
+                s += "    dy_map_reset(&m->m);\n";
+                (format!("static void clear_{n}({n} *m)"), s)
+            }
+            // the keys in the order they came in
+            "keys" => {
+                let list = Ty::List(std::rc::Rc::new(k.clone()));
+                let (l, c) = (self.cty(&list), self.copy_call(&k, "p[i].k"));
+                let s = format!("    {l} r = {{dy_alloc(m->m.len, sizeof({kc})), 0, m->m.len}};\n    const {n}_e *p = (const {n}_e *)m->m.p;\n    for (int64_t i = 0; i < m->m.used; i++) if (p[i].h) r.p[r.len++] = {c};\n    return r;\n");
+                (format!("static {l} keys_{n}(const {n} *m)"), s)
+            }
+            _ => unreachable!("a map has no `{what}`"),
+        }
+    }
+
+    /// Drops what the pairs of a map own.
+    fn drop_pairs(&mut self, k: &Ty, v: &Ty, n: &str, m: &str) -> String {
+        if !self.drops(k) && !self.drops(v) {
+            return String::new();
+        }
+        let mut line = String::new();
+        for (x, f) in [(k, "k"), (v, "v")] {
+            if self.drops(x) {
+                line += &self.drop_call(x, &format!("p[i].{f}"));
+                line.push(' ');
+            }
+        }
+        format!("    {n}_e *p = ({n}_e *){m}->m.p;\n    for (int64_t i = 0; i < {m}->m.used; i++) if (p[i].h) {{ {line}}}\n")
+    }
+
     fn drop_body(&mut self, t: &Ty) -> String {
         let skip = "    if (dy_arenas) return;\n";
         match t {
+            Ty::Map(k, v) => {
+                let n = self.cty(t);
+                skip.to_string() + &self.drop_pairs(k, v, &n, "v") + "    dy_free(v->m.ix);\n"
+            }
             Ty::List(x) => {
                 let mut s = String::from(skip);
                 if self.drops(x) && self.in_columns(t) {
@@ -1087,6 +1187,10 @@ impl Gen<'_> {
 
     fn copy_body(&mut self, t: &Ty, n: &str) -> String {
         match t {
+            Ty::Map(k, v) => {
+                let (a, b) = (self.copy_call(k, "p[i].k"), self.copy_call(v, "p[i].v"));
+                format!("    {n} r = {{{{0}}}};\n    if (!v->m.len) return r;\n    dy_map_room(&r.m, sizeof({n}_e), v->m.len);\n    const {n}_e *p = (const {n}_e *)v->m.p;\n    {n}_e *q = ({n}_e *)r.m.p;\n    for (int64_t i = 0; i < v->m.used; i++) {{\n        if (!p[i].h) continue;\n        int64_t j = r.m.used++;\n        q[j].h = p[i].h;\n        q[j].k = {a};\n        q[j].v = {b};\n        dy_map_link(&r.m, q[j].h, j);\n    }}\n    r.m.len = r.m.used;\n    return r;\n")
+            }
             Ty::List(x) if self.in_columns(t) => {
                 let (get, c, e) = (self.item(t, "(*v)", "i"), self.copy_call(x, "x"), self.cty(x));
                 let (set, row) = (self.set_item(t, "r", "i", &c), self.item_size(t));
@@ -1125,6 +1229,12 @@ impl Gen<'_> {
 
     fn eq_body(&mut self, t: &Ty) -> String {
         match t {
+            // the same pairs, in whatever order they came
+            Ty::Map(_, v) => {
+                let (n, seek) = (self.cty(t), self.ask("seek", t));
+                let c = self.eq_call(v, "p[i].v", "q[j].v");
+                format!("    if (a->m.len != b->m.len) return false;\n    const {n}_e *p = (const {n}_e *)a->m.p, *q = (const {n}_e *)b->m.p;\n    for (int64_t i = 0; i < a->m.used; i++) {{\n        if (!p[i].h) continue;\n        int64_t j = {seek}(b, p[i].k, p[i].h);\n        if (j < 0 || !{c}) return false;\n    }}\n    return true;\n")
+            }
             Ty::List(x) if self.in_columns(t) => {
                 let (g, h) = (self.item(t, "(*a)", "i"), self.item(t, "(*b)", "i"));
                 let (c, e) = (self.eq_call(x, "x", "y"), self.cty(x));
@@ -1164,6 +1274,17 @@ impl Gen<'_> {
     fn show_body(&mut self, t: &Ty) -> String {
         let put = |s: &str| format!("dy_str_put(b, {}, {});", c_text(s), s.len());
         match t {
+            Ty::Map(k, v) => {
+                let (n, a, c) = (self.cty(t), self.show(k, "b", "p[i].k", true), self.show(v, "b", "p[i].v", true));
+                format!(
+                    "    {}\n    if (!v->m.len) {}\n    const {n}_e *p = (const {n}_e *)v->m.p;\n    bool first = true;\n    for (int64_t i = 0; i < v->m.used; i++) {{\n        if (!p[i].h) continue;\n        if (!first) {}\n        first = false;\n        {a} {} {c}\n    }}\n    {}\n",
+                    put("["),
+                    put(":"),
+                    put(", "),
+                    put(": "),
+                    put("]")
+                )
+            }
             Ty::List(x) if self.in_columns(t) => {
                 let (g, c, e) = (self.item(t, "(*v)", "i"), self.show(x, "b", "x", true), self.cty(x));
                 format!("    {}\n    for (int64_t i = 0; i < v->len; i++) {{ if (i) {} {e} x = {g}; {c} }}\n    {}\n", put("["), put(", "), put("]"))
@@ -1972,6 +2093,16 @@ impl Gen<'_> {
         c
     }
 
+    /// A key that was made for this line goes into the map as it is. One that
+    /// stands somewhere is copied by the map if it is new.
+    fn own_key(&mut self, k: &TE, c: &str) -> bool {
+        let own = self.drops(&k.ty) && !is_place(k);
+        if own {
+            self.release(c);
+        }
+        own
+    }
+
     fn loc(&self, s: Span) -> String {
         c_text(&self.src.loc(s))
     }
@@ -2057,8 +2188,8 @@ impl Gen<'_> {
             E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) | E::Move(_) | E::Break | E::Continue => Some(1),
             E::Field(a, _) | E::Neg(a) | E::Not(a) | E::Cast(a) | E::Retag(a) | E::Return(a) | E::Try(a) => all(self, &mut [&**a].into_iter()),
             E::Copy(a) if matches!(a.ty, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Range(_)) => self.steps(a),
-            E::Index(a, b) => all(self, &mut [&**a, &**b].into_iter()),
-            E::Bin(_, a, b) if !matches!(a.ty, Ty::Str | Ty::List(_)) && e.ty != Ty::Str => all(self, &mut [&**a, &**b].into_iter()),
+            E::Index(a, b) if !matches!(a.ty, Ty::Map(..)) => all(self, &mut [&**a, &**b].into_iter()),
+            E::Bin(_, a, b) if !matches!(a.ty, Ty::Str | Ty::List(_) | Ty::Map(..)) && e.ty != Ty::Str => all(self, &mut [&**a, &**b].into_iter()),
             E::Prim(p, v) if matches!(*p, "len" | "sqrt" | "abs" | "byte" | "clamp" | "in_range" | "min" | "max" | "push" | "pop" | "swap") => all(self, &mut v.iter()),
             E::New(v) => all(self, &mut v.iter().map(|x| &x.1)),
             E::Variant(_, v) => all(self, &mut v.iter()),
@@ -2329,6 +2460,33 @@ impl Gen<'_> {
                     ln!(self, "{t} *v{v}_{} = &{p}[{i}];", var.name);
                 } else {
                     ln!(self, "{t} v{v}_{} = {p}[{i}];", var.name);
+                }
+                self.block(body, None);
+                self.pop();
+                if let Some(r) = rest {
+                    ln!(self, "{r}");
+                }
+                ln!(self, "}}");
+            }
+            HS::ForPairs(kv, vv, e, body) => {
+                let c = self.val(e);
+                let n = self.cty(&e.ty);
+                let (p, i) = (self.name(), self.name());
+                ln!(self, "{n}_e *{p} = ({n}_e *){c}.m.p;");
+                let len = self.temp(&Ty::Int(INT), &format!("{c}.m.used"));
+                let rest = self.open_loop(("int64_t", &i, "0", &len), None, body);
+                self.push(Kind::Loop);
+                // a pair that was taken out is still in the row
+                ln!(self, "if (!{p}[{i}].h) continue;");
+                self.checkpoint();
+                for (v, f) in [(*kv, "k"), (*vv, "v")] {
+                    let var = self.vars[v].clone();
+                    let t = self.cty(&var.ty);
+                    if var.ptr {
+                        ln!(self, "{t} *v{v}_{} = &{p}[{i}].{f};", var.name);
+                    } else {
+                        ln!(self, "{t} v{v}_{} = {p}[{i}].{f};", var.name);
+                    }
                 }
                 self.block(body, None);
                 self.pop();
@@ -2645,6 +2803,11 @@ impl Gen<'_> {
                     let c = self.fixed(c);
                     return self.gather(&c, None);
                 }
+                if let Ty::Map(..) = &b.ty {
+                    let (c, key, loc) = (self.val(b), self.val(i), self.loc(i.span));
+                    let key = if pure(i) { key } else { self.steady(i, &key) };
+                    return format!("(*{}(&{c}, {key}, {loc}))", self.ask("at", &b.ty));
+                }
                 let c = self.val(b);
                 let i2 = self.val(i);
                 let loc = self.loc(i.span);
@@ -2775,6 +2938,23 @@ impl Gen<'_> {
                 }
                 if f == "a" {
                     self.hold(&t, &e.ty);
+                }
+                t
+            }
+            E::Map(pairs) => {
+                let t = self.temp(&e.ty, "{{0}}");
+                if pairs.is_empty() {
+                    return t;
+                }
+                let (n, put) = (self.cty(&e.ty), self.ask("put", &e.ty));
+                ln!(self, "dy_map_room(&{t}.m, sizeof({n}_e), {});", pairs.len());
+                for (k, v) in pairs {
+                    let key = self.val(k);
+                    // a text key has a name already, and can't change while its value is worked out
+                    let key = if pure(v) || self.drops(&k.ty) { key } else { self.steady(k, &key) };
+                    let val = self.own(v);
+                    let own = self.own_key(k, &key);
+                    ln!(self, "{put}(&{t}, {key}, {own}, {val});");
                 }
                 t
             }
@@ -3136,7 +3316,61 @@ impl Gen<'_> {
             }
             "len" => {
                 let c = self.val(&args[0]);
+                if let Ty::Map(..) = args[0].ty {
+                    return format!("{c}.m.len");
+                }
                 format!("{c}.len")
+            }
+            // the value first, as in every assignment, then the map and the key
+            "map_put" => {
+                let v = self.own(&args[2]);
+                let c = self.val(&args[0]);
+                let (q, t) = (self.name(), self.cty(&args[0].ty));
+                ln!(self, "{t} *{q} = ({t} *)&{c};");
+                let key = self.val(&args[1]);
+                let own = self.own_key(&args[1], &key);
+                let put = self.ask("put", &args[0].ty);
+                ln!(self, "{put}({q}, {key}, {own}, {v});");
+                "0".into()
+            }
+            "map_has" => {
+                let (c, key) = (self.val(&args[0]), self.val(&args[1]));
+                format!("({}(&{c}, {key}) >= 0)", self.ask("find", &args[0].ty))
+            }
+            // a copy of the value, or nothing
+            "map_get" => {
+                let Ty::Map(_, x) = &args[0].ty else { unreachable!() };
+                let (c, key) = (self.val(&args[0]), self.val(&args[1]));
+                let (i, n) = (self.name(), self.cty(&args[0].ty));
+                let find = self.ask("find", &args[0].ty);
+                ln!(self, "int64_t {i} = {find}(&{c}, {key});");
+                let r = self.blank(&e.ty);
+                let v = self.copy_call(x, &format!("(({n}_e *){c}.m.p)[{i}].v"));
+                ln!(self, "if ({i} >= 0) {{ {r}.tag = 0; {r}.u.v0.a0 = {v}; }} else {r}.tag = 1;");
+                self.hold(&r, &e.ty);
+                r
+            }
+            "map_remove" => {
+                let c = self.val(&args[0]);
+                let (q, t) = (self.name(), self.cty(&args[0].ty));
+                ln!(self, "{t} *{q} = ({t} *)&{c};");
+                let key = self.val(&args[1]);
+                let r = self.blank(&e.ty);
+                let take = self.ask("take", &args[0].ty);
+                ln!(self, "{r}.tag = {take}({q}, {key}, &{r}.u.v0.a0) ? 0 : 1;");
+                self.hold(&r, &e.ty);
+                r
+            }
+            "map_clear" => {
+                let c = self.val(&args[0]);
+                let (clear, t) = (self.ask("clear", &args[0].ty), self.cty(&args[0].ty));
+                ln!(self, "{clear}(({t} *)&{c});");
+                "0".into()
+            }
+            "map_keys" => {
+                let c = self.val(&args[0]);
+                let keys = self.ask("keys", &args[0].ty);
+                self.temp(&e.ty, &format!("{keys}(&{c})"))
             }
             "sum" | "dot" => {
                 let es: Vec<&TE> = args.iter().collect();

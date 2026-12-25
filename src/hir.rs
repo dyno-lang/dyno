@@ -53,6 +53,8 @@ pub enum Ty {
     Never,
     List(Rc<Ty>),
     Array(Rc<Ty>, u64),
+    /// Keys and what they stand for, in the order the keys came.
+    Map(Rc<Ty>, Rc<Ty>),
     /// A struct or enum with its type arguments.
     Named(Rc<str>, Rc<[Ty]>),
     Range(Rc<str>),
@@ -98,6 +100,7 @@ impl std::fmt::Display for Ty {
             Ty::Never => write!(f, "never"),
             Ty::List(t) => write!(f, "[{t}]"),
             Ty::Array(t, n) => write!(f, "[{t}; {n}]"),
+            Ty::Map(k, v) => write!(f, "[{k}: {v}]"),
             Ty::Range(n) => write!(f, "{n}"),
             Ty::Named(n, a) => {
                 match (&**n, &a[..]) {
@@ -157,6 +160,8 @@ pub enum E {
     New(Vec<(String, TE)>),
     Variant(usize, Vec<TE>),
     List(Vec<TE>),
+    /// A map with these pairs. A key that is not a place is given to the map.
+    Map(Vec<(TE, TE)>),
     Repeat(Box<TE>, Box<TE>),
     If(Box<TE>, HB, HB),
     Match(Box<TE>, bool, Vec<(HP, HB)>),
@@ -187,6 +192,8 @@ pub enum HS {
     ForRange(usize, TE, TE, bool, HB),
     /// The flag is set for loops that run on all cores.
     ForItems(usize, TE, HB, bool),
+    /// The key and the value of every pair of a map, in the order of the keys.
+    ForPairs(usize, usize, TE, HB),
     Every(TE, HB),
     Assert(TE),
     Expr(TE),
@@ -261,7 +268,7 @@ pub fn walk(b: &HB, f: &mut dyn FnMut(Node) -> bool) {
                 walk_expr(p, f);
                 walk_expr(e, f);
             }
-            HS::While(e, b) | HS::ForItems(_, e, b, _) | HS::Every(e, b) => {
+            HS::While(e, b) | HS::ForItems(_, e, b, _) | HS::ForPairs(_, _, e, b) | HS::Every(e, b) => {
                 walk_expr(e, f);
                 walk(b, f);
             }
@@ -298,6 +305,10 @@ fn walk_expr(e: &TE, f: &mut dyn FnMut(Node) -> bool) {
         E::Call(_, v) => v.iter().for_each(|a| walk_expr(&a.1, f)),
         E::New(v) => v.iter().for_each(|a| walk_expr(&a.1, f)),
         E::Prim(_, v) | E::Variant(_, v) | E::List(v) => v.iter().for_each(|a| walk_expr(a, f)),
+        E::Map(v) => v.iter().for_each(|(k, x)| {
+            walk_expr(k, f);
+            walk_expr(x, f);
+        }),
         E::If(c, a, b) | E::Within(c, a, b) => {
             walk_expr(c, f);
             walk(a, f);

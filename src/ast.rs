@@ -8,6 +8,8 @@ pub enum TyEx {
     List(Box<TyEx>),
     /// With the place of the length.
     Array(Box<TyEx>, u64, Span),
+    /// `[K: V]`, with the place of the key type.
+    Map(Box<TyEx>, Box<TyEx>, Span),
     Opt(Box<TyEx>),
     Fallible(Box<TyEx>, Box<TyEx>),
     Unit,
@@ -157,6 +159,8 @@ pub enum Stmt {
 pub enum Iter {
     Range(Expr, Expr, bool),
     Items(Expr),
+    /// `for key, value in map`: the name of the value, and the map.
+    Pairs(String, Expr),
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +189,8 @@ pub enum EK {
     Un(&'static str, Box<Expr>),
     Bin(&'static str, Box<Expr>, Box<Expr>),
     List(Vec<Expr>),
+    /// `["left": 1, "right": 2]`, and `[:]` for the empty one.
+    Map(Vec<(Expr, Expr)>),
     Repeat(Box<Expr>, Box<Expr>),
     New(TyEx, Vec<(String, Expr, Span)>),
     If(Box<Expr>, Block, Option<Block>),
