@@ -312,11 +312,11 @@ fetch it on a thread of your own in C, and let the sensor function give each new
 reading once and `false` in between. `fresh` covers the time between two readings.
 
 For some bus servos this side is already written. The `drivers` folder has
-`sts.c` for Feetech STS servos and `dxl.c` for Dynamixel servos with Protocol
-2.0, and with them a motor or a sensor is one line of C. `arm2` in the
-examples is an arm that uses one. The drivers are written from the makers'
-documents and tried against a stand-in that speaks the protocols. They have
-not run on a real servo.
+`sts.c` for Feetech STS servos, `dxl.c` for Dynamixel servos with Protocol 2.0
+and `lx.c` for Hiwonder servos, and with them a motor or a sensor is one line
+of C. `arm2` in the examples is an arm that uses one. The drivers are written
+from the makers' documents and tried against a stand-in that speaks the
+protocols. They have not run on a real servo.
 
 ## A library for C and C++
 

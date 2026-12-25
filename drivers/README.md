@@ -15,6 +15,7 @@ the joint free and a hand on the power.
 - `sts.c`, `sts.h`: Feetech STS and SMS, such as the STS3215 of the SO-100 and
   SO-101 arms
 - `dxl.c`, `dxl.h`: Dynamixel with Protocol 2.0, the X series
+- `lx.c`, `lx.h`: Hiwonder and LewanSoul, such as the LX-16A
 - `bus.h`: what the drivers share. A driver needs it next to it
 - `standin.py`: the stand-in
 
@@ -231,6 +232,42 @@ Check this on a real servo first:
 - The CRC is the one of the example packets in the e-Manual: the stand-in
   checks itself against one of them when it starts.
 
+## Hiwonder and LewanSoul: `lx.c`
+
+For the bus servos that count 1000 over 240 degrees, such as the LX-16A, the
+LX-224 and the HTD-45H.
+
+The functions are `lx_speed` and `lx_angle`, the bus is an `lx_bus`, and the
+port is `LX_PORT`. It expects 115,200 baud, 8 bits, no parity, the only rate
+these servos have, on an adapter that passes the serial line through to the
+bus. A controller board that speaks its own protocol to the computer is not
+that. Every servo needs an id of its own. They are sold with id 1.
+
+At the start it asks whether the servo is set to be a servo or a wheel
+(command 30), and it has to be a servo. With the first speed it sends a move
+(command 1) to the place where the servo is, and switches its power on
+(command 31). After that every driven servo gets a move in every round, with
+10 ms as the time to get there, and every servo is asked where it is (command
+28). These servos have no packet for several of them at once and answer none
+of the moves. Count 500 is 0 rad, and a radian is 238.7 counts.
+
+Check this on a real servo first:
+
+- The same first four as for a Feetech servo above: only ask and turn it by
+  hand, a slow first move, the speed, and Ctrl+C and a pulled wire in the
+  middle of a move.
+- A count is 0.24 degrees, so a slow joint moves in steps: at 0.1 rad/s the
+  place changes every 42 ms. I don't know how smooth that is.
+- I don't know how a servo takes a new move every 10 ms, each with 10 ms as
+  its time. If it stutters, try another `LX_OVER`.
+- Whether the count of 1000 over 240 degrees holds for your model. The
+  quarter turn by hand shows it.
+- With many servos a round gets long, because each gets its own move: a move
+  is 1 ms on the wire and a question with its answer a little more.
+- The one robot around here with these servos, Pincer1, drives them through
+  its own board and its ROS nodes, not with this file. What was measured there
+  says nothing about this driver.
+
 ## The stand-in
 
 ```sh
@@ -239,10 +276,12 @@ python3 standin.py sts --ids 1,2
 
 It prints the name of a port that is not there, a pseudo-terminal, and plays
 servos 1 and 2 behind it. Give that name to the program as `STS_PORT`. With
-`dxl` in the place of `sts` they are Dynamixel servos. Each
-time a servo is sent somewhere new it prints a line with the time, and Ctrl+C
-ends it with where every servo ended. A made-up servo follows the place it is
-sent to with a lag of 30 ms.
+`dxl` or `lx` in the place of `sts` they are Dynamixel or Hiwonder servos.
+
+Each time a servo is sent somewhere new the stand-in prints a line with the
+time, and Ctrl+C ends it with where every servo ended. A made-up servo follows
+the place it is sent to with a lag of 30 ms. The time that a Hiwonder move
+carries is not used.
 
 Every packet that comes in is looked at byte by byte: the header, the id, the
 length, the instruction, the checksum, and whether the servo has that register
@@ -251,5 +290,5 @@ why, and is not answered. `--quiet-after 2` makes the servos stop answering,
 `--bad-after 2` turns a bit over in every answer, `--echo` sends every packet
 back first, `--pieces` sends answers a few bytes at a time, `--noise` puts a
 damaged answer before each one, `--stuck` holds the servos, and `--mode 1`
-sets them to a mode the driver can't use. `tests/drivers.rs` runs the drivers
-against all of these after every push, on Linux and macOS.
+sets them to a mode the driver can't use. `tests/drivers.rs` runs each driver
+against all of these.
