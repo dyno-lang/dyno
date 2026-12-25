@@ -102,6 +102,41 @@ fn main() {
 --- out
 late
 true
+=== a limit, and C code that comes back after it
+extern fn hw_late() -> int
+fn main() {
+    let a = within 20ms { hw_late() } else { -1 }
+    let b = within 1s { hw_late() } else { -1 }
+    print("{a} {b}")
+}
+--- out
+-1 7
+=== a limit, and a text that came too late
+extern fn hw_late() -> int
+fn main() {
+    let s = within 20ms { "it took {hw_late()}" } else { "late" }
+    print(s)
+}
+--- out
+late
+=== a limit that is not a number
+fn zero() -> float { 0.0 }
+fn main() {
+    within zero() / zero() * 1s { print("in time") } else { print("late") }
+}
+--- panic the time limit is not a number
+=== a limit that is written as no number
+fn main() {
+    within 0.0 / 0.0 * 1s { print("in time") } else { print("late") }
+}
+--- panic the time limit is not a number
+=== a sleep that is not a number
+fn zero() -> float { 0.0 }
+fn main() {
+    sleep(zero() / zero() * 1s)
+    print("back")
+}
+--- panic the time to sleep is not a number
 === a value given away inside a limit
 fn eat(own s: str) {}
 test "moved" {

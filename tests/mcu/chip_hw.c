@@ -16,6 +16,7 @@ void hw_power(int64_t v) { printf("power %lld\n", (long long)v); }
 void hw_brake(bool v) { printf("brake %d\n", v); }
 bool hw_lid(void) { return at() < 0.05; }
 bool hw_never(void) { return false; }
+int64_t hw_late(void) { for (double t = at(); at() - t < 0.06;) {} return 7; }
 bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; }
 bool hw_side(int64_t side, double *out) { *out = 0.3; return side == 0; }
 void hw_stuck(void) { for (;;) {} }
