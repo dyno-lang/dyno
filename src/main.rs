@@ -45,7 +45,8 @@ options
   -o name      name of the program that `build` writes, of the library, of
                the files for a microcontroller, or of the ROS 2 package
   --release    optimise, and stop checking whole numbers for overflow
-  --native     use every instruction this computer has
+  --native     use every instruction this computer has; the last digit
+               of a float can then differ from other computers
   --sanitize   build with the address and undefined behaviour sanitizers
   --record     let `run` and `build` make a program that writes its run to a
                file: the one that DYNO_RECORD names, or run-DATE-TIME.rec
@@ -419,8 +420,7 @@ fn start() {
         _ => dir.join(if windows { "main.exe" } else { "main" }),
     };
     let mut k = Command::new(&cc);
-    // without the last flag `a * b + c` is rounded once on some chips and twice on others
-    k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off"]).arg(if release { "-O3" } else { "-O0" });
+    k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
     let write = |name: String, text: &str| {
         let at = lib_at.with_file_name(name);
         if let Err(e) = std::fs::write(&at, text) {
@@ -475,6 +475,10 @@ fn start() {
     }
     if flags.contains("--native") {
         k.arg(if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=native" });
+    } else {
+        // `a * b + c` is rounded once on some chips and twice on others, unless
+        // the compiler is told to leave it as two steps
+        k.arg("-ffp-contract=off");
     }
     if flags.contains("--sanitize") {
         k.args(["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]);

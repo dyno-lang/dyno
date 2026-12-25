@@ -21,7 +21,7 @@ dyno = root / "target" / "release" / "dyno"
 # million links of the last one take 88 MB.
 SKIP = ["C code that ends the program", "a stuck one goes last", "extern: math from C", "arena: nested, large and growing",
         "a chain too deep to let go of", "a chain of maps too deep to let go of"]
-CC = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-std=gnu11", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing",
+CC = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-std=gnu11", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off",
       "-nostartfiles", "--specs=nosys.specs", "-T", str(here / "chip.ld")]
 QEMU = ["qemu-system-arm", "-M", "mps2-an385", "-cpu", "cortex-m3", "-display", "none", "-monitor", "none",
         "-serial", "stdio", "-semihosting-config", "enable=on,target=native"]
