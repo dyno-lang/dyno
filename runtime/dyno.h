@@ -94,8 +94,13 @@ static void dy_nap(double d) {
 // it is not made a loop, so that the stack shows how deep it is.
 #if defined(__clang__)
 #define DY_CALLS_STAY __attribute__((disable_tail_calls))
-#else
+#elif defined(DY_BARE)
 #define DY_CALLS_STAY __attribute__((optimize("no-optimize-sibling-calls")))
+#else
+// GCC copies a small function that calls itself into itself a few levels deep.
+// The look at the stack puts such a function over its limit for that, and
+// `inline` raises the limit. Not on a chip, where the stack is small.
+#define DY_CALLS_STAY __attribute__((optimize("no-optimize-sibling-calls"))) inline
 #endif
 #define DY_IF_NOT(c) if (__builtin_expect(!(c), 0))
 
