@@ -1484,3 +1484,59 @@ fn main() {
 200
 300
 [2, 3, 4]
+=== a struct holds a function that takes the struct
+struct Rec { n: int, f: fn(Rec) -> int }
+struct Node { name: str, kids: [Node], visit: [fn(Node) -> int] }
+fn size(r: Rec) -> int { r.n * 2 }
+fn count(n: Node) -> int {
+    var c = 1
+    for k in n.kids { c += count(k) }
+    c
+}
+fn main() {
+    let r = Rec { n: 21, f: size }
+    print(r.f(r))
+    let plus = 5
+    let r2 = Rec { n: 1, f: fn(x) { x.n + plus } }
+    print(r2.f(r))
+    let leaf = Node { name: "leaf", kids: [], visit: [] }
+    let tree = Node { name: "root", kids: [leaf.copy(), leaf.copy()], visit: [count, fn(n) { n.kids.len }] }
+    for v in tree.visit { print(v(tree)) }
+    print(r)
+}
+--- out
+42
+26
+3
+2
+Rec { n: 21, f: fn(Rec) -> int }
+=== and one that gives the struct back, with a type of its own
+struct Pair<T> { x: T, f: fn(Pair<T>) -> Pair<T> }
+fn same(p: Pair<int>) -> Pair<int> { p.copy() }
+fn main() {
+    let p = Pair { x: 4, f: same }
+    let q = p.f(p)
+    print(q.x)
+}
+--- out
+4
+=== an enum holds a function that takes the enum
+enum Step { Stop, Go(fn(Step) -> int) }
+fn main() {
+    let s = Step.Go(fn(s) { 7 })
+    match s {
+        Step.Go(f) => print(f(Step.Stop)),
+        Step.Stop => print("stop"),
+    }
+}
+--- out
+7
+=== a struct inside the function's type still has to be there
+struct Arm { f: fn(Wrist) }
+fn main() {}
+--- error D007 unknown type `Wrist`
+=== two structs that hold each other are not saved by a function field
+struct Arm { b: Hand }
+struct Hand { f: fn(Arm) -> int, a: Arm }
+fn main() {}
+--- error D013 contains itself
