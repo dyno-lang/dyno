@@ -1004,9 +1004,14 @@ dyno guide                    print this page
 ```
 
 `--json` prints every mistake as one line with `code`, `message`, `file`, `line`,
-`col`, where it ends (`end_line`, `end_col`) and `fix`. `--release` optimises, and no longer checks whole numbers for
-overflow. `--host-clock` takes the time from two C functions, `dyno_now` and
-`dyno_sleep`.
+`col`, where it ends (`end_line`, `end_col`) and `fix`. `--release` optimises,
+and no longer checks whole numbers for overflow. An index is still looked at
+every time. Only where a `for` over a range asks a list for item `i`, `i + k`
+or `i - k`, and nothing in the loop can change the list or `k`, the first and
+the last round are looked at before the loop and the rounds between run
+without. A loop that would leave its list stops in the same round, with the
+same panic, as it does without `--release`. `--host-clock` takes the time from
+two C functions, `dyno_now` and `dyno_sleep`.
 
 `dyno fmt arm.dy hand.dy` rewrites each file in one layout, the one on this
 page: four spaces for every bracket that is open, the `when`, `off` and `fresh`
