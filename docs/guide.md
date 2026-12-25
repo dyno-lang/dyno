@@ -229,6 +229,9 @@ void squeeze(double force /* N */);
   after a panic in the library. `dyno_stop()` is the normal end. After it a motor
   answers `false`. `dyno_failed()` is for a program that failed and has things
   to do before it leaves: the motors are off as after a crash.
+- At Ctrl+C the motors get their `off` values first. If your program has a
+  handler of its own for the signal, set before its first call into the
+  library, that handler runs right after.
 - The tests stay in the same file and need no C: `dyno test gripper.dy`.
 
 For Python, or anything else that loads a library when it runs,
@@ -251,10 +254,14 @@ A measurement is a plain number there too, in the units of the table above.
 Something slow, such as a model that takes longer than 50 ms to answer, runs on
 a thread of its own, and the calls to the library stay on one thread.
 
-In a ROS 2 node the same three things hold, and `examples/ros2` shows them: spin
-on one thread (`rclcpp::spin`, no executor with several threads), call
-`dyno_look()` from a timer every 20 ms, and let a sensor function give each
-message of its topic once.
+In a ROS 2 node, give the library a thread of its own and leave the thread that
+spins to ROS. On a real robot a single call into ROS took 300 ms now and then,
+and on one thread that is a library that nobody called for longer than a tenth
+of a second. Let a motor function only keep its value, and publish it from the
+thread that spins: at Ctrl+C the library calls it from a signal handler. Let a
+sensor function give each message of its topic once. `examples/ros2` shows all
+of this, and `examples/pincer1` is the node on a real robot that it comes from,
+with what was measured there.
 
 ## On a microcontroller
 
