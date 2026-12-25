@@ -152,6 +152,15 @@ fn pure(e: &TE) -> bool {
     }
 }
 
+/// A duration that is written out, and is a number.
+fn written(e: &TE) -> bool {
+    match &e.kind {
+        E::Float(v) => !v.is_nan(),
+        E::Retag(x) => written(x),
+        _ => false,
+    }
+}
+
 fn constant(e: &TE) -> bool {
     match &e.kind {
         E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) => true,
@@ -2712,7 +2721,13 @@ impl Gen<'_> {
                 self.done(r, &e.ty)
             }
             E::Within(d, a, b) => {
+                let l = self.loc(d.span);
+                let known = written(d);
                 let d = self.val(d);
+                let d = if known { d } else { self.temp(&Ty::F64, &d) };
+                if !known {
+                    ln!(self, "if ({d} != {d}) dy_panic({l}, \"the time limit is not a number\");");
+                }
                 let end = self.temp(&Ty::F64, &format!("dy_now() + {d}"));
                 let r = self.result(&e.ty);
                 let id = self.name();
@@ -2905,7 +2920,12 @@ impl Gen<'_> {
                 "0".into()
             }
             "sleep" => {
+                let known = written(&args[0]);
                 let c = self.val(&args[0]);
+                let c = if known { c } else { self.temp(&Ty::F64, &c) };
+                if !known {
+                    ln!(self, "if ({c} != {c}) dy_panic({l}, \"the time to sleep is not a number\");");
+                }
                 self.sleep(&c);
                 "0".into()
             }
