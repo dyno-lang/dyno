@@ -762,10 +762,11 @@ their name. Wrap the call, which keeps it where every check can see it:
 `fn(p) { set_pump(p) }`.
 
 Function values can be passed, returned, and kept in variables, struct fields,
-lists and enum values. A field that holds one is called like a method,
-`task.done(3)`, when the struct has no method of that name. `.copy()` copies
-what the function holds. They can't be compared with `==`, can't go to C or come
-from it, and a machine can't hold or use one. Printing one prints its type.
+lists, enum values and maps (`[str: fn(int) -> int]`; a function can't be a
+key). A field that holds one is called like a method, `task.done(3)`, when the
+struct has no method of that name. `.copy()` copies what the function holds.
+They can't be compared with `==`, can't go to C or come from it, and a machine
+can't hold or use one. Printing one prints its type.
 
 A call through a value may reach every function of that type that is used as a
 value somewhere in the program, so the checks take all of them. A motor's rule,
