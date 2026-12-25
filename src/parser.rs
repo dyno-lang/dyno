@@ -665,7 +665,7 @@ impl<'a> Parser<'a> {
                 if !(1..=1 << 24).contains(&n) {
                     return err("D003", s, "an array length is between 1 and 16777216");
                 }
-                return Ok(TyEx::Array(Box::new(t), n as u64));
+                return Ok(TyEx::Array(Box::new(t), n as u64, s));
             }
             self.need("]")?;
             return Ok(TyEx::List(Box::new(t)));

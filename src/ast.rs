@@ -6,7 +6,8 @@ pub enum TyEx {
     Name(String, Vec<TyEx>, Span),
     Qty(Dim),
     List(Box<TyEx>),
-    Array(Box<TyEx>, u64),
+    /// With the place of the length.
+    Array(Box<TyEx>, u64, Span),
     Opt(Box<TyEx>),
     Fallible(Box<TyEx>, Box<TyEx>),
     Unit,

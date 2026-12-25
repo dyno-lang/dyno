@@ -473,13 +473,43 @@ impl Checker {
 
     // ---- types ----
 
+    /// The least room that a value of this type takes, in bytes.
+    fn least(&mut self, t: &Ty) -> u64 {
+        match t {
+            Ty::Int(k) => k.bits as u64 / 8,
+            Ty::F32 => 4,
+            Ty::Bool => 1,
+            Ty::Unit | Ty::Never => 0,
+            Ty::Array(x, n) => self.least(x).saturating_mul(*n),
+            Ty::Range(n) => match self.ranges.get(&**n).map(|r| r.base.clone()) {
+                Some(base) => self.least(&base),
+                None => 1,
+            },
+            Ty::Named(..) if self.variants(t).map_or(true, |v| v.is_empty()) => {
+                let fields = self.fields(t).unwrap_or_default();
+                fields.iter().map(|f| self.least(&f.1)).fold(0, u64::saturating_add)
+            }
+            _ => 8,
+        }
+    }
+
     pub fn ty(&mut self, t: &TyEx, sub: &Subst) -> Res<Ty> {
         Ok(match t {
             TyEx::Qty(d) if d.is_none() => Ty::F64,
             TyEx::Qty(d) => Ty::Qty(*d),
             TyEx::Unit => Ty::Unit,
             TyEx::List(t) => Ty::List(Rc::new(self.ty(t, sub)?)),
-            TyEx::Array(t, n) => Ty::Array(Rc::new(self.ty(t, sub)?), *n),
+            TyEx::Array(t, n, s) => {
+                let x = self.ty(t, sub)?;
+                // an array stands in the function that has it, and a stack is a few megabytes
+                let bytes = self.least(&x).saturating_mul(*n);
+                if bytes > 1 << 20 {
+                    let mb = (bytes as f64 / 1e6).round().max(2.0);
+                    let fix = format!("a list has its room elsewhere: `[{x}]`, made with `[value; {n}]`");
+                    return err_hint("D003", *s, format!("this array takes {mb} MB, and an array can take 1 MB"), fix);
+                }
+                Ty::Array(Rc::new(x), *n)
+            }
             TyEx::Opt(t) => Ty::option(self.ty(t, sub)?),
             TyEx::Fallible(t, e) => Ty::result(self.ty(t, sub)?, self.ty(e, sub)?),
             TyEx::Name(n, args, span) => {
@@ -585,7 +615,7 @@ impl Checker {
                 Ok(Ty::Named(n.as_str().into(), args.into()))
             }
             TyEx::List(t) => Ok(Ty::List(Rc::new(self.raw_ty(t, sub)?))),
-            TyEx::Array(t, n) => Ok(Ty::Array(Rc::new(self.raw_ty(t, sub)?), *n)),
+            TyEx::Array(t, n, _) => Ok(Ty::Array(Rc::new(self.raw_ty(t, sub)?), *n)),
             TyEx::Opt(t) => Ok(Ty::option(self.raw_ty(t, sub)?)),
             TyEx::Fallible(t, e) => Ok(Ty::result(self.raw_ty(t, sub)?, self.raw_ty(e, sub)?)),
             _ => self.ty(t, sub),
@@ -3087,7 +3117,7 @@ fn span_head(whole: Span, x: Span) -> Span {
 fn open(t: &TyEx, generics: &[String], map: &Subst) -> bool {
     match t {
         TyEx::Name(n, a, _) => (generics.contains(n) && !map.contains_key(n)) || a.iter().any(|t| open(t, generics, map)),
-        TyEx::List(t) | TyEx::Array(t, _) | TyEx::Opt(t) => open(t, generics, map),
+        TyEx::List(t) | TyEx::Array(t, _, _) | TyEx::Opt(t) => open(t, generics, map),
         TyEx::Fallible(a, b) => open(a, generics, map) || open(b, generics, map),
         _ => false,
     }
@@ -3102,7 +3132,7 @@ fn unify(t: &TyEx, a: &Ty, generics: &[String], map: &mut Subst) {
         }
         (TyEx::Name(n, x, _), Ty::Named(m, y)) if **m == *n.trim_start_matches('\'') => x.iter().zip(y.iter()).for_each(|(t, a)| unify(t, a, generics, map)),
         (TyEx::List(t), Ty::List(a)) => unify(t, a, generics, map),
-        (TyEx::Array(t, _), Ty::Array(a, _)) => unify(t, a, generics, map),
+        (TyEx::Array(t, _, _), Ty::Array(a, _)) => unify(t, a, generics, map),
         (TyEx::Opt(t), a) => unify(t, a.as_option().unwrap_or(a), generics, map),
         (TyEx::Fallible(t, e), a) => {
             if let Some((x, y)) = a.as_result() {
