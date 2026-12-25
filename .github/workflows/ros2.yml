@@ -1,5 +1,5 @@
 # Lets `dyno ros2` write its packages in a ROS 2 container, builds them with
-# colcon and tries the nodes on their topics.
+# colcon and tries the nodes on their topics. Once in Humble and once in Jazzy.
 name: ros2
 on:
   push:
@@ -9,8 +9,12 @@ permissions:
   contents: read
 jobs:
   ros2:
+    strategy:
+      fail-fast: false
+      matrix:
+        ros: [humble, jazzy]
     runs-on: ubuntu-latest
-    container: ros:jazzy
+    container: ros:${{ matrix.ros }}
     timeout-minutes: 15
     defaults:
       run:
@@ -34,15 +38,15 @@ jobs:
       - name: build them
         working-directory: ws
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/${{ matrix.ros }}/setup.bash
           colcon build --event-handlers console_direct+
       - name: the rules of the example
         run: target/release/dyno test examples/ros2/base.dy
       - name: the example on its topics
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/${{ matrix.ros }}/setup.bash
           python3 examples/ros2/test/topics.py ws/install/base/lib/base/base_node
       - name: the other nodes
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/${{ matrix.ros }}/setup.bash
           python3 tests/ros2/nodes.py ws/install
