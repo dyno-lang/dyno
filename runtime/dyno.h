@@ -1076,6 +1076,49 @@ static inline double dy_to(double v, double k) {
     double q = v / k, r = round(q);
     return fabs(q - r) <= fabs(r) * 4.440892098500626e-16 ? r : q;
 }
+// A turn can be written as four numbers, x, y, z and w, as ROS has it. Together
+// they are 1 long. A message that nobody filled in is four zeros, and that is no
+// turn at all.
+static inline bool dy_turn_ok(double x, double y, double z, double w) {
+    double n = x * x + y * y + z * z + w * w;
+    return n > 0.98 * 0.98 && n < 1.02 * 1.02;
+}
+// What the nine numbers of a turn are made with.
+static inline double dy_turn_scale(double x, double y, double z, double w, const char *loc) {
+    if (!dy_turn_ok(x, y, z, w)) dy_panic(loc, "these four numbers are no turn: together they have to be 1 long");
+    return 2.0 / (x * x + y * y + z * z + w * w);
+}
+// The way from one frame to another goes to C as seven numbers: where the frame
+// is, x, y and z, and how it is turned, x, y, z and w. Inside, the turn is nine
+// numbers, row by row, and then the place.
+static inline bool dy_way_in(const double c[7], double m[12]) {
+    double x = c[3], y = c[4], z = c[5], w = c[6];
+    if (!dy_turn_ok(x, y, z, w) || !(isfinite(c[0]) && isfinite(c[1]) && isfinite(c[2]))) return false;
+    double s = 2.0 / (x * x + y * y + z * z + w * w);
+    m[0] = 1.0 - s * (y * y + z * z), m[1] = s * (x * y - z * w), m[2] = s * (x * z + y * w);
+    m[3] = s * (x * y + z * w), m[4] = 1.0 - s * (x * x + z * z), m[5] = s * (y * z - x * w);
+    m[6] = s * (x * z - y * w), m[7] = s * (y * z + x * w), m[8] = 1.0 - s * (x * x + y * y);
+    m[9] = c[0], m[10] = c[1], m[11] = c[2];
+    return true;
+}
+static inline void dy_way_out(const double m[12], double c[7]) {
+    double t = m[0] + m[4] + m[8], x, y, z, w;
+    // from the largest of the four, so that nothing small is divided by
+    if (t > 0.0) {
+        double s = sqrt(t + 1.0) * 2.0;
+        w = s / 4.0, x = (m[7] - m[5]) / s, y = (m[2] - m[6]) / s, z = (m[3] - m[1]) / s;
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        double s = sqrt(1.0 + m[0] - m[4] - m[8]) * 2.0;
+        w = (m[7] - m[5]) / s, x = s / 4.0, y = (m[1] + m[3]) / s, z = (m[2] + m[6]) / s;
+    } else if (m[4] > m[8]) {
+        double s = sqrt(1.0 + m[4] - m[0] - m[8]) * 2.0;
+        w = (m[2] - m[6]) / s, x = (m[1] + m[3]) / s, y = s / 4.0, z = (m[5] + m[7]) / s;
+    } else {
+        double s = sqrt(1.0 + m[8] - m[0] - m[4]) * 2.0;
+        w = (m[3] - m[1]) / s, x = (m[2] + m[6]) / s, y = (m[5] + m[7]) / s, z = s / 4.0;
+    }
+    c[0] = m[9], c[1] = m[10], c[2] = m[11], c[3] = x, c[4] = y, c[5] = z, c[6] = w;
+}
 static inline double dy_fit_f(double v, double lo, double hi, const char *loc) {
     DY_IF_NOT((v >= lo || v > lo - 1.0) && v < hi + 1.0) dy_panic(loc, "this number doesn't fit in the new type");
     return v;

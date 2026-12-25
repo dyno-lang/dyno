@@ -814,9 +814,9 @@ impl Checker {
                 return err_hint("D058", f.span, format!("`{name}` always gives a reading, so it needs no `fresh`"), "a sensor that can miss a reading gives `T?`, for example `-> mm? fresh 200ms`");
             }
         }
-        let hint = "numbers, measurements, `bool`, points and vectors can, and `T?` can come back";
-        // three numbers in C
-        let three = |t: &Ty| matches!(framed(t), Some(frames::Framed::Vector(..) | frames::Framed::Point(_)));
+        let hint = "numbers, measurements, `bool`, points, vectors and the way from one frame to another can, and `T?` can come back";
+        // three numbers in C, or seven for the way from one frame to another
+        let three = |t: &Ty| framed(t).is_some();
         for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
             let t = self.insts[i].vars[v].ty.clone();
             if three(&t) && p.mode == Mode::Borrow && f.role == Role::Plain {

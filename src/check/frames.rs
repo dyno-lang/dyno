@@ -114,6 +114,14 @@ fn worth(e: &TE, known: &mut HashMap<usize, Worth>) -> Option<Worth> {
                 _ => return None,
             })
         }
+        E::Prim("turn_scale", v) if v.len() == 4 => {
+            let q = v.iter().map(|x| num(x, known)).collect::<Option<Vec<_>>>()?;
+            let n: f64 = q.iter().map(|x| x * x).sum();
+            if !(n > 0.98 * 0.98 && n < 1.02 * 1.02) {
+                return None;
+            }
+            Worth::Num(2.0 / n)
+        }
         E::Field(x, n) => match worth(x, known)? {
             Worth::All(v, names) => Worth::Num(v[names.iter().position(|f| f == n)?]),
             _ => return None,
@@ -286,7 +294,7 @@ impl Checker {
                 Ok(te(E::New(AXES.iter().map(|a| a.to_string()).zip(v).collect()), vector(u, f), span))
             }
             "on" => {
-                let how = format!("`{f}.on(Base, x, y, z)`, and then roll, pitch and yaw if it is turned");
+                let how = format!("`{f}.on(Base, x, y, z)`, and then roll, pitch and yaw if it is turned, or the turn as x, y, z, w");
                 let Some(((_, first), rest)) = args.split_first() else {
                     return err_hint("D018", span, format!("what does `{f}` sit on, and where?"), how);
                 };
@@ -296,11 +304,14 @@ impl Checker {
                 if g == f {
                     return err("D062", first.span, format!("`{f}` can't sit on itself"));
                 }
-                if rest.len() != 3 && rest.len() != 6 {
+                if ![3, 6, 7].contains(&rest.len()) {
                     return err_hint("D018", span, format!("`on` takes the place, or the place and the turn, found {}", many(rest.len())), how);
                 }
                 let shift = self.measures(&rest[..3], &m)?;
-                let turn = if rest.len() == 6 {
+                let turn = if rest.len() == 7 {
+                    let q = self.measures(&rest[3..], &Ty::F64)?;
+                    self.turn_of_four(q, span)?
+                } else if rest.len() == 6 {
                     let angles = self.measures(&rest[3..], &Ty::Qty(RAD))?;
                     self.turn(angles, span)
                 } else {
@@ -348,6 +359,47 @@ impl Checker {
             two(self, "*", &[&cp], &[&cr]),
         ];
         (pre, out)
+    }
+
+    /// The nine numbers of a turn that is written as x, y, z and w, the way ROS
+    /// and most libraries hand it out.
+    fn turn_of_four(&mut self, q: Vec<TE>, span: Span) -> Res<(Vec<HS>, Vec<TE>)> {
+        let fixed: Option<Vec<f64>> = q.iter().map(|x| fold(x).and_then(|c| if let Const::F(v) = c { Some(v) } else { None })).collect();
+        if let Some(v) = fixed {
+            let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if !(long > 0.98 && long < 1.02) {
+                let hint = "the four numbers are x, y, z and w. No turn at all is `0.0, 0.0, 0.0, 1.0`";
+                return err_hint("D062", span, format!("these four numbers are no turn: together they are {} long, and a turn is 1 long", (long * 1000.0).round() / 1000.0), hint);
+            }
+        }
+        let mut pre = vec![];
+        let q: Vec<TE> = q.into_iter().map(|x| self.once(x, &mut pre)).collect();
+        let scale = self.once(te(E::Prim("turn_scale", q.clone()), Ty::F64, span), &mut pre);
+        let (x, y, z, w) = (&q[0], &q[1], &q[2], &q[3]);
+        let one = te(E::Float(1.0), Ty::F64, span);
+        // s * (a * b + sign * c * d)
+        let cell = |c: &mut Self, lead: bool, op: &'static str, a: &TE, b: &TE, k: &TE, d: &TE| {
+            let (ab, kd) = (c.num("*", a.clone(), b.clone()), c.num("*", k.clone(), d.clone()));
+            let both = c.num(op, ab, kd);
+            let scaled = c.num("*", scale.clone(), both);
+            if lead {
+                c.num("-", one.clone(), scaled)
+            } else {
+                scaled
+            }
+        };
+        let out = vec![
+            cell(self, true, "+", y, y, z, z),
+            cell(self, false, "-", x, y, z, w),
+            cell(self, false, "+", x, z, y, w),
+            cell(self, false, "+", x, y, z, w),
+            cell(self, true, "+", x, x, z, z),
+            cell(self, false, "-", y, z, x, w),
+            cell(self, false, "-", x, z, y, w),
+            cell(self, false, "+", y, z, x, w),
+            cell(self, true, "+", x, x, y, y),
+        ];
+        Ok((pre, out))
     }
 
     // ---- arithmetic ----

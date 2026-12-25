@@ -529,6 +529,15 @@ fn three(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if matches!(&**n, "vector" | "point"))
 }
 
+/// The way from one frame to another: seven numbers to C, where it is and how
+/// it is turned.
+fn seven(t: &Ty) -> bool {
+    matches!(t, Ty::Named(n, _) if &**n == "pose")
+}
+
+/// The numbers of a way as the program keeps them: the turn row by row, then the shift.
+const WAY: [&str; 12] = ["xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz", "x", "y", "z"];
+
 impl Gen<'_> {
     // ---- types ----
 
@@ -1287,6 +1296,7 @@ impl Gen<'_> {
             Ty::Range(n) => self.unit_note(&self.ck.ranges[&**n].base),
             Ty::Named(n, a) if &**n == "vector" => format!(" /* x, y, z in {}{} */", a[1], if let Ty::Qty(d) = &a[0] { format!(", in {}", d.name()) } else { String::new() }),
             Ty::Named(n, a) if &**n == "point" => format!(" /* x, y, z in {}, in m */", a[0]),
+            Ty::Named(n, a) if &**n == "pose" => format!(" /* where {} is in {}: x, y, z in m, then its turn as x, y, z, w */", a[0], a[1]),
             _ => String::new(),
         }
     }
@@ -1341,15 +1351,15 @@ impl Gen<'_> {
             for (v, _) in &f.params {
                 let var = &f.vars[*v];
                 let word = if C_WORDS.contains(&var.name.as_str()) { "_" } else { "" };
-                if three(&var.ty) {
-                    ps.push(format!("const double {}{word}[3]{}", var.name, self.unit_note(&var.ty)));
+                if three(&var.ty) || seven(&var.ty) {
+                    ps.push(format!("const double {}{word}[{}]{}", var.name, if seven(&var.ty) { 7 } else { 3 }, self.unit_note(&var.ty)));
                     continue;
                 }
                 ps.push(format!("{} {}{word}{}", self.cty(&var.ty), var.name, self.unit_note(&var.ty)));
             }
             let back = f.ret.as_option().unwrap_or(&f.ret);
-            let ret = if three(back) {
-                ps.push(format!("double out[3]{}", self.unit_note(back)));
+            let ret = if three(back) || seven(back) {
+                ps.push(format!("double out[{}]{}", if seven(back) { 7 } else { 3 }, self.unit_note(back)));
                 if f.ret.as_option().is_some() { "bool" } else { "void" }.to_string()
             } else if let Some(t) = f.ret.as_option() {
                 ps.push(format!("{} *out{}", self.cty(t), self.unit_note(t)));
@@ -1477,6 +1487,9 @@ impl Gen<'_> {
         if three(t) {
             return ["x", "y", "z"].iter().map(|c| (format!("{at}.f_{c}"), "double".to_string(), false)).collect();
         }
+        if seven(t) {
+            return WAY.iter().map(|c| (format!("{at}.f_{c}"), "double".to_string(), false)).collect();
+        }
         let base = match t {
             Ty::Range(n) => self.ck.ranges[&**n].base.clone(),
             _ => t.clone(),
@@ -1555,7 +1568,8 @@ impl Gen<'_> {
     /// the driver writes it, and one around it that the program calls.
     fn shim(&mut self, name: &str, f: &FnInst) -> Option<String> {
         let back = f.ret.as_option().unwrap_or(&f.ret).clone();
-        if !matches!(f.role, Role::Plain | Role::Sensor(_)) || !(three(&back) || f.params.iter().any(|(v, _)| three(&f.vars[*v].ty))) {
+        let wide = |t: &Ty| three(t) || seven(t);
+        if !matches!(f.role, Role::Plain | Role::Sensor(_)) || !(wide(&back) || f.params.iter().any(|(v, _)| wide(&f.vars[*v].ty))) {
             return None;
         }
         let (mut theirs, mut ours, mut pass, mut pre) = (vec![], vec![], vec![], String::new());
@@ -1567,6 +1581,11 @@ impl Gen<'_> {
                 theirs.push("const double *".to_string());
                 writeln!(pre, "double p{k}[3] = {{a{k}.f_x, a{k}.f_y, a{k}.f_z}};").unwrap();
                 pass.push(format!("p{k}"));
+            } else if seven(t) {
+                theirs.push("const double *".to_string());
+                let all: Vec<String> = WAY.iter().map(|n| format!("a{k}.f_{n}")).collect();
+                writeln!(pre, "double m{k}[12] = {{{}}}, p{k}[7];\ndy_way_out(m{k}, p{k});", all.join(", ")).unwrap();
+                pass.push(format!("p{k}"));
             } else {
                 theirs.push(c);
                 pass.push(format!("a{k}"));
@@ -1575,7 +1594,20 @@ impl Gen<'_> {
         let maybe = f.ret.as_option().is_some();
         let c = self.cty(&back);
         let set = |to: &str| format!("{to}f_x = o[0];\n{to}f_y = o[1];\n{to}f_z = o[2];\n");
-        let (cret, xret, body) = if three(&back) {
+        let (cret, xret, body) = if seven(&back) {
+            // seven numbers from C, of which four have to be a turn
+            theirs.push("double *".into());
+            pass.push("o".into());
+            let call = format!("y_{name}({})", pass.join(", "));
+            let set = |to: &str| WAY.iter().enumerate().map(|(i, n)| format!("{to}f_{n} = m[{i}];\n")).collect::<String>();
+            if maybe {
+                ours.push(format!("{c} *out"));
+                ("bool".to_string(), "bool".to_string(), format!("{pre}double o[7], m[12];\nif (!{call}) return false;\nif (!dy_way_in(o, m)) return false;\n{}return true;", set("out->")))
+            } else {
+                let no = c_text(&format!("`{name}` gave four numbers that are no turn: together they have to be 1 long"));
+                ("void".to_string(), c.clone(), format!("{pre}double o[7], m[12];\n{c} r;\n{call};\nif (!dy_way_in(o, m)) dy_panic(\"the C code\", {no});\n{}return r;", set("r.")))
+            }
+        } else if three(&back) {
             theirs.push("double *".into());
             pass.push("o".into());
             let call = format!("y_{name}({})", pass.join(", "));
@@ -1668,7 +1700,7 @@ impl Gen<'_> {
                     Some(words) if words.len() == parts.len() => parts.iter().zip(words).map(|((field, _, whole), w)| format!("{}{}", if field.is_empty() { String::new() } else { format!("{field} = ") }, number(w, *whole))).collect(),
                     _ => vec!["0".into()],
                 };
-                values.push(if three(&t) { format!("{{{}}}", numbers.join(", ")) } else { numbers.join(", ") });
+                values.push(if three(&t) || seven(&t) { format!("{{{}}}", numbers.join(", ")) } else { numbers.join(", ") });
             }
             writeln!(out, "static const double rt_{k}_{name}[] = {{{}}};\nstatic const bool ro_{k}_{name}[] = {{{}}};\nstatic const {one} rv_{k}_{name}[] = {{{}}};", times.join(", "), oks.join(", "), values.join(", ")).unwrap();
             has.push((name.to_string(), all.len()));
@@ -2952,6 +2984,11 @@ impl Gen<'_> {
             "min" | "max" => {
                 let v = self.vals(&[&args[0], &args[1]]);
                 format!("dy_{p}_{}({}, {})", self.suffix(&e.ty), v[0], v[1])
+            }
+            "turn_scale" => {
+                let es: Vec<&TE> = args.iter().collect();
+                let v = self.vals(&es);
+                format!("dy_turn_scale({}, {l})", v.join(", "))
             }
             "ln" => format!("log({})", self.val(&args[0])),
             _ => {
