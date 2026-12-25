@@ -20,6 +20,11 @@ A value that never changes can stand outside the functions: `const REACH = 40cm`
 `i64`, `u8` to `u64` and `f32`. `int(x)` and `float(x)` convert, nothing converts
 by itself. `/` on whole numbers drops the rest, `%` gives it.
 
+`&`, `|`, `^`, `<<` and `>>` work on the bits of whole numbers, which `0xff` and
+`0b1010` write out. `^` is a power only inside a unit, as in `m/s^2`. Between
+numbers it flips bits, so `n ^ 2` doesn't build: a square is `n * n`, and the
+bit is `n ^ 0b10`.
+
 A measurement is a number with a unit written against it: `20cm`, `1.5s`,
 `-90deg`, `0.2m/s`. The unit is also the type: `fn wait(t: s)`. Units of the same
 kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
@@ -59,7 +64,9 @@ let b = Volume.check(n) else 0      // `check` gives `Volume?`
 ```
 
 A constant is checked when you build. A value that is only known later has to go
-through `clamp` or `check`. A `Volume` can be used wherever an `int` can.
+through `clamp` or `check`. A `Volume` can be used wherever an `int` can. A
+constant that misses a limit by the last digit of a `float` only, as `10cm + 20cm`
+does with `30cm`, is that limit.
 
 ## Frames, points and vectors
 
