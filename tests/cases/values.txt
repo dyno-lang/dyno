@@ -1237,3 +1237,34 @@ fn main() {
     print(f(1))
 }
 --- error D040 `f` was given away earlier
+=== not what a motor takes
+motor fn hw_run(f: fn(int) -> int) when true off 0
+fn main() {}
+--- error D054 `f` is a function value, and C can't call one
+=== not what a sensor is asked with
+sensor fn hw_ask(f: fn(int) -> int) -> int
+fn main() {}
+--- error D054 `f` is a function value, and C can't call one
+=== not to C inside a list
+export fn steps(xs: [fn(int) -> int]) -> int { xs.len }
+--- error D054 `xs` holds a function value, and C has none to give
+=== used inside a function that C calls
+type Power = 0.0..=1.0
+motor fn hw_speed(p: Power) when true off 0.0
+export fn step(target: float) -> float {
+    let gains = [0.5, 0.25]
+    let parts = gains.map(fn(g) { g * target })
+    let out = Power.clamp(parts.sum())
+    let send = fn(p: Power) -> bool { hw_speed(p) }
+    if send(out) { out } else { 0.0 }
+}
+fn main() {
+    print(step(1.0))
+    print(step(4.0))
+}
+--- out
+speed 0.75
+0.75
+speed 1
+1.0
+speed 0

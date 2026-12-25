@@ -159,6 +159,8 @@ pub struct Checker {
     via: HashMap<(Span, usize), Span>,
     /// Where each list helper was first asked for.
     asked: HashMap<usize, Span>,
+    /// Motors that were given a function value: only that is said about them.
+    no_motor: HashSet<Span>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -316,6 +318,7 @@ impl Checker {
             values: HashMap::new(),
             via: HashMap::new(),
             asked: HashMap::new(),
+            no_motor: HashSet::new(),
         }
     }
 
@@ -394,6 +397,9 @@ impl Checker {
         }
         let mut seen = HashSet::new();
         self.errors.retain(|e| seen.insert((e.code, e.span)));
+        // the code behind such a motor compares and keeps its value, which would only add noise
+        let no_motor = std::mem::take(&mut self.no_motor);
+        self.errors.retain(|e| e.code == "D054" || !no_motor.contains(&e.span));
         self.errors.sort_by_key(|e| (e.span.file, e.span.lo));
     }
 
@@ -890,7 +896,9 @@ impl Checker {
                 return err_hint("D054", p.span, format!("a sensor can't be asked with a `{t}`"), "ask it with plain numbers, or make it an `extern fn`");
             }
             if self.holds_fn(&t) {
-                return err_hint("D054", p.span, format!("`{}` is a function value, and C can't call one", p.name), "C doesn't know what the function holds or how to give it its values. Call it on this side, and pass C the numbers");
+                self.no_motor.insert(f.span);
+                let is = if matches!(t, Ty::Fn(..)) { "is" } else { "holds" };
+                return err_hint("D054", p.span, format!("`{}` {is} a function value, and C can't call one", p.name), "C doesn't know what the function holds or how to give it its values. Call it on this side, and pass C the numbers");
             }
             if p.mode != Mode::Borrow || !self.is_scalar(&t) || t == Ty::Unit || matches!(t, Ty::Named(..)) {
                 return err_hint("D054", p.span, format!("`{}` can't be passed to C", p.name), hint);
@@ -927,7 +935,8 @@ impl Checker {
                 return err_hint("D054", p.span, format!("`{}` can't come from C yet", p.name), "take the place and the turn as numbers and make it inside, as in `Camera.on(Base, x, y, z, qx, qy, qz, qw)`");
             }
             if self.holds_fn(&t) {
-                return err_hint("D054", p.span, format!("`{}` is a function value, and C has none to give", p.name), "take a number that says which function is meant, and pick the function on this side");
+                let is = if matches!(t, Ty::Fn(..)) { "is" } else { "holds" };
+                return err_hint("D054", p.span, format!("`{}` {is} a function value, and C has none to give", p.name), "take a number that says which function is meant, and pick the function on this side");
             }
             if p.mode != Mode::Borrow || !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) {
                 return err_hint("D054", p.span, format!("`{}` can't come from C", p.name), hint);
