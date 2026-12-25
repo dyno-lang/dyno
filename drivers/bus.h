@@ -303,7 +303,8 @@ static struct bus *bus_open(const struct kind *k, const char *port, int baud) {
 // The servo with this id, new if it was not asked about before. Only for the
 // thread of the program, and never in a signal handler.
 static struct servo *bus_servo(struct bus **bus, const struct kind *k, const char *port, int baud, int id) {
-    if (!*bus) *bus = bus_open(k, port, baud);
+    // a stop may read this from another thread at any moment
+    if (!*bus) __atomic_store_n(bus, bus_open(k, port, baud), __ATOMIC_SEQ_CST);
     struct bus *b = *bus;
     int n = atomic_load(&b->count);
     for (int i = 0; i < n; i++) {
@@ -353,7 +354,7 @@ static void bus_speed(struct bus **bus, const struct kind *k, const char *port, 
     // A stop. Dyno sends it from a signal handler too, in the middle of
     // anything. So from here on there is no lock, no memory that is asked for
     // and no stdio, only numbers that the thread reads and a short wait.
-    struct bus *b = *bus;
+    struct bus *b = __atomic_load_n(bus, __ATOMIC_SEQ_CST);
     struct servo *s = NULL;
     for (int i = 0, n = b ? atomic_load(&b->count) : 0; i < n; i++) {
         if (b->servo[i].id == id) s = &b->servo[i];
