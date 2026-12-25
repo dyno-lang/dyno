@@ -614,3 +614,111 @@ fn main() {
 [6, 5, 4, 3, 2, 1, 6, 7, 8, 9, 10, 11]
 ["z1"]
 2 -1 a1a1
+
+=== a loop inside its lists, with the index a step away
+fn times(a: [float], b: [float], mut c: [float], n: int) {
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k]
+            for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+        }
+    }
+}
+fn main() {
+    let n = 3
+    var c = [0.0; n * n]
+    times([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0], mut c, n)
+    print(c)
+    var s = 0
+    let xs = [1, 2, 3, 4, 5, 6]
+    for i in 1..=4 { s += xs[i - 1] * xs[i + 1] }
+    print(s)
+}
+--- out
+[1.0, 4.0, 9.0, 4.0, 10.0, 18.0, 7.0, 16.0, 27.0]
+50
+=== a loop that leaves its list in the last round
+fn main() {
+    let xs = [1, 2, 3, 4, 5]
+    var s = 0
+    for i in 0..5 { s += xs[i + 1] }
+    print(s)
+}
+--- panic index 5 is outside a list of 5
+=== a loop that starts before its list
+fn main() {
+    var xs = [1, 2, 3, 4]
+    let back = 2
+    for i in 1..4 { xs[i - back] = i }
+    print(xs)
+}
+--- panic index -1 is outside a list of 4
+=== a loop over nothing asks for nothing
+fn main() {
+    let xs = [1, 2, 3]
+    var s = 0
+    let far = 100
+    for i in 5..5 { s += xs[i + far] }
+    for i in 7..2 { s += xs[i - far] }
+    print(s)
+}
+--- out
+0
+=== an index that is only sometimes asked for
+fn main() {
+    let xs = [1, 2, 3]
+    var s = 0
+    for i in 0..10 {
+        if i < 3 { s += xs[i] }
+    }
+    print(s)
+}
+--- out
+6
+=== a list that grows, and a step that changes, inside the loop
+fn main() {
+    var xs = [1]
+    var s = 0
+    for i in 0..6 {
+        xs.push(i)
+        s += xs[i + 1]
+    }
+    var step = 0
+    let ys = [10, 20, 30, 40, 50, 60]
+    for i in 0..3 {
+        s += ys[i + step]
+        step += 1
+    }
+    print("{s} {xs.len}")
+}
+--- out
+105 7
+=== a loop that stops before the round that would leave the list
+fn main() {
+    let xs = [3, 4, 5]
+    var s = 0
+    for i in 0..100 {
+        if i == 3 { break }
+        s += xs[i]
+    }
+    print(s)
+}
+--- out
+12
+=== the numbers that say where a loop runs can be anything
+fn sum(xs: [int], lo: int, hi: int, off: int) -> int {
+    var s = 0
+    for i in lo..hi { s += xs[i + off] }
+    s
+}
+fn main() {
+    let xs = [1, 2, 3, 4]
+    print(sum(xs, -2, 2, 2))
+    print(sum(xs, 9223372036854775800, 9223372036854775804, -9223372036854775800))
+    print(sum(xs, 3, -9223372036854775807, 0))
+    print(sum(xs, -9223372036854775807, 9223372036854775807, 0))
+}
+--- panic index -9223372036854775807 is outside a list of 4
+10
+10
+0
