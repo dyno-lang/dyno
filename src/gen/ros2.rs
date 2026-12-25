@@ -37,12 +37,13 @@ impl Gen<'_> {
     /// The message that a value of this type travels in.
     fn wire(&mut self, t: &Ty) -> Option<Wire> {
         if let Ty::Named(n, _) = t {
-            let message = match &**n {
-                "point" => "geometry_msgs/Point",
-                "vector" => "geometry_msgs/Vector3",
+            let (message, kept) = match &**n {
+                "point" => ("geometry_msgs/Point", "std::array<double, 3>"),
+                "vector" => ("geometry_msgs/Vector3", "std::array<double, 3>"),
+                "pose" => ("geometry_msgs/Transform", "std::array<double, 7>"),
                 _ => return None,
             };
-            return Some(Wire { message: message.into(), kept: "std::array<double, 3>" });
+            return Some(Wire { message: message.into(), kept });
         }
         if !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Range(_)) {
             return None;
@@ -75,7 +76,7 @@ impl Gen<'_> {
         let (mut state, mut theirs, mut open, mut sends, mut calls) = (String::new(), String::new(), String::new(), String::new(), String::new());
         let mut close = String::new();
         let mut messages: Vec<String> = vec![];
-        let only = "only numbers, `bool`, points and vectors go over a topic yet";
+        let only = "only numbers, `bool`, points, vectors and the way from one frame to another go over a topic yet";
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Motor(..) | Role::Sensor(_))) {
             let name = f.name.split('\'').next().unwrap();
             if f.name != name && !f.name.ends_with("'run") {
@@ -98,7 +99,11 @@ impl Gen<'_> {
                 // without `fresh` the program asks every time, and the newest message is the reading
                 let take = if fresh { "next" } else { "newest" };
                 writeln!(state, "Heard<{kept}> in_{name};").unwrap();
-                if three(t) {
+                if seven(t) {
+                    // where the frame is, and its turn as x, y, z, w
+                    writeln!(theirs, "bool {name}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
+                    writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.translation.x, m.translation.y, m.translation.z, m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w}}); }});").unwrap();
+                } else if three(t) {
                     writeln!(theirs, "bool {name}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.x, m.y, m.z}}); }});").unwrap();
                 } else {
@@ -109,7 +114,7 @@ impl Gen<'_> {
                 messages.push(wire.message);
             } else {
                 let t = f.vars[f.params[0].0].ty.clone();
-                let Some(wire) = self.wire(&t).filter(|_| !three(&t)) else {
+                let Some(wire) = self.wire(&t).filter(|_| !three(&t) && !seven(&t)) else {
                     wrong.push(format!("the motor `{name}` takes a `{t}`: {only}"));
                     continue;
                 };
@@ -145,7 +150,7 @@ impl Gen<'_> {
                 None => Wire { message: "std_msgs/Empty".into(), kept: "bool" },
                 Some((v, _)) => {
                     let t = &f.vars[*v].ty;
-                    let Some(wire) = self.wire(t).filter(|_| !three(t)) else {
+                    let Some(wire) = self.wire(t).filter(|_| !three(t) && !seven(t)) else {
                         wrong.push(format!("`export fn {name}` takes a `{t}`: only numbers and `bool` come to it over a topic yet"));
                         continue;
                     };
