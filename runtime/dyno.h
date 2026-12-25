@@ -324,7 +324,8 @@ static void dy_tape_say(char *b, size_t n, char kind, const char *name, bool the
     case 't': snprintf(b, n, then ? "looked at the clock" : "looks at the clock"); break;
     case 'c': snprintf(b, n, then ? "looked at the rules of its motors" : "looks at the rules of its motors"); break;
     case 's': snprintf(b, n, "%s `%s`", then ? "read" : "reads", name); break;
-    case 'x': snprintf(b, n, "%s `%s`", then ? "called" : "calls", name); break;
+    case 'x':
+    case 'f': snprintf(b, n, "%s `%s`", then ? "called" : "calls", name); break;
     case 'm': snprintf(b, n, "%s `%s` a value", then ? "gave" : "gives", name); break;
     case 'S': snprintf(b, n, "was stopped"); break;
     default: snprintf(b, n, then ? "came to its end" : "comes to its end");
@@ -1948,6 +1949,575 @@ static void dy_sleep(double d) {
     dy_wait(d);
 }
 
+// ---- what is outside the program: numbers in a text, files ----
+
+// Is this UTF-8, as a `str` is? No bytes that stand for nothing, no long
+// forms of a short character, no halves of a pair.
+static bool dy_utf8(const char *s, int64_t n) {
+    const unsigned char *p = (const unsigned char *)s, *end = p + n;
+    while (p < end) {
+        unsigned char c = *p, lo = 0x80, hi = 0xBF;
+        int more;
+        if (c < 0x80) {
+            p++;
+            continue;
+        }
+        if (c >= 0xC2 && c <= 0xDF) {
+            more = 1;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            more = 2;
+            if (c == 0xE0) lo = 0xA0;
+            if (c == 0xED) hi = 0x9F;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            more = 3;
+            if (c == 0xF0) lo = 0x90;
+            if (c == 0xF4) hi = 0x8F;
+        } else {
+            return false;
+        }
+        if (end - p <= more || p[1] < lo || p[1] > hi) return false;
+        for (int i = 2; i <= more; i++) {
+            if ((p[i] & 0xC0) != 0x80) return false;
+        }
+        p += more + 1;
+    }
+    return true;
+}
+
+// A copy of some bytes, for a new list or a new text.
+static void *dy_bytes(const char *p, int64_t n) {
+    if (n <= 0) return NULL;
+    return memcpy(dy_alloc(n, 1), p, (size_t)n);
+}
+
+// `to_float` gives the float that is nearest to what the text says, and the
+// same one on every machine. `strtod` of the C library looks at the language
+// of the computer, and is not exact everywhere. Here the digits become one
+// whole number over another, and the two are divided bit by bit.
+typedef struct { uint32_t w[124]; int n; } dy_wide;
+
+static void dy_wide_mul(dy_wide *a, uint32_t by, uint32_t add) {
+    uint64_t carry = add;
+    for (int i = 0; i < a->n; i++) {
+        carry += (uint64_t)a->w[i] * by;
+        a->w[i] = (uint32_t)carry;
+        carry >>= 32;
+    }
+    if (carry) a->w[a->n++] = (uint32_t)carry;
+}
+static int dy_wide_bits(const dy_wide *a) {
+    return a->n ? a->n * 32 - __builtin_clz(a->w[a->n - 1]) : 0;
+}
+static void dy_wide_shl(dy_wide *a, int by) {
+    int words = by / 32, bits = by % 32;
+    if (!a->n) return;
+    if (bits) {
+        uint32_t carry = 0;
+        for (int i = 0; i < a->n; i++) {
+            uint32_t v = a->w[i];
+            a->w[i] = (v << bits) | carry;
+            carry = v >> (32 - bits);
+        }
+        if (carry) a->w[a->n++] = carry;
+    }
+    if (words) {
+        memmove(a->w + words, a->w, (size_t)a->n * 4);
+        memset(a->w, 0, (size_t)words * 4);
+        a->n += words;
+    }
+}
+static int dy_wide_cmp(const dy_wide *a, const dy_wide *b) {
+    if (a->n != b->n) return a->n < b->n ? -1 : 1;
+    for (int i = a->n - 1; i >= 0; i--) {
+        if (a->w[i] != b->w[i]) return a->w[i] < b->w[i] ? -1 : 1;
+    }
+    return 0;
+}
+// a is not smaller than b
+static void dy_wide_sub(dy_wide *a, const dy_wide *b) {
+    uint32_t borrow = 0;
+    for (int i = 0; i < a->n; i++) {
+        uint64_t take = (uint64_t)(i < b->n ? b->w[i] : 0) + borrow;
+        borrow = a->w[i] < take;
+        a->w[i] = (uint32_t)(a->w[i] - take);
+    }
+    while (a->n && !a->w[a->n - 1]) a->n--;
+}
+
+static bool dy_to_float(dy_str s, double *out) {
+    static const uint32_t tens[10] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
+    const unsigned char *p = (const unsigned char *)s.p, *end = p + s.len;
+    bool minus = false, any = false, dot = false;
+    bool more = false; // a digit that found no room was not a 0
+    unsigned char digits[800];
+    int n = 0;
+    int64_t point = 0, e = 0; // the number is 0.DIGITS times ten to the `point`
+    uint64_t bits = 0;
+    if (p < end && (*p == '+' || *p == '-')) minus = *p++ == '-';
+    for (; p < end; p++) {
+        if (*p == '.' && !dot) {
+            dot = true;
+            continue;
+        }
+        if (*p < '0' || *p > '9') break;
+        any = true;
+        if (n == 0 && *p == '0') {
+            if (dot) point--;
+            continue;
+        }
+        if (n < (int)sizeof digits) digits[n++] = (unsigned char)(*p - '0');
+        else if (*p != '0') more = true;
+        if (!dot) point++;
+    }
+    if (!any) return false;
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        bool down = false;
+        p++;
+        if (p < end && (*p == '+' || *p == '-')) down = *p++ == '-';
+        if (p == end || *p < '0' || *p > '9') return false;
+        for (; p < end && *p >= '0' && *p <= '9'; p++) {
+            if (e < 1000000000000000LL) e = e * 10 + (*p - '0');
+        }
+        if (down) e = -e;
+    }
+    if (p != end) return false;
+    // zeros at the end say nothing, unless digits after them were left out
+    while (!more && n && !digits[n - 1]) n--;
+    point += e;
+    if (n && point > 310) return false; // more than a float holds
+    if (n && point >= -330) {
+        dy_wide num, den;
+        num.n = 0;
+        den.n = 1;
+        den.w[0] = 1;
+        for (int i = 0; i < n; i++) dy_wide_mul(&num, 10, digits[i]);
+        int64_t left = point - n;
+        dy_wide *scaled = left < 0 ? &den : &num;
+        for (left = left < 0 ? -left : left; left > 0; left -= 9) dy_wide_mul(scaled, tens[left < 9 ? left : 9], 0);
+        int ex = dy_wide_bits(&num) - dy_wide_bits(&den);
+        if (ex >= 0) dy_wide_shl(&den, ex);
+        else dy_wide_shl(&num, -ex);
+        if (dy_wide_cmp(&num, &den) < 0) {
+            dy_wide_shl(&num, 1);
+            ex--;
+        }
+        // now the number is num / den times two to the `ex`, and num / den is 1 or more, and less than 2
+        uint64_t q = 0;
+        for (int i = 0; i < 64; i++) {
+            q <<= 1;
+            if (dy_wide_cmp(&num, &den) >= 0) {
+                dy_wide_sub(&num, &den);
+                q |= 1;
+            }
+            dy_wide_shl(&num, 1);
+        }
+        bool rest = more || num.n != 0;
+        if (ex > 1023) return false;
+        // 53 of the 64 bits stay, fewer for a number that is too small for that
+        int drop = ex < -1022 ? 11 + (-1022 - ex) : 11;
+        if (drop <= 64) {
+            uint64_t m = drop == 64 ? 0 : q >> drop;
+            uint64_t part = drop == 64 ? q : q & (((uint64_t)1 << drop) - 1), half = (uint64_t)1 << (drop - 1);
+            // to the nearest one, and to the even one when it is in the middle
+            if (part > half || (part == half && (rest || (m & 1)))) m++;
+            if (ex < -1022) {
+                bits = m;
+            } else {
+                if (m >> 53) {
+                    m >>= 1;
+                    ex++;
+                }
+                if (ex > 1023) return false;
+                bits = ((uint64_t)(ex + 1023) << 52) | (m & (((uint64_t)1 << 52) - 1));
+            }
+        }
+    }
+    if (minus) bits |= (uint64_t)1 << 63;
+    memcpy(out, &bits, sizeof bits);
+    return true;
+}
+
+#ifdef DY_IO
+#include <errno.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+// In a test there is no disk. A file is what the test said it holds, and what
+// the program wrote to it. This is not memory of the program, so it is not
+// counted with it.
+typedef struct {
+    char *path, *holds, *wrote;
+    int64_t path_n, holds_n, wrote_n;
+    bool there;
+} dy_file;
+static dy_file *dy_files;
+static int dy_files_n;
+
+static void dy_io_reset(void) {
+    for (int i = 0; i < dy_files_n; i++) {
+        free(dy_files[i].path);
+        free(dy_files[i].holds);
+        free(dy_files[i].wrote);
+    }
+    free(dy_files);
+    dy_files = NULL;
+    dy_files_n = 0;
+}
+static void *dy_io_room(void *p, size_t n) {
+    void *q = realloc(p, n ? n : 1);
+    DY_IF_NOT(q) dy_panic("memory", "out of memory");
+    return q;
+}
+static dy_file *dy_file_at(dy_str path, bool add) {
+    for (int i = 0; i < dy_files_n; i++) {
+        if (dy_files[i].path_n == path.len && (path.len == 0 || memcmp(dy_files[i].path, path.p, (size_t)path.len) == 0)) return &dy_files[i];
+    }
+    if (!add) return NULL;
+    dy_files = dy_io_room(dy_files, ((size_t)dy_files_n + 1) * sizeof(dy_file));
+    dy_file *f = &dy_files[dy_files_n++];
+    memset(f, 0, sizeof *f);
+    f->path = dy_io_room(NULL, (size_t)path.len);
+    if (path.len) memcpy(f->path, path.p, (size_t)path.len);
+    f->path_n = path.len;
+    return f;
+}
+static void dy_file_put(char **to, int64_t *n, const char *p, int64_t len, bool add) {
+    int64_t from = add ? *n : 0;
+    *to = dy_io_room(*to, (size_t)(from + len));
+    if (len > 0) memcpy(*to + from, p, (size_t)len);
+    *n = from + len;
+}
+static void dy_file_given(dy_str path, const char *p, int64_t n) {
+    dy_file *f = dy_file_at(path, true);
+    dy_file_put(&f->holds, &f->holds_n, p, n, false);
+    f->there = true;
+}
+static dy_str dy_file_written(dy_str path) {
+    dy_file *f = dy_file_at(path, false);
+    dy_str r = {0};
+    if (f) dy_str_put(&r, f->wrote, f->wrote_n);
+    return r;
+}
+
+static void dy_file_error(dy_str *out, bool reading, dy_str path, const char *why) {
+    dy_str r = {0};
+    dy_str_put(&r, reading ? "can't read " : "can't write ", reading ? 11 : 12);
+    dy_str_put(&r, path.p, path.len);
+    dy_str_put(&r, ": ", 2);
+    dy_str_put(&r, why, (int64_t)strlen(why));
+    *out = r;
+}
+
+// The path as the system takes it. NULL for one that names nothing: it is
+// empty, has a zero byte in it or is not UTF-8.
+#ifdef _WIN32
+typedef wchar_t dy_path_char;
+#else
+typedef char dy_path_char;
+#endif
+static dy_path_char *dy_path(dy_str path) {
+    if (path.len == 0 || memchr(path.p, 0, (size_t)path.len) || !dy_utf8(path.p, path.len)) return NULL;
+#ifdef _WIN32
+    int n = path.len > 32000 ? 0 : MultiByteToWideChar(CP_UTF8, 0, path.p, (int)path.len, NULL, 0);
+    if (n <= 0) return NULL;
+    wchar_t *z = dy_io_room(NULL, ((size_t)n + 1) * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, path.p, (int)path.len, z, n);
+#else
+    int64_t n = path.len;
+    char *z = dy_io_room(NULL, (size_t)n + 1);
+    memcpy(z, path.p, (size_t)n);
+#endif
+    z[n] = 0;
+    return z;
+}
+static bool dy_is_folder(const dy_path_char *z) {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesW(z);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return stat(z, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+static FILE *dy_file_open(const dy_path_char *z, const char *how) {
+#ifdef _WIN32
+    wchar_t w[3] = {(wchar_t)how[0], (wchar_t)how[1], 0};
+    return _wfopen(z, w);
+#else
+    return fopen(z, how);
+#endif
+}
+// Why it went wrong, in the same few words on every system.
+static const char *dy_file_why(const dy_path_char *z, int e, bool reading) {
+    if (!z) return reading ? "no such file" : "no such folder";
+    if (dy_is_folder(z)) return "is a folder";
+    switch (e) {
+    case ENOENT:
+    case ENOTDIR: return reading ? "no such file" : "no such folder";
+    case EACCES:
+    case EPERM:
+    case EROFS: return "not allowed";
+    case EISDIR: return "is a folder";
+    case ENOSPC: return "the disk is full";
+    }
+    return reading ? "the read failed" : "the write failed";
+}
+
+#ifdef DY_RECORD
+// Bytes on a recording: lines of their own after the step, short enough to read.
+static void dy_rec_bytes(const char *p, int64_t n) {
+    static const char hex[] = "0123456789abcdef";
+    char line[840];
+    for (int64_t at = 0; at < n;) {
+        int k = 6;
+        memcpy(line, "bytes ", 6);
+        for (int i = 0; i < 200 && at < n; i++, at++) {
+            unsigned char c = (unsigned char)p[at];
+            if (c == '\\' || c == '\n' || c == '\r' || c == '\t') {
+                line[k++] = '\\';
+                line[k++] = c == '\n' ? 'n' : c == '\r' ? 'r' : c == '\t' ? 't' : '\\';
+            } else if (c >= 0x20 && c < 0x7F) {
+                line[k++] = (char)c;
+            } else {
+                line[k++] = '\\';
+                line[k++] = 'x';
+                line[k++] = hex[c >> 4];
+                line[k++] = hex[c & 15];
+            }
+        }
+        line[k++] = '\n';
+        line[k] = 0;
+        // a step that is longer than the buffer goes to the file in parts
+        if (dy_rec_at + (size_t)k + 2048 > sizeof dy_rec_buf) {
+            dy_rec_whole = dy_rec_at;
+            dy_rec_save();
+        }
+        dy_rec_text(line);
+    }
+}
+// A step with a file in it: what the program asked with, and what came back.
+static void dy_rec_file(const char *name, dy_str path, const char *sent, int64_t sent_n, int tag, const char *got, int64_t got_n) {
+    if (!dy_tape_mine) return;
+    dy_rec_text("f ");
+    dy_rec_text(name);
+    dy_rec_int(path.len);
+    dy_rec_int(sent_n);
+    dy_rec_text(" =");
+    dy_rec_int(tag);
+    dy_rec_int(got_n);
+    dy_rec_text("\n");
+    dy_rec_bytes(path.p, path.len);
+    dy_rec_bytes(sent, sent_n);
+    dy_rec_bytes(got, got_n);
+    dy_rec_whole = dy_rec_at;
+}
+#endif
+
+#ifdef DY_REPLAY
+// The bytes that follow a step of the recording.
+static void dy_tape_bytes(char *to, int64_t want) {
+    int64_t got = 0;
+    while (got < want) {
+        long from = ftell(dy_tape);
+        if (!fgets(dy_tape_line, sizeof dy_tape_line, dy_tape) || strncmp(dy_tape_line, "bytes ", 6) != 0) {
+            // the run was stopped in the middle of this step, or the recording is cut off there
+            fseek(dy_tape, from, SEEK_SET);
+            dy_tape_next();
+            if (dy_tape_kind == 'S' || dy_tape_kind == 0) dy_tape_over('f', "");
+            dy_tape_damaged();
+        }
+        for (const char *p = dy_tape_line + 6; *p && *p != '\n'; p++) {
+            int c = (unsigned char)*p;
+            if (c == '\\' && p[1] && strchr("\\nrt", p[1])) {
+                p++;
+                c = *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p == 't' ? '\t' : '\\';
+            } else if (c == '\\') {
+                char two[3] = {p[1] == 'x' ? p[2] : 0, p[1] == 'x' && p[2] ? p[3] : 0, 0};
+                char *end;
+                c = (int)strtol(two, &end, 16);
+                if (end != two + 2) dy_tape_damaged();
+                p += 3;
+            }
+            if (got == want) dy_tape_damaged();
+            to[got++] = (char)c;
+        }
+    }
+}
+// A short piece of some bytes for a message, around the place `at`.
+static void dy_tape_piece(char *b, size_t room, const char *p, int64_t n, int64_t at) {
+    size_t k = 0;
+    int64_t from = n <= 40 ? 0 : at > 8 ? at - 8 : 0, to = from + 40 < n ? from + 40 : n;
+    b[k++] = '"';
+    if (from > 0) k += (size_t)snprintf(b + k, room - k, "...");
+    for (int64_t i = from; i < to && k + 12 < room; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c == '\n') k += (size_t)snprintf(b + k, room - k, "\\n");
+        else if (c == '"' || c == '\\') k += (size_t)snprintf(b + k, room - k, "\\%c", c);
+        else if (c >= 0x20 && c < 0x7F) b[k++] = (char)c;
+        else k += (size_t)snprintf(b + k, room - k, "\\x%02x", c);
+    }
+    snprintf(b + k, room - k, to < n ? "...\"" : "\"");
+}
+// What goes out has to be what went out then.
+static void dy_tape_same_bytes(const char *name, bool path, const char *then, int64_t then_n, const char *now, int64_t now_n) {
+    if (then_n == now_n && (now_n == 0 || memcmp(then, now, (size_t)now_n) == 0)) return;
+    int64_t at = 0;
+    while (at < then_n && at < now_n && then[at] == now[at]) at++;
+    char a[200], b[200], all[640];
+    dy_tape_piece(a, sizeof a, then, then_n, at);
+    dy_tape_piece(b, sizeof b, now, now_n, at);
+    if (path) snprintf(all, sizeof all, "the recorded run asked `%s` with %s, and this program asks it with %s", name, a, b);
+    else snprintf(all, sizeof all, "the recorded run gave `%s` %s, and this program gives it %s", name, a, b);
+    dy_tape_report(false, all);
+}
+// The step of the recording that the program is at now. It gives back what
+// came back then, and no file is touched.
+static int dy_tape_file(const char *name, dy_str path, const char *sent, int64_t sent_n, dy_str *got) {
+    dy_tape_want('f', name);
+    long long path_n = dy_tape_int(), then_n = dy_tape_int();
+    dy_tape_word();
+    long long tag = dy_tape_int(), n = dy_tape_int();
+    if (path_n < 0 || then_n < 0 || n < 0 || path_n > (1LL << 40) || then_n > (1LL << 40) || n > (1LL << 40)) dy_tape_damaged();
+    char *then = dy_io_room(NULL, (size_t)(path_n + then_n));
+    dy_tape_bytes(then, path_n);
+    dy_tape_bytes(then + path_n, then_n);
+    dy_tape_same_bytes(name, true, then, path_n, path.p, path.len);
+    dy_tape_same_bytes(name, false, then + path_n, then_n, sent, sent_n);
+    free(then);
+    if (got && n > 0) {
+        *got = (dy_str){dy_alloc(n, 1), n, n};
+        dy_tape_bytes(got->p, n);
+    }
+    dy_tape_done();
+    return (int)tag;
+}
+#endif
+
+static bool dy_file_read_now(dy_str path, bool text, dy_str *out) {
+    if (dy_testing) {
+        dy_file *f = dy_file_at(path, false);
+        if (!f || !f->there) {
+            dy_file_error(out, true, path, "no such file");
+            return true;
+        }
+        dy_str_put(out, f->holds, f->holds_n);
+    } else {
+        dy_path_char *z = dy_path(path);
+        FILE *f = z ? dy_file_open(z, "rb") : NULL;
+        dy_str r = {0};
+        bool bad = !f;
+        while (!bad) {
+            if (r.cap - r.len < 4096) {
+                dy_room g = dy_grow(r.p, r.cap, r.cap ? r.cap * 2 : 8192, 1);
+                r.p = g.p;
+                r.cap = g.cap;
+            }
+            size_t k = fread(r.p + r.len, 1, (size_t)(r.cap - r.len), f);
+            r.len += (int64_t)k;
+            if (k == 0) {
+                bad = ferror(f) != 0;
+                break;
+            }
+        }
+        int e = errno;
+        if (f) fclose(f);
+        if (bad) {
+            dy_str_drop(&r);
+            dy_file_error(out, true, path, dy_file_why(z, e, true));
+            free(z);
+            return true;
+        }
+        free(z);
+        if (r.len == 0) {
+            dy_str_drop(&r);
+            r = (dy_str){0};
+        }
+        *out = r;
+    }
+    if (text && !dy_utf8(out->p, out->len)) {
+        dy_str_drop(out);
+        dy_file_error(out, true, path, "not text");
+        return true;
+    }
+    return false;
+}
+static bool dy_file_write_now(dy_str path, const char *p, int64_t n, bool add, dy_str *err) {
+    if (dy_testing) {
+        dy_file *f = dy_file_at(path, true);
+        dy_file_put(&f->holds, &f->holds_n, p, n, add && f->there);
+        dy_file_put(&f->wrote, &f->wrote_n, p, n, add);
+        f->there = true;
+        return false;
+    }
+    dy_path_char *z = dy_path(path);
+    FILE *f = z ? dy_file_open(z, add ? "ab" : "wb") : NULL;
+    bool bad = !f;
+    if (f && n > 0 && fwrite(p, 1, (size_t)n, f) != (size_t)n) bad = true;
+    int e = errno;
+    if (f && fclose(f) != 0 && !bad) {
+        bad = true;
+        e = errno;
+    }
+    if (bad) dy_file_error(err, false, path, dy_file_why(z, e, false));
+    free(z);
+    return bad;
+}
+static bool dy_file_exists_now(dy_str path) {
+    if (dy_testing) {
+        dy_file *f = dy_file_at(path, false);
+        return f && f->there;
+    }
+    dy_path_char *z = dy_path(path);
+    bool there = false;
+    if (z) {
+#ifdef _WIN32
+        there = GetFileAttributesW(z) != INVALID_FILE_ATTRIBUTES && !dy_is_folder(z);
+#else
+        struct stat st;
+        there = stat(z, &st) == 0 && !S_ISDIR(st.st_mode);
+#endif
+    }
+    free(z);
+    return there;
+}
+
+// `name` is the function of the program: `read_file` or `read_bytes`.
+static bool dy_file_read(dy_str path, const char *name, dy_str *out) {
+#ifdef DY_REPLAY
+    return dy_tape_file(name, path, NULL, 0, out) != 0;
+#else
+    bool bad = dy_file_read_now(path, name[5] == 'f', out);
+#ifdef DY_RECORD
+    dy_rec_file(name, path, NULL, 0, bad, out->p, out->len);
+#endif
+    return bad;
+#endif
+}
+static bool dy_file_write(dy_str path, const char *p, int64_t n, const char *name, dy_str *err) {
+#ifdef DY_REPLAY
+    return dy_tape_file(name, path, p, n, err) != 0;
+#else
+    bool bad = dy_file_write_now(path, p, n, name[0] == 'a', err);
+#ifdef DY_RECORD
+    dy_rec_file(name, path, p, n, bad, err->p, err->len);
+#endif
+    return bad;
+#endif
+}
+static bool dy_file_exists(dy_str path) {
+#ifdef DY_REPLAY
+    return dy_tape_file("file_exists", path, NULL, 0, NULL) != 0;
+#else
+    bool there = dy_file_exists_now(path);
+#ifdef DY_RECORD
+    dy_rec_file("file_exists", path, NULL, 0, there, NULL, 0);
+#endif
+    return there;
+#endif
+}
+#endif
+
 // ---- parallel loops ----
 
 #ifdef DY_PARALLEL
@@ -2155,6 +2725,9 @@ static int dy_run_tests(const dy_test *t, int n) {
         dy_virtual_now = 0;
 #ifdef DY_GIVEN
         dy_given_reset();
+#endif
+#ifdef DY_IO
+        dy_io_reset();
 #endif
 #ifdef DY_MOTORS
         dy_motors_reset();
