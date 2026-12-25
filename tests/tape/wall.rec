@@ -1,0 +1,882 @@
+dyno recording 1
+program wall.dy
+sensor range_ahead() -> m?
+sensor lid_closed() -> bool
+motor drive(Speed)
+t 53001
+s range_ahead = 1 1
+t 63000
+s lid_closed = 1
+s range_ahead = 0
+t 64000
+m drive 0.4
+t 67001
+t 67001
+t 68001
+s lid_closed = 1
+s range_ahead = 1 1
+t 5630001
+t 5630999
+s lid_closed = 1
+s range_ahead = 0
+t 12475000
+t 12475000
+s range_ahead = 1 1
+t 12478999
+s lid_closed = 1
+s range_ahead = 0
+t 12480000
+m drive 0.4
+t 12483000
+t 12483000
+t 12483000
+s lid_closed = 1
+s range_ahead = 1 1
+t 20012000
+t 20012000
+s lid_closed = 1
+s range_ahead = 0
+t 20091000
+t 20091000
+s range_ahead = 1 1
+t 20093001
+s lid_closed = 1
+s range_ahead = 0
+t 20093999
+m drive 0.4
+t 20097000
+t 20097000
+t 20097000
+s lid_closed = 1
+s range_ahead = 1 1
+t 27730001
+t 27731001
+s lid_closed = 1
+s range_ahead = 0
+t 31259000
+t 31259000
+s range_ahead = 1 1
+t 31263001
+s lid_closed = 1
+s range_ahead = 0
+t 31264001
+m drive 0.4
+t 31266000
+t 31267000
+t 31267000
+s lid_closed = 1
+s range_ahead = 1 1
+t 38204001
+t 38205999
+s lid_closed = 1
+s range_ahead = 0
+t 41020000
+t 41022000
+s range_ahead = 1 1
+t 41025999
+s lid_closed = 1
+s range_ahead = 0
+t 41028000
+m drive 0.4
+t 41032001
+t 41032001
+t 41032999
+s lid_closed = 1
+s range_ahead = 1 1
+t 46909000
+t 46909000
+s lid_closed = 1
+s range_ahead = 0
+t 50702000
+t 50806000
+s range_ahead = 1 1
+t 50809999
+s lid_closed = 1
+s range_ahead = 0
+t 50809999
+m drive 0.4
+t 50813000
+t 50814000
+t 50814000
+s lid_closed = 1
+s range_ahead = 1 1
+t 56561000
+t 56562000
+s lid_closed = 1
+s range_ahead = 0
+t 61143001
+t 61143001
+s range_ahead = 1 1
+t 61149001
+s lid_closed = 1
+s range_ahead = 0
+t 61150001
+m drive 0.4
+t 61154000
+t 61154000
+t 61154000
+s lid_closed = 1
+s range_ahead = 1 1
+t 68081000
+t 68081000
+s lid_closed = 1
+s range_ahead = 0
+t 71058001
+t 71058999
+s range_ahead = 1 1
+t 71061000
+s lid_closed = 1
+s range_ahead = 0
+t 71062000
+m drive 0.4
+t 71065001
+t 71065001
+t 71065001
+s lid_closed = 1
+s range_ahead = 1 1
+t 78599000
+t 78599000
+s lid_closed = 1
+s range_ahead = 0
+t 80879000
+t 80880001
+s range_ahead = 1 1
+t 80883000
+s lid_closed = 1
+s range_ahead = 0
+t 80884000
+m drive 0.4
+t 80887001
+t 80888001
+t 80888001
+s lid_closed = 1
+s range_ahead = 1 1
+t 88121000
+t 88122000
+s lid_closed = 1
+s range_ahead = 0
+t 91041000
+t 91042000
+s range_ahead = 1 1
+t 91045001
+s lid_closed = 1
+s range_ahead = 0
+t 91045999
+m drive 0.4
+t 91051001
+t 91051001
+t 91051001
+s lid_closed = 1
+s range_ahead = 1 1
+t 98285000
+t 98286001
+s lid_closed = 1
+s range_ahead = 0
+t 100953001
+t 101061999
+s range_ahead = 1 1
+t 101064000
+s lid_closed = 1
+s range_ahead = 0
+t 101065000
+m drive 0.4
+t 101069001
+t 101069001
+t 101069001
+s lid_closed = 1
+s range_ahead = 1 1
+t 108018001
+t 108018001
+s lid_closed = 1
+s range_ahead = 0
+t 111088000
+t 111088000
+s range_ahead = 1 1
+t 111091000
+s lid_closed = 1
+s range_ahead = 0
+t 111091000
+m drive 0.4
+t 111093001
+t 111093999
+t 111093999
+s lid_closed = 1
+s range_ahead = 1 1
+t 118617000
+t 118617000
+s lid_closed = 1
+s range_ahead = 0
+t 120799001
+t 120799001
+s range_ahead = 1 1
+t 120802000
+s lid_closed = 1
+s range_ahead = 0
+t 120803000
+m drive 0.4
+t 120806001
+t 120807001
+t 120807001
+s lid_closed = 1
+s range_ahead = 0
+t 127125000
+t 127126000
+s lid_closed = 1
+s range_ahead = 0
+t 131639000
+t 131639000
+s range_ahead = 0
+t 131640000
+s lid_closed = 1
+s range_ahead = 0
+t 131641000
+m drive 0.4
+t 131649000
+t 131649000
+t 131649000
+s lid_closed = 1
+s range_ahead = 0
+t 139201000
+t 139201000
+s lid_closed = 1
+s range_ahead = 0
+t 140502000
+t 140503000
+s range_ahead = 0
+t 140504000
+s lid_closed = 1
+s range_ahead = 0
+t 140504000
+m drive 0.4
+t 140509000
+t 140509000
+t 140510000
+s lid_closed = 1
+s range_ahead = 0
+t 146141000
+t 146142000
+s lid_closed = 1
+s range_ahead = 0
+t 150697000
+t 150697000
+s range_ahead = 0
+t 150698000
+s lid_closed = 1
+s range_ahead = 0
+t 150702001
+m drive 0.4
+t 150709001
+t 150709999
+t 150709999
+s lid_closed = 1
+s range_ahead = 0
+t 157046001
+t 157216001
+s lid_closed = 1
+s range_ahead = 0
+t 160631000
+t 160631000
+s range_ahead = 0
+t 160632001
+s lid_closed = 1
+s range_ahead = 0
+t 160633001
+m drive 0.4
+t 160639001
+t 160639001
+t 160640001
+s lid_closed = 1
+s range_ahead = 0
+t 167473999
+t 167475000
+s lid_closed = 1
+s range_ahead = 0
+t 171366000
+t 171367000
+s range_ahead = 0
+t 171368001
+s lid_closed = 1
+s range_ahead = 0
+t 171369001
+m drive 0.4
+t 171377001
+t 171377999
+t 171377999
+s lid_closed = 1
+s range_ahead = 0
+t 178895000
+t 178895000
+s lid_closed = 1
+s range_ahead = 0
+t 180498000
+t 180498000
+s range_ahead = 0
+t 180499000
+s lid_closed = 1
+s range_ahead = 0
+t 180500000
+m drive 0.4
+t 180506000
+t 180506000
+t 180506000
+s lid_closed = 1
+s range_ahead = 0
+t 188031001
+t 188032001
+s lid_closed = 1
+s range_ahead = 0
+t 191736999
+t 191736999
+s range_ahead = 0
+t 191738000
+s lid_closed = 1
+s range_ahead = 0
+t 191739000
+m drive 0.4
+t 191759001
+t 191759999
+t 191759999
+s lid_closed = 1
+s range_ahead = 0
+t 199133001
+t 199133001
+s lid_closed = 1
+s range_ahead = 0
+t 200532000
+t 200533000
+s range_ahead = 0
+t 200533000
+s lid_closed = 1
+s range_ahead = 0
+t 200535001
+m drive 0.4
+t 200542001
+t 200542001
+t 200543001
+s lid_closed = 1
+s range_ahead = 0
+t 206776000
+t 206777000
+s lid_closed = 1
+s range_ahead = 0
+t 210652001
+t 210782000
+s range_ahead = 0
+t 210783001
+s lid_closed = 1
+s range_ahead = 0
+t 210784001
+m drive 0.4
+t 210789000
+t 210790000
+t 210790000
+s lid_closed = 1
+s range_ahead = 0
+t 217203000
+t 217203000
+s lid_closed = 1
+s range_ahead = 0
+t 221080001
+t 221080001
+s range_ahead = 0
+t 221080999
+s lid_closed = 1
+s range_ahead = 0
+t 221080999
+m drive 0.4
+t 221090000
+t 221090000
+t 221090000
+s lid_closed = 1
+s range_ahead = 0
+t 227853000
+t 227854000
+s lid_closed = 1
+s range_ahead = 0
+t 231240000
+t 231241000
+s range_ahead = 0
+t 231242001
+s lid_closed = 1
+s range_ahead = 0
+t 231243001
+m drive 0.4
+t 231250001
+t 231250001
+t 231250001
+s lid_closed = 1
+s range_ahead = 0
+t 238831000
+t 238831000
+s lid_closed = 1
+s range_ahead = 0
+t 240689000
+t 240690000
+s range_ahead = 0
+t 240691000
+s lid_closed = 1
+s range_ahead = 0
+t 240691000
+m drive 0.4
+t 240699000
+t 240699000
+t 240699000
+s lid_closed = 1
+s range_ahead = 0
+t 248267000
+t 248267000
+s lid_closed = 1
+s range_ahead = 0
+t 250750001
+t 250750999
+s range_ahead = 0
+t 250752000
+s lid_closed = 1
+s range_ahead = 0
+t 250753000
+m drive 0.4
+t 250760000
+t 250760000
+t 250760000
+s lid_closed = 1
+s range_ahead = 0
+t 258279001
+t 258279001
+s lid_closed = 1
+s range_ahead = 0
+t 260964000
+t 261067001
+s range_ahead = 0
+t 261068999
+s lid_closed = 1
+s range_ahead = 0
+t 261070000
+m drive 0.4
+t 261079000
+t 261079000
+t 261079000
+s lid_closed = 1
+s range_ahead = 0
+t 268608000
+t 268609000
+s lid_closed = 1
+s range_ahead = 0
+t 270794000
+t 270794000
+s range_ahead = 0
+t 270795000
+s lid_closed = 1
+s range_ahead = 0
+t 270797001
+m drive 0.4
+t 270804001
+t 270805001
+t 270805001
+s lid_closed = 1
+s range_ahead = 0
+t 276453001
+t 276453999
+s lid_closed = 1
+s range_ahead = 0
+t 281785000
+t 281785000
+s range_ahead = 0
+t 281786000
+s lid_closed = 1
+s range_ahead = 0
+t 281787000
+m drive 0.4
+t 281793000
+t 281793000
+t 281793000
+s lid_closed = 1
+s range_ahead = 0
+t 287124000
+t 287124000
+s lid_closed = 1
+s range_ahead = 0
+t 290527001
+t 290528001
+s range_ahead = 0
+t 290529001
+s lid_closed = 1
+s range_ahead = 0
+t 290529999
+m drive 0.4
+t 290535001
+t 290535001
+t 290535001
+s lid_closed = 1
+s range_ahead = 0
+t 297840001
+t 297840001
+s lid_closed = 1
+s range_ahead = 0
+t 301161000
+t 301161000
+s range_ahead = 0
+t 301162000
+s lid_closed = 1
+s range_ahead = 0
+t 301191000
+m drive 0.4
+t 301277000
+t 301277000
+t 301278000
+s lid_closed = 1
+s range_ahead = 0
+t 307955000
+t 307956000
+s lid_closed = 1
+s range_ahead = 0
+t 311116000
+t 311225000
+s range_ahead = 0
+t 311226001
+s lid_closed = 1
+s range_ahead = 0
+t 311227001
+m drive 0.4
+t 311232000
+t 311232000
+t 311233000
+s lid_closed = 1
+s range_ahead = 0
+t 318289000
+t 318290000
+s lid_closed = 1
+s range_ahead = 0
+t 320955000
+t 320956001
+s range_ahead = 0
+t 320957001
+s lid_closed = 1
+s range_ahead = 0
+t 320958001
+m drive 0.4
+t 320964001
+t 320965001
+t 320965001
+s lid_closed = 1
+s range_ahead = 0
+t 327085999
+t 327087000
+s lid_closed = 1
+s range_ahead = 0
+t 332092000
+t 332093000
+s range_ahead = 0
+t 332094000
+s lid_closed = 1
+s range_ahead = 0
+t 332095000
+m drive 0.4
+t 332102000
+t 332103000
+t 332103000
+s lid_closed = 1
+s range_ahead = 0
+t 339635999
+t 339637000
+s lid_closed = 1
+s range_ahead = 0
+t 340309001
+t 340309999
+s range_ahead = 0
+t 340311000
+s lid_closed = 1
+s range_ahead = 0
+t 340312000
+m drive 0.4
+t 340316001
+t 340317001
+t 340317001
+s lid_closed = 1
+s range_ahead = 0
+t 347356000
+t 347357001
+s lid_closed = 1
+s range_ahead = 0
+t 351116999
+t 351116999
+s range_ahead = 0
+t 351118000
+s lid_closed = 1
+s range_ahead = 0
+t 351119000
+m drive 0.4
+t 351123001
+t 351123001
+t 351123001
+s lid_closed = 1
+s range_ahead = 0
+t 356649000
+t 356650000
+s lid_closed = 1
+s range_ahead = 0
+t 361771000
+t 361860999
+s range_ahead = 0
+t 361863000
+s lid_closed = 1
+s range_ahead = 0
+t 361864000
+m drive 0.4
+t 361870000
+t 361871000
+t 361871000
+s lid_closed = 1
+s range_ahead = 0
+t 368948001
+t 368948001
+s lid_closed = 1
+s range_ahead = 0
+t 370649000
+t 370650000
+s range_ahead = 0
+t 370650000
+s lid_closed = 1
+s range_ahead = 0
+t 370652001
+m drive 0.4
+t 370656000
+t 370656000
+t 370657000
+s lid_closed = 1
+s range_ahead = 0
+t 377046000
+t 377046000
+s lid_closed = 1
+s range_ahead = 0
+t 381039001
+t 381040001
+s range_ahead = 0
+t 381041001
+s lid_closed = 1
+s range_ahead = 0
+t 381041999
+m drive 0.4
+t 381047001
+t 381047001
+t 381048001
+s lid_closed = 1
+s range_ahead = 0
+t 388197001
+t 388198001
+s lid_closed = 1
+s range_ahead = 0
+t 391009001
+t 391010001
+s range_ahead = 0
+t 391011001
+s lid_closed = 1
+s range_ahead = 0
+t 391013000
+m drive 0.4
+t 391017001
+t 391017001
+t 391018001
+s lid_closed = 1
+s range_ahead = 0
+t 396686000
+t 396686000
+s lid_closed = 1
+s range_ahead = 0
+t 401763999
+t 401763999
+s range_ahead = 0
+t 401765000
+s lid_closed = 1
+s range_ahead = 0
+t 401766000
+m drive 0.4
+t 401774000
+t 401774000
+t 401774000
+s lid_closed = 1
+s range_ahead = 0
+t 407832000
+t 407833000
+s lid_closed = 1
+s range_ahead = 0
+t 411174001
+t 411174001
+s range_ahead = 0
+t 411174001
+s lid_closed = 1
+s range_ahead = 0
+t 411175001
+m drive 0.4
+t 411179000
+t 411180000
+t 411180000
+s lid_closed = 1
+s range_ahead = 0
+t 418689001
+t 418712001
+s lid_closed = 1
+s range_ahead = 0
+t 420735001
+t 420735001
+s range_ahead = 0
+t 420735001
+s lid_closed = 1
+s range_ahead = 0
+t 420735999
+m drive 0.4
+t 420738000
+t 420738000
+t 420738000
+s lid_closed = 1
+s range_ahead = 0
+t 428257001
+m drive 0
+t 428259000
+t 430968999
+s range_ahead = 0
+t 430970000
+t 430971000
+c 45
+s range_ahead = 0
+t 444607000
+t 444607000
+c 46
+s range_ahead = 0
+t 452782999
+t 452782999
+c 47
+s range_ahead = 0
+t 461583999
+t 461583999
+c 48
+s range_ahead = 0
+t 473187001
+t 473200000
+c 49
+s range_ahead = 0
+t 481450000
+t 481450000
+c 50
+s range_ahead = 0
+t 494366001
+t 494366001
+c 51
+s range_ahead = 0
+t 502911001
+t 502911001
+c 52
+s range_ahead = 0
+t 513632001
+t 513632001
+c 53
+s range_ahead = 0
+t 523182000
+t 523182000
+c 54
+s range_ahead = 0
+t 532940000
+t 532953001
+c 55
+s range_ahead = 0
+t 543612001
+t 543612999
+c 56
+s range_ahead = 0
+t 553280999
+t 553280999
+c 57
+s range_ahead = 0
+t 563446000
+t 563446000
+c 58
+s range_ahead = 0
+t 573367999
+t 573367999
+c 59
+s range_ahead = 0
+t 583402000
+t 583414001
+c 60
+s range_ahead = 0
+t 593553001
+t 593553001
+c 61
+s range_ahead = 0
+t 603308999
+t 603308999
+c 62
+s range_ahead = 0
+t 613216001
+t 613216999
+c 63
+s range_ahead = 0
+t 623190000
+t 623190000
+c 64
+s range_ahead = 0
+t 631441000
+t 631442001
+c 65
+s range_ahead = 0
+t 640930000
+t 640951000
+c 66
+s range_ahead = 0
+t 653967000
+t 653967000
+c 67
+s range_ahead = 0
+t 663102000
+t 663102000
+c 68
+s range_ahead = 0
+t 670944999
+t 670944999
+c 69
+s range_ahead = 0
+t 681859001
+t 681859001
+c 70
+s range_ahead = 0
+t 691496001
+t 691511001
+c 71
+s range_ahead = 0
+t 704336000
+t 704336000
+s range_ahead = 0
+t 710227001
+t 710227001
+c 73
+s range_ahead = 0
+t 723192000
+t 723192000
+c 74
+s range_ahead = 0
+t 732924001
+t 732925001
+c 75
+s range_ahead = 0
+t 740172000
+t 740172000
+c 76
+s range_ahead = 0
+t 754848999
+t 754873000
+c 77
+s range_ahead = 0
+t 762647001
+t 762647001
+c 78
+s range_ahead = 0
+t 773249000
+t 773249000
+c 79
+s range_ahead = 0
+t 781546000
+t 781547000
+c 80
+s range_ahead = 0
+t 793817000
+m drive 0
+end

@@ -1,0 +1,73 @@
+// A cart whose range sensor goes quiet on the way to a wall. wall.rec is a run
+// of it:
+//
+//   DYNO_RECORD=tests/tape/wall.rec dyno run tests/tape/wall.dy tests/tape/wall.c --record
+
+type Speed = -1m/s..=1m/s
+
+sensor fn range_ahead() -> m? fresh 300ms
+sensor fn lid_closed() -> bool
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || (lid_closed() && range_ahead() > 20cm)
+    off 0m/s
+
+fn step() {
+    let far = range_ahead() else { return }
+    drive(Speed.clamp((far - 20cm) / 2s))
+}
+
+fn main() {
+    var rounds = 0
+    every 10ms {
+        step()
+        rounds += 1
+        if rounds == 80 { break }
+    }
+}
+
+test "the recorded run" {
+    given recorded("wall.rec")
+    // the sensor has its first reading a moment after the start
+    sleep(5ms)
+    step()
+    assert sent(drive) == 0.4m/s
+    for i in 0..39 {
+        sleep(10ms)
+        step()
+    }
+    // 0.4 s in. The last reading came after 0.12 s, and it is still good
+    assert sent(drive) == 0.4m/s
+    // nothing came after that, so at 0.42 s the rule stops the motor
+    sleep(50ms)
+    assert sent(drive) == 0m/s
+    assert all_sent(drive).len > 5
+}
+
+test "it starts where the test says" {
+    given lid_closed() = true
+    given range_ahead() = 3m
+    step()
+    assert sent(drive) == 1m/s
+    sleep(1s)
+    given recorded("wall.rec")
+    sleep(5ms)
+    step()
+    assert sent(drive) == 0.4m/s
+}
+
+test "a reading given by hand takes over" {
+    given recorded("wall.rec")
+    sleep(5ms)
+    step()
+    assert sent(drive) == 0.4m/s
+    given range_ahead() = 2.2m
+    step()
+    assert sent(drive) == 1m/s
+    // the lid is still the recorded one
+    sleep(1s)
+    assert sent(drive) == 1m/s
+    given lid_closed() = false
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+}
