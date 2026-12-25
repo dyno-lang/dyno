@@ -1,5 +1,5 @@
-// A base that drives towards a wall. It is a library for the ROS 2 node in src,
-// and CMakeLists.txt builds it with `dyno lib base.dy`.
+// A base that drives towards a wall. `dyno ros2 base.dy` makes it a ROS 2 node:
+// the sensor, the motor and `go` are its topics.
 //
 //   dyno test base.dy
 
