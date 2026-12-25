@@ -1,0 +1,148 @@
+// A hand that comes down on what a camera sees, and stops just above it. The
+// camera says where the thing is in its own frame, and the hand moves in the
+// frame of the base. The point is taken from one to the other before anything
+// is compared, and a program that forgets to doesn't build.
+//
+//   dyno test examples/reach.dy
+//   dyno run examples/reach.dy examples/reach.c
+
+frame Base
+frame Camera
+
+// The camera sits half a metre above the base and looks 45 degrees down.
+const CAMERA = Camera.on(Base, 0cm, 0cm, 50cm, 0deg, 45deg, 0deg)
+
+// The hand goes straight up and down, this far in front of the base.
+const REACH = 40cm
+
+type Speed = -5cm/s..=5cm/s
+
+sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn hand_height() -> m? fresh 50ms
+
+// Where the thing is for the hand.
+fn thing() -> point in Base? {
+    let p = seen() else { return none }
+    some(CAMERA.apply(p))
+}
+
+// How far the hand is above it.
+fn room() -> m? {
+    let thing = thing() else { return none }
+    let hand = Base.point(REACH, 0cm, hand_height() else { return none })
+    some((hand - thing).z)
+}
+
+// Up is positive. A height may be 50 ms old, and at 5 cm/s the hand is 2.5 mm
+// lower by then, so there is room for that in the 2 cm.
+motor fn lift(v: Speed)
+    when v >= 0cm/s || (room() else 0cm) > 2cm       // down only with room, and never blind
+    when v <= 0cm/s || hand_height() < 45cm          // up only below the top
+    off 0cm/s
+
+enum End {
+    There
+    Aside
+    Refused
+    Blind
+    Late
+}
+
+fn come_down() -> End {
+    let thing = thing() else { return End.Blind }
+    // is it under the hand at all?
+    let beside = thing - Base.point(REACH, 0cm, thing.z)
+    if beside.length > 3cm { return End.Aside }
+    let end = within 20s {
+        var how = End.There
+        every 20ms {
+            let left = room() else {
+                how = End.Blind
+                break
+            }
+            if left < 2.5cm { break }
+            // slower when it is nearly there
+            if !lift(Speed.clamp(-left * 2.0 / 1s)) {
+                how = End.Refused
+                break
+            }
+        }
+        how
+    } else {
+        End.Late
+    }
+    lift(0cm/s)
+    end
+}
+
+fn main() {
+    if let p = thing() {
+        print("it is {round(p.x to cm)} cm in front of the base and {round(p.z to cm)} cm up")
+    }
+    let end = come_down()
+    let left = room() else 0cm
+    print("{end}, {round(left to mm)} mm above it")
+}
+
+// the top of a box 5 cm high, 40 cm in front of the base, as the camera sees it
+const BOX = Camera.point(60.104cm, 0cm, -3.536cm)
+
+test "the camera's point in the frame of the base" {
+    given seen() = BOX
+    let p = thing() else Base.point(0m, 0m, 0m)
+    assert (p - Base.point(40cm, 0cm, 5cm)).length < 0.1mm
+}
+
+test "down only with room, and up again" {
+    given seen() = BOX
+    given hand_height() = 20cm
+    assert lift(-5cm/s)
+    given hand_height() = 6.9cm
+    sleep(10ms)
+    assert sent(lift) == 0cm/s
+    assert !lift(-1cm/s)
+    assert lift(1cm/s)
+}
+
+test "never down without seeing it" {
+    given hand_height() = 20cm
+    given seen() = none
+    assert !lift(-5cm/s)
+    given seen() = BOX
+    assert lift(-5cm/s)
+    given seen() = none
+    sleep(100ms)
+    assert sent(lift) == -5cm/s      // the last reading is still good
+    sleep(150ms)
+    assert sent(lift) == 0cm/s
+}
+
+test "not up past the top" {
+    given seen() = BOX
+    given hand_height() = 45cm
+    assert !lift(1cm/s)
+    assert lift(-1cm/s)
+}
+
+test "it comes down and stops above it" {
+    given seen() = BOX
+    given hand_height() = 20cm
+    given hand_height() = 7.4cm after 1s
+    assert come_down() == End.There
+    assert sent(lift) == 0cm/s
+}
+
+test "a thing beside the hand is left alone" {
+    given seen() = Camera.point(60.104cm, 10cm, -3.536cm)
+    given hand_height() = 20cm
+    assert come_down() == End.Aside
+    assert all_sent(lift).len == 0
+}
+
+test "the thing is taken away" {
+    given seen() = BOX
+    given hand_height() = 20cm
+    given seen() = none after 500ms
+    assert come_down() == End.Blind
+    assert sent(lift) == 0cm/s
+}
