@@ -7,7 +7,7 @@ macro_rules! ln {
     ($g:expr, $($t:tt)*) => { writeln!($g.out, $($t)*).unwrap() };
 }
 
-pub(in super::super) const PRIMS: &[&str] = &["udp_open", "tcp_listen", "tcp_connect", "udp_send", "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to"];
+pub(in super::super) const PRIMS: &[&str] = &["udp_open", "tcp_listen", "tcp_connect", "udp_send", "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to", "serial_open", "serial_clear"];
 
 /// Does the program use the network? Then the runtime brings its part for it.
 pub(in super::super) fn uses_net(ck: &Checker, tests: bool) -> bool {
@@ -15,6 +15,19 @@ pub(in super::super) fn uses_net(ck: &Checker, tests: bool) -> bool {
         let mut found = false;
         visit(&f.body, &mut |e| {
             found |= matches!(e.kind, E::Prim(p, _) if PRIMS.contains(&p));
+            !found
+        });
+        found
+    })
+}
+
+/// Does it have a serial port? `real` asks for one that the program itself
+/// opens, and not only its tests, where a stand-in is the port.
+pub(in super::super) fn uses_serial(ck: &Checker, tests: bool, real: bool) -> bool {
+    ck.insts.iter().filter(|f| if real { !f.test && !tests } else { tests || !f.test }).any(|f| (!real && f.vars.iter().any(|v| ck.handle_of(&v.ty) == Some("Serial"))) || {
+        let mut found = false;
+        visit(&f.body, &mut |e| {
+            found |= matches!(e.kind, E::Prim("serial_open", _));
             !found
         });
         found
@@ -68,6 +81,19 @@ impl Gen<'_> {
                 self.hold(&r, &e.ty);
                 self.checkpoint();
                 r
+            }
+            "serial_open" => {
+                let v = self.vals(&[&args[0], &args[1]]);
+                let (r, o, id, at) = (self.blank(&e.ty), self.name(), self.name(), self.loc(e.span));
+                ln!(self, "dy_str {o} = {{0}};\nint64_t {id} = 0;\n{r}.tag = dy_serial_open({}, {}, {at}, &{id}, &{o});", v[0], v[1]);
+                ln!(self, "if ({r}.tag) {r}.u.v1.a0 = {o}; else {r}.u.v0.a0.f_id = {id};");
+                self.hold(&r, &e.ty);
+                r
+            }
+            "serial_clear" => {
+                let c = self.val(&args[0]);
+                ln!(self, "dy_serial_clear({c}.f_id);");
+                "0".into()
             }
             "udp_send" => {
                 let v = self.vals(&[&args[0], &args[1], &args[2]]);

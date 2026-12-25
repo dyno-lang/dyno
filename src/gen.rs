@@ -539,6 +539,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     if io::uses_net(g.ck, tests) {
         settings.push_str("#define DY_IO\n#define DY_NET\n");
     }
+    if io::uses_serial(g.ck, tests, false) {
+        settings.push_str("#define DY_SERIAL\n");
+    }
+    if io::uses_serial(g.ck, tests, true) {
+        settings.push_str("#define DY_SERIAL_REAL\n");
+    }
     if tests && !sensors.is_empty() {
         // every test starts without readings
         settings.push_str("#define DY_GIVEN\n");

@@ -3,7 +3,7 @@
 use super::*;
 
 mod net;
-pub(super) use net::uses_net;
+pub(super) use net::{uses_net, uses_serial};
 
 macro_rules! ln {
     ($g:expr, $($t:tt)*) => { writeln!($g.out, $($t)*).unwrap() };
@@ -13,7 +13,7 @@ macro_rules! ln {
 /// value twice for sure, or it makes something new.
 pub(super) const PRIMS: &[&str] = &[
     "to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file", "udp_open", "tcp_listen", "tcp_connect", "udp_send",
-    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to",
+    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to", "serial_open", "serial_clear",
 ];
 
 /// Does the program use a file? Then the runtime brings its part for them.
