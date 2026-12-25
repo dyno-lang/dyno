@@ -393,6 +393,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let (mut header, mut python) = (String::new(), String::new());
     if let Some(name) = lib {
         settings.push_str("#define DY_LIB\n");
+        if !mcu {
+            writeln!(settings, "#define DY_API(name) {}_dyno_##name", c_word(name)).unwrap();
+        }
         header = g.header(name, !motors.is_empty(), mcu);
         python = g.python(name, !motors.is_empty());
     }
@@ -1111,9 +1114,9 @@ impl Gen<'_> {
         if motors {
             // Python can take longer than a tenth of a second to report an error or to
             // leave, and a program that was ended for that never shows its error
-            p.push_str("\n\ndef _failed(*error):\n    _lib.dyno_failed()\n    _reported(*error)\n\n\n_reported = _sys.excepthook\n_sys.excepthook = _failed\n_atexit.register(_lib.dyno_failed)\n");
+            write!(p, "\n\ndef _failed(*error):\n    _lib.{word}_dyno_failed()\n    _reported(*error)\n\n\n_reported = _sys.excepthook\n_sys.excepthook = _failed\n_atexit.register(_lib.{word}_dyno_failed)\n").unwrap();
         }
-        p.push_str("\n\ndef dyno_look():\n    \"\"\"Looks at the rules of the motors.\"\"\"\n    _lib.dyno_look()\n\n\ndef dyno_stop():\n    \"\"\"The normal end: every motor gets its `off` value, and none runs after it.\"\"\"\n    _lib.dyno_stop()\n");
+        write!(p, "\n\ndef dyno_look():\n    \"\"\"Looks at the rules of the motors.\"\"\"\n    _lib.{word}_dyno_look()\n\n\ndef dyno_stop():\n    \"\"\"The normal end: every motor gets its `off` value, and none runs after it.\"\"\"\n    _lib.{word}_dyno_stop()\n").unwrap();
         self.ck.insts = insts;
         p
     }
@@ -1154,7 +1157,14 @@ impl Gen<'_> {
             }
             h.push_str("\n// Call this from a timer interrupt, every millisecond or so. It says when the\n// rules of the motors are due. If a motor is on and the program doesn't come\n// round to them for a tenth of a second, it gives every motor its `off` value\n// from inside the interrupt and calls `dyno_halt`.\nvoid dyno_tick(void);\n// Says where the stack of the program ends: its lowest address. Then a function\n// that never stops calling itself ends with a message before the stack is full.\nvoid dyno_stack(void *lowest);\n");
         }
-        h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid dyno_failed(void);\n");
+        if mcu {
+            h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid dyno_failed(void);\n");
+        } else {
+            let w = c_word(lib);
+            write!(h, "\n// Looks at the rules of the motors.\nvoid {w}_dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid {w}_dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid {w}_dyno_failed(void);\n").unwrap();
+            // each library has its own motors, so with two of them the short names say too little
+            write!(h, "\n// The same three by their short names, for a program with one Dyno library.\n// With two, each has its own motors: say which one, as in `{w}_dyno_look()`.\n#ifndef DYNO_SHORT_NAMES\n#define DYNO_SHORT_NAMES\nstatic inline void dyno_look(void) {{ {w}_dyno_look(); }}\nstatic inline void dyno_stop(void) {{ {w}_dyno_stop(); }}\nstatic inline void dyno_failed(void) {{ {w}_dyno_failed(); }}\n#else\n#define dyno_look() with_two_dyno_libraries_say_which_one_as_in_{w}_dyno_look()\n#define dyno_stop() with_two_dyno_libraries_say_which_one_as_in_{w}_dyno_stop()\n#define dyno_failed() with_two_dyno_libraries_say_which_one_as_in_{w}_dyno_failed()\n#endif\n").unwrap();
+        }
         if mcu {
             h.push_str("\n// The program calls these four. Write them in your firmware.\n// Seconds since the chip started. It never goes back, and `dyno_tick` asks it too.\ndouble dyno_now(void);\n// Waits that long.\nvoid dyno_sleep(double seconds);\n// Where `print` and messages go, such as a serial port.\nvoid dyno_write(const char *text, int n);\n// The program failed and the motors are off. This must not come back.\nvoid dyno_halt(void);\n");
         }

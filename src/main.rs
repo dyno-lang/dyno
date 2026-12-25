@@ -166,8 +166,13 @@ fn main() {
         }
         // every library has these
         let taken = ["dyno_look", "dyno_stop", "dyno_failed", "dyno_now", "dyno_sleep", "dyno_tick", "dyno_stack", "dyno_write", "dyno_halt"];
-        if let Some(f) = exported.find(|f| taken.contains(&format!("{}_{}", gen::c_word(&lib_name), f.name).as_str())) {
+        let exported: Vec<_> = exported.collect();
+        if let Some(f) = exported.iter().find(|f| taken.contains(&format!("{}_{}", gen::c_word(&lib_name), f.name).as_str())) {
             fail(&format!("`{}` would get a name that every library has. Give this one another name with `-o`", f.name));
+        }
+        // in C a library has `name_dyno_look` and two more like it
+        if let Some(f) = exported.iter().find(|f| taken[..3].contains(&f.name.as_str())) {
+            fail(&format!("`{}` is a name that every library has. Give the function another one", f.name));
         }
     }
     // a shared library is complete, so the C code of the motors and sensors is in it

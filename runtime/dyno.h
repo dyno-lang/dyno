@@ -225,7 +225,11 @@ static const char dy_stuck_text[] = "stopped: a motor was on, and the program wa
 #include <pthread.h>
 #include <unistd.h>
 static pthread_t dy_main;
-static void dy_stuck(void) { pthread_kill(dy_main, SIGXCPU); }
+static volatile sig_atomic_t dy_stuck_here; // this watcher said so, and not another library's
+static void dy_stuck(void) {
+    dy_stuck_here = 1;
+    pthread_kill(dy_main, SIGXCPU);
+}
 static void dy_watch(void) {
     sigset_t all, old;
     pthread_t t;
@@ -362,13 +366,23 @@ static void dy_killed(int s) {
         for (;;) pause();
     }
     static bool told;
-    if (s == SIGXCPU && !told) {
+    if (s == SIGXCPU && dy_stuck_here && !told) {
         told = true;
         if (write(2, dy_stuck_text, sizeof dy_stuck_text - 1) < 0) told = true;
     }
 #endif
     dy_shut_down(true);
-    if (s == SIGXCPU) _Exit(101);
+    if (s == SIGXCPU) {
+#ifdef DY_LIB
+        // A second Dyno library in this process took the signal over from the
+        // first. The motors of that one are still on, so it goes on to it.
+        if (dy_before[s].sa_handler != SIG_DFL && dy_before[s].sa_handler != SIG_IGN) {
+            sigaction(s, &dy_before[s], NULL);
+            raise(s);
+        }
+#endif
+        _Exit(101);
+    }
 #ifdef DY_LIB
     sigaction(s, &dy_before[s], NULL); // it may have its own way to end
 #else
@@ -1403,9 +1417,15 @@ static void dy_enter(const char *name) {
 #endif
 }
 
-void dyno_look(void) { dy_enter("dyno_look"); }
+// In a library these three have its name in front, so that two libraries can
+// be in one program: `gripper_dyno_look`. Its header gives the short names.
+#ifndef DY_API
+#define DY_API(name) dyno_##name
+#endif
 
-void dyno_stop(void) {
+void DY_API(look)(void) { dy_enter("dyno_look"); }
+
+void DY_API(stop)(void) {
     if (!dy_started) return;
     dy_enter("dyno_stop");
     dy_shut_down(false);
@@ -1416,7 +1436,7 @@ void dyno_stop(void) {
 
 // What is above the library failed and may take long over saying so. From any
 // other thread this does nothing: the one that calls is still at work.
-void dyno_failed(void) {
+void DY_API(failed)(void) {
     if (!dy_started || !DY_SAME(dy_caller, DY_CALLER())) return;
     dy_shut_down(true);
 #ifndef DY_BARE
