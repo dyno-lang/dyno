@@ -485,10 +485,18 @@ static void dy_shut_down(bool crash) {
     dy_finished = true;
 }
 
+#if !defined(_WIN32) && !defined(DY_HOST_CLOCK) && !defined(DY_REPLAY)
+static void dy_keep(void);
+#define DY_KEEP() dy_keep()
+#else
+#define DY_KEEP()
+#endif
+
 static void dy_check(void) {
     if (!dy_checking) DY_PARK();
     if (dy_checking || dy_ended) return;
     dy_checking = true;
+    DY_KEEP();
     dy_motors_check();
     dy_checking = false;
     dy_due = false;
@@ -733,6 +741,9 @@ void dyno_tick(void) {
 #else
 #include <errno.h>
 static struct sigaction dy_before[65]; // what was done with each signal before Dyno took it
+static bool dy_mine[65];               // the signals that Dyno has taken
+static bool dy_begun;
+static volatile sig_atomic_t dy_reached;
 
 // A second Dyno library in the program takes the same signals. Each knows the
 // handlers of the others by what they keep away while they run: two signals
@@ -764,12 +775,27 @@ static bool dy_fault(int s) {
 }
 
 // The motors are off, and the signal goes on to what was there before Dyno.
+// A second time it ends the program.
 static void dy_pass_on(int s) {
-    sigaction(s, &dy_before[s], NULL);
+    struct sigaction next = dy_before[s];
+    memset(&dy_before[s], 0, sizeof dy_before[s]);
+    dy_before[s].sa_handler = SIG_DFL;
+    sigaction(s, &next, NULL);
     raise(s);
+#ifndef DY_LIB
+    signal(s, SIG_DFL); // a handler that C code had put there came back
+    raise(s);
+#endif
 }
 
 static void dy_killed(int s) {
+    if (s < 0) {
+        // another Dyno library asks whether a signal that it gets comes on to this one
+        int of = -s % 256;
+        dy_reached = 1;
+        if (-s / 256 < 16 && of < 65 && dy_of_dyno(&dy_before[of])) dy_before[of].sa_handler(s - 256);
+        return;
+    }
 #ifndef DY_HOST_CLOCK
     if (!dy_deaf && !pthread_equal(pthread_self(), dy_main)) {
 #ifdef DY_LIB
@@ -822,6 +848,7 @@ static void dy_killed(int s) {
 // continued.
 static void dy_paused(int s) {
     int err = errno;
+    if (s < 0) return;
 #ifndef DY_HOST_CLOCK
     if (!dy_deaf && !pthread_equal(pthread_self(), dy_main)) {
         dy_tell(s);
@@ -870,7 +897,48 @@ static void dy_take(int s, void (*f)(int), bool always) {
     dy_before[s] = was;
     dy_handler(&a, f, f == dy_paused ? SA_RESTART : 0);
     sigaction(s, &a, NULL);
+    dy_mine[s] = true;
 }
+
+#if !defined(DY_HOST_CLOCK) && !defined(DY_REPLAY)
+// C code may put a handler of its own where Dyno's was, and then Ctrl+C would
+// leave the motors on. Dyno's goes back, and the other one runs after it.
+static void dy_keep(void) {
+    static const int asked[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP};
+    if (!dy_begun) return;
+#ifndef DY_LIB
+    // Or it keeps them away from this thread and never lets them in again. The
+    // program around a library may want that, and has other threads for them.
+    if (dy_motors_on()) {
+        sigset_t now, open;
+        bool any = false;
+        pthread_sigmask(SIG_SETMASK, NULL, &now);
+        sigemptyset(&open);
+        for (int i = 0; i < 5; i++) {
+            if (!dy_mine[asked[i]] || sigismember(&now, asked[i]) != 1) continue;
+            sigaddset(&open, asked[i]);
+            any = true;
+        }
+        if (any) pthread_sigmask(SIG_UNBLOCK, &open, NULL);
+    }
+#endif
+    for (int i = 0; i < 2; i++) {
+        int s = asked[i];
+        struct sigaction now, a;
+        if (sigaction(s, NULL, &now) != 0 || now.sa_handler == dy_killed || now.sa_handler == SIG_IGN) continue;
+        if (dy_of_dyno(&now)) {
+            // a second Dyno library took it later, and the signal comes here through it
+            dy_reached = 0;
+            now.sa_handler(-s);
+            if (dy_reached) continue;
+        }
+        dy_before[s] = now;
+        dy_handler(&a, dy_killed, 0);
+        sigaction(s, &a, NULL);
+        dy_mine[s] = true;
+    }
+}
+#endif
 
 static void dy_begin(void) {
     static char stack[65536]; // a program that recursed too deeply has none left
@@ -899,6 +967,7 @@ static void dy_begin(void) {
     for (int s = SIGRTMIN; s <= SIGRTMAX; s++) dy_take(s, dy_killed, false);
 #endif
     for (size_t i = 0; i < sizeof stops / sizeof *stops; i++) dy_take(stops[i], dy_paused, false);
+    dy_begun = true;
     atexit(dy_at_exit);
     dy_watch();
 }
