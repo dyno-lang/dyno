@@ -131,6 +131,10 @@ motor fn set_pump(power: Power)
   milliseconds as long as the motor is on, whatever the program is doing, so the
   motor stops by itself when the lid opens. Allow the values that are always safe, such as 0 or
   moving away, as `power == 0 ||` does here.
+- A rule only asks. It can use the new value, sensors, `sent(...)` and
+  functions that do no more than that. One that runs a motor, calls an
+  `extern fn`, waits or prints doesn't build, also when that is a few calls
+  away.
 - In a rule, a reading that is missing means no: `water_level() > 5cm` doesn't
   hold while there is none. Write `else` only where a missing reading is fine:
   `(water_level() else 100cm) > 5cm`.
