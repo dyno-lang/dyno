@@ -1,0 +1,41 @@
+// Talks to tests/io/pty.c. PORT is put in by tests/io.rs.
+fn try(path: str, speed: int) {
+    match serial_open(path, speed) {
+        ok(_) => print("opened")
+        err(e) => print(e)
+    }
+}
+
+fn main() ! str {
+    let port = serial_open("PORT", 115200)?
+    port.send([0, 3, 4, 10, 13, 17, 19, 26, 127, 128, 255])?
+    var all: [u8] = []
+    while all.len < 11 {
+        let part = port.receive(64, 5s)?
+        if part.len == 0 {
+            fail "the answer stopped after {all.len} bytes"
+        }
+        for b in part {
+            all.push(b)
+        }
+    }
+    print(all)
+    let t0 = now()
+    print(port.receive(8, 100ms)?)
+    print(now() - t0 >= 100ms && now() - t0 < 3s)
+    // 300 bytes come back, and all but the first are dropped
+    port.send("!")?
+    print(port.receive(1, 5s)?.text() else "?")
+    port.clear()
+    port.send("x")?
+    print(port.receive(64, 5s)?.text() else "?")
+    try("PORT", 9600)
+    port.close()
+    let again = serial_open("PORT", 57600)?
+    again.send("y")?
+    print(again.receive(64, 5s)?.text() else "?")
+    try("PORT.not", 9600)
+    try("/dev/null", 9600)
+    try("PORT", 9600 + 1)
+    try("", 9600)
+}

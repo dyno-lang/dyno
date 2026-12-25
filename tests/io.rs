@@ -676,3 +676,270 @@ fn no_network_on_a_chip() {
     assert!(!dir.join("out.c").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- serial ports ----
+
+/// The other end of a serial port: tests/io/pty.c, which is the device for as
+/// long as this lives.
+#[cfg(unix)]
+struct Device {
+    helper: std::process::Child,
+    port: String,
+}
+
+#[cfg(unix)]
+impl Device {
+    fn new(dir: &Path, how: &str) -> Device {
+        let exe = dir.join("pty");
+        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+        let (code, _, said) = run(Command::new(cc).arg(here().join("pty.c")).arg("-o").arg(&exe));
+        assert_eq!(code, 0, "the helper doesn't build:\n{said}");
+        let mut helper = Command::new(&exe);
+        if !how.is_empty() {
+            helper.arg(how);
+        }
+        let mut helper = helper.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut port = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(helper.stdout.as_mut().unwrap()), &mut port).unwrap();
+        assert!(port.starts_with("/dev/"), "the helper has no port: {port}");
+        Device { helper, port: port.trim().to_string() }
+    }
+
+    /// The program with the port in the place of `PORT`, built.
+    fn build(&self, dir: &Path, name: &str, text: &str, more: &[&str]) -> (PathBuf, PathBuf) {
+        let p = program(dir, &format!("{name}.dy"), &text.replace("PORT", &self.port));
+        let exe = dir.join(name);
+        let (code, _, said) = run(dyno().arg("build").arg(&p).args(more).arg("-o").arg(&exe));
+        assert_eq!(code, 0, "{said}");
+        (p, exe)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Device {
+    fn drop(&mut self) {
+        // it ends when its input closes
+        drop(self.helper.stdin.take());
+        let _ = self.helper.wait();
+    }
+}
+
+/// What tests/io/port.dy prints with the device at `port`.
+#[cfg(unix)]
+fn port_says(port: &str) -> String {
+    format!(
+        "[0, 3, 4, 10, 13, 17, 19, 26, 127, 128, 255]\n[]\ntrue\nn\nx\ncan't open {port}: in use\ny\ncan't open {port}.not: no such port\ncan't open /dev/null: not a serial port\ncan't open {port}: no such speed\ncan't open : no such port"
+    )
+}
+
+/// A built program and a pseudo-terminal: every byte both ways as it is, a
+/// wait with nothing there, `clear`, a port that is open already, and what
+/// can't be opened.
+#[cfg(unix)]
+#[test]
+fn a_serial_port() {
+    let dir = room("serial");
+    let dev = Device::new(&dir, "");
+    let text = std::fs::read_to_string(here().join("port.dy")).unwrap();
+    let (p, exe) = dev.build(&dir, "port", &text, &[]);
+    // twice, as the second run finds the port as the first one left it
+    for _ in 0..2 {
+        let (code, out, err) = run(&mut Command::new(&exe));
+        assert_eq!((code, out.as_str()), (0, port_says(&dev.port).as_str()), "{err}");
+    }
+    // there are no serial ports in the `dyno` program itself
+    let (code, _, said) = run(dyno().arg("run").arg(&p).arg("--direct"));
+    assert_eq!(code, 4, "{said}");
+    assert!(said.ends_with("is not run directly: `serial_open` needs the serial ports of the system, and only a built program reaches them"), "{said}");
+    drop(dev);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The speeds that only Linux has names for, up to the fastest.
+#[cfg(target_os = "linux")]
+#[test]
+fn fast_serial_ports() {
+    let dir = room("fast");
+    let dev = Device::new(&dir, "");
+    let text = "fn main() ! str {
+    for speed in [300, 9600, 230400, 460800, 1000000, 4000000] {
+        let port = serial_open(\"PORT\", speed)?
+        port.send(\"{speed}\")?
+        print(port.receive(64, 5s)?.text() else \"?\")
+    }
+}
+";
+    let (_, exe) = dev.build(&dir, "fast", text, &[]);
+    let (code, out, err) = run(&mut Command::new(&exe));
+    assert_eq!((code, out.as_str()), (0, "300\n9600\n230400\n460800\n1000000\n4000000"), "{err}");
+    drop(dev);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The device reads nothing: `send` doesn't wait, it is an error.
+#[cfg(unix)]
+#[test]
+fn a_serial_port_that_is_full() {
+    let dir = room("full");
+    let dev = Device::new(&dir, "deaf");
+    let text = "fn main() ! str {
+    let port = serial_open(\"PORT\", 115200)?
+    let block: [u8] = [7; 1024]
+    let t0 = now()
+    for i in 0..4000 {
+        match port.send(block) {
+            ok(_) => {}
+            err(e) => {
+                print(e)
+                print(now() - t0 < 20s)
+                print(port.receive(8, 50ms)?)
+                return
+            }
+        }
+    }
+    print(\"all of it went out\")
+}
+";
+    let (_, exe) = dev.build(&dir, "full", text, &[]);
+    let (code, out, err) = run(&mut Command::new(&exe));
+    assert_eq!((code, out.as_str()), (0, "can't send: the port is full\ntrue\n[]"), "{err}");
+    drop(dev);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The device is unplugged while the program waits for it.
+#[cfg(unix)]
+#[test]
+fn a_serial_port_that_is_gone() {
+    let dir = room("gone");
+    let dev = Device::new(&dir, "gone");
+    let text = "fn main() ! str {
+    let port = serial_open(\"PORT\", 115200)?
+    port.send(\"x\")?
+    let t0 = now()
+    match port.receive(8, 20s) {
+        ok(b) => print(\"still {b}\")
+        err(e) => print(e)
+    }
+    print(now() - t0 < 10s)
+    match port.send(\"y\") {
+        ok(_) => print(\"sent\")
+        err(e) => print(e)
+    }
+}
+";
+    let (_, exe) = dev.build(&dir, "gone", text, &[]);
+    let (code, out, err) = run(&mut Command::new(&exe));
+    assert_eq!((code, out.as_str()), (0, "can't receive: the port is gone\ntrue\ncan't send: the port is gone"), "{err}");
+    drop(dev);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A motor is on while the program waits for the port: its rules are looked
+/// at, the program is not stuck, and a `within` around the wait ends it.
+#[cfg(unix)]
+#[test]
+fn a_serial_wait_with_a_motor_on() {
+    let dir = room("serialmotor");
+    let dev = Device::new(&dir, "");
+    let text = "type Power = 0..=100
+type Speed = -1m/s..=1m/s
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+motor fn hw_speed(v: Speed) when true off 0m/s
+fn main() ! str {
+    let port = serial_open(\"PORT\", 115200)?
+    print(hw_power(7))
+    let start = now()
+    print(port.receive(8, 300ms)?)
+    print(now() - start >= 300ms && now() - start < 3s)
+    // this one stays on, for longer than a program may be quiet
+    print(hw_speed(1m/s))
+    print(port.receive(8, 400ms)?)
+    let t0 = now()
+    within 150ms {
+        let got = port.receive(8, 30s)?
+        print(\"the receive came back\")
+    } else {
+        print(\"late\")
+    }
+    print(now() - t0 >= 150ms && now() - t0 < 3s)
+}
+";
+    let hw = here().parent().unwrap().join("hw.c");
+    let (_, exe) = dev.build(&dir, "motor", text, &[hw.to_str().unwrap()]);
+    let (code, out, err) = run(&mut Command::new(&exe));
+    assert_eq!((code, out.as_str()), (0, "power 7\ntrue\npower 0\n[]\ntrue\nspeed 1\ntrue\n[]\nlate\ntrue\npower 0\nspeed 0"), "{err}");
+    drop(dev);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A recorded run has what the port gave in it. Played again, no port is
+/// opened and the device can be gone.
+#[cfg(unix)]
+#[test]
+fn recorded_serial() {
+    let dir = room("recserial");
+    let rec = dir.join("run.rec");
+    let dev = Device::new(&dir, "");
+    let port = dev.port.clone();
+    let text = std::fs::read_to_string(here().join("port.dy")).unwrap();
+    let (p, exe) = dev.build(&dir, "port", &text, &["--record"]);
+    let (code, out, err) = run(Command::new(&exe).env("DYNO_RECORD", &rec).current_dir(&dir));
+    assert_eq!((code, out.as_str()), (0, port_says(&port).as_str()), "{err}");
+    drop(dev);
+    let tape = std::fs::read_to_string(&rec).unwrap();
+    for line in ["bytes 115200\n", "f clear 0 0 = 0 0\n", "f send 0 11 = 0 0\nbytes \\x00\\x03\\x04\\n\\r\\x11\\x13\\x1a\\x7f\\x80\\xff\n", ": in use\n"] {
+        assert!(tape.contains(line), "{line}\nis not in\n{tape}");
+    }
+    let (code, again, said) = replay(&p, &rec, &dir);
+    assert_eq!((code, again.as_str()), (0, out.as_str()), "{said}");
+    assert!(said.contains("the same run again: ") && said.ends_with("the program came to its end"), "{said}");
+
+    let text = std::fs::read_to_string(&p).unwrap();
+    let changed = |name: &str, from: &str, to: &str| {
+        assert!(text.contains(from));
+        program(&dir, name, &text.replace(from, to))
+    };
+    let (code, _, said) = replay(&changed("speed.dy", "\", 115200)?", "\", 9600)?"), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run gave `serial_open` \"115200\", and this program gives it \"9600\""), "{said}");
+    let (code, _, said) = replay(&changed("bytes.dy", "port.send(\"x\")?", "port.send(\"z\")?"), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run gave `send` \"x\", and this program gives it \"z\""), "{said}");
+    let (code, _, said) = replay(&changed("kept.dy", "    port.clear()\n", ""), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run called `clear`, and this program calls `send`"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A build for Windows has no serial ports yet, and says so before anything
+/// is compiled. A microcontroller has its own, behind C.
+#[test]
+fn no_serial_port_there() {
+    let dir = room("noserial");
+    let p = program(&dir, "bus.dy", "fn main() ! str {\n    let port = serial_open(\"/dev/ttyUSB0\", 115200)?\n    port.send([1])?\n}\n\ntest \"a stand-in\" {\n    given serial(\"COM3\") = fn(sent) { sent.copy() }\n    let port = serial_open(\"COM3\", 9600) else panic(\"no port\")\n    port.send([1]) else panic(\"no\")\n    assert sent_to(\"COM3\") == [1]\n}\n");
+    for command in ["build", "run", "lib"] {
+        // CC only says what it is built for, no compiler runs before the mistake
+        let (code, _, said) = run(dyno().arg(command).arg(&p).arg("-o").arg(dir.join("out")).env("CC", "x86_64-w64-mingw32-gcc"));
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("error[D092]: a program that opens a serial port doesn't build for Windows yet") && said.contains("= fix: build it on Linux or macOS. The tests run on Windows too, as a test opens no port"), "{said}");
+    }
+    if cfg!(windows) {
+        // C code that was written out says the same when it is compiled here
+        let (code, c, said) = run(dyno().arg("emit").arg(&p));
+        assert_eq!(code, 0, "{said}");
+        std::fs::write(dir.join("bus.c"), c).unwrap();
+        let cc = std::env::var("CC").unwrap_or_else(|_| "gcc".into());
+        let (code, _, said) = run(Command::new(cc).args(["-std=gnu11", "-fsyntax-only"]).arg(dir.join("bus.c")));
+        assert!(code != 0 && said.contains("a program that opens a serial port doesn't build for Windows yet"), "{said}");
+    }
+    // the tests of the same file run on every system
+    let (code, out, said) = run(dyno().arg("test").arg(&p));
+    assert!(code == 0 && out.contains("1 passed, 0 failed"), "{out}\n{said}");
+    let (code, _, said) = run(dyno().arg("mcu").arg(&p).arg("-o").arg(dir.join("chip")));
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("error[D089]: `serial_open` needs the serial ports of an operating system, and a microcontroller has none") && said.contains("error[D089]: `send` needs the serial ports"), "{said}");
+    assert!(!dir.join("chip.c").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
