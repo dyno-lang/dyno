@@ -81,6 +81,9 @@ pub struct Gen<'a> {
     motors: bool,
     /// How many steps a function takes at most, if that is known.
     costs: Vec<Option<u64>>,
+    /// How often each loop looks at the rules of the motors, by its body:
+    /// never, every round, or every so many rounds.
+    looks: HashMap<usize, u64>,
     /// A test program has no robot: motors only remember what they got, and
     /// sensors read what the test gave them.
     tests: bool,
@@ -249,6 +252,8 @@ pub struct Made {
     pub header: String,
     pub python: String,
     pub node: Option<Result<Node, Vec<String>>>,
+    /// For running the program without C: what `open_loop` decided for each loop.
+    pub looks: HashMap<usize, u64>,
 }
 
 pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, use_: For, tape: Tape) -> Made {
@@ -279,6 +284,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         touched: HashMap::new(),
         motors: false,
         costs: vec![],
+        looks: HashMap::new(),
         tests,
         tape,
         tape_head: vec![],
@@ -551,7 +557,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             node = Some(g.ros2(name));
         }
     }
-    Made { tape: std::mem::take(&mut g.tape_head), wrong: std::mem::take(&mut g.wrong), settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node }
+    Made { tape: std::mem::take(&mut g.tape_head), wrong: std::mem::take(&mut g.wrong), settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node, looks: std::mem::take(&mut g.looks) }
 }
 
 /// The name of a library as the first part of the names of its functions.
@@ -2217,6 +2223,7 @@ impl Gen<'_> {
         let cost = if self.motors { self.work(body) } else { None };
         let look = self.motors && !matches!((cost, rounds), (Some(c), Some(r)) if c.saturating_mul(r) <= FEW);
         let step = cost.map_or(0, |c| FEW / c);
+        self.looks.insert(body as *const HB as usize, if !look { 0 } else if step < 8 { 1 } else { step });
         if !look || step < 8 {
             ln!(self, "for ({t} {n} = {lo}; {n} < {hi}; {n}++) {{");
             if look {
