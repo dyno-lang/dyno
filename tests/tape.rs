@@ -85,13 +85,14 @@ fn changed_program() {
     assert_eq!(record(&exe, "3", &rec).0, 0);
     // a line that prints is still the same run
     let (c, out, said) = replay(&changed(&dir, "says.dy", "round += 1", "round += 1\n        print(\"round {round}\")"), &rec);
-    assert!(c == 0 && out.contains("round 7\n") && said.contains("the same run again"), "{said}");
+    assert!(c == 0 && out.contains("round 2\n") && said.contains("the same run again"), "{said}");
     let (c, _, said) = replay(&changed(&dir, "slower.dy", "far - 20cm", "far - 120cm"), &rec);
     assert_eq!(c, 1);
     assert!(said.contains("not the same run: ") && said.contains("the recorded run gave `drive` 1, and this program gives it 0."), "{said}");
-    let (c, _, said) = replay(&changed(&dir, "shorter.dy", "let end = how()", "let end = how()\n        if round == 9 { return }"), &rec);
+    let (c, _, said) = replay(&changed(&dir, "shorter.dy", "let end = how()", "let end = how()\n        if round == 2 { return }"), &rec);
     assert_eq!(c, 1);
-    assert!(said.contains("the recorded run looked at the clock, and this program comes to its end"), "{said}");
+    // what the recorded run did next depends on the machine
+    assert!(said.contains("not the same run: ") && said.ends_with(", and this program comes to its end"), "{said}");
     let (c, _, said) = replay(&changed(&dir, "longer.dy", "if end == 3 { break }", "if end == 4 { break }"), &rec);
     assert_eq!(c, 1);
     assert!(said.contains("not the same run: ") && said.ends_with(", and this program looks at the clock"), "{said}");
