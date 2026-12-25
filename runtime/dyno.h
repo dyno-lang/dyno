@@ -1949,7 +1949,7 @@ static void dy_sleep(double d) {
     dy_wait(d);
 }
 
-// ---- what is outside the program: numbers in a text, files ----
+// ---- what is outside the program: numbers in a text, files, the network ----
 
 // Is this UTF-8, as a `str` is? No bytes that stand for nothing, no long
 // forms of a short character, no halves of a pair.
@@ -2154,7 +2154,14 @@ typedef struct {
 static dy_file *dy_files;
 static int dy_files_n;
 
+#ifdef DY_NET
+static void dy_net_reset(void);
+static void dy_net_done(void);
+#endif
 static void dy_io_reset(void) {
+#ifdef DY_NET
+    dy_net_reset();
+#endif
     for (int i = 0; i < dy_files_n; i++) {
         free(dy_files[i].path);
         free(dy_files[i].holds);
@@ -2516,6 +2523,779 @@ static bool dy_file_exists(dy_str path) {
     return there;
 #endif
 }
+
+// ---- the network ----
+
+#ifdef DY_NET
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET dy_sock;
+#define DY_NO_SOCK INVALID_SOCKET
+#define DY_NET_E(x) WSA##x
+static int dy_net_errno(void) { return WSAGetLastError(); }
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int dy_sock;
+#define DY_NO_SOCK (-1)
+#define DY_NET_E(x) x
+#define closesocket close
+static int dy_net_errno(void) { return errno; }
+#endif
+
+// What is open: a socket, or in a test and in a replay only what waits to be
+// received. A handle of the program is the place in this row, counted from 1.
+typedef struct { char *from, *data; int64_t from_n, n; } dy_pack;
+typedef struct {
+    char kind;    // 0 when the place is free. u: udp, t: tcp, l: a listener
+    bool made_up; // there is no socket behind it
+    bool broken;  // a part of something went out and the rest did not
+    dy_sock s;
+    int stand;    // a test: which stand-in answers, or -1
+    char *wait;   // a test: what it answered and the program has not received yet
+    int64_t wait_n, wait_at;
+    dy_pack *packs;
+    int packs_n, packs_at;
+} dy_port;
+static dy_port *dy_ports;
+static int dy_ports_n, dy_ports_made;
+
+// What a test gave for an address, and what the program sent there.
+typedef struct {
+    char kind;
+    char *addr, *sent;
+    int64_t addr_n, sent_n;
+    dy_fn f;
+} dy_stand;
+static dy_stand *dy_stands;
+static int dy_stands_n;
+
+static dy_port *dy_port_at(int64_t id) {
+    return id > 0 && id <= dy_ports_n && dy_ports[id - 1].kind ? &dy_ports[id - 1] : NULL;
+}
+static int64_t dy_port_new(char kind, dy_sock s, bool made_up) {
+    int i = 0;
+    while (i < dy_ports_n && dy_ports[i].kind) i++;
+    if (i == dy_ports_n) dy_ports = dy_io_room(dy_ports, ((size_t)++dy_ports_n) * sizeof(dy_port));
+    memset(&dy_ports[i], 0, sizeof(dy_port));
+    dy_ports[i].kind = kind;
+    dy_ports[i].s = s;
+    dy_ports[i].made_up = made_up;
+    dy_ports[i].stand = -1;
+    return i + 1;
+}
+static void dy_port_close(int64_t id) {
+    dy_port *p = dy_port_at(id);
+    if (!p) return;
+    if (!p->made_up) closesocket(p->s);
+    free(p->wait);
+    for (int i = 0; i < p->packs_n; i++) {
+        free(p->packs[i].from);
+        free(p->packs[i].data);
+    }
+    free(p->packs);
+    memset(p, 0, sizeof *p);
+}
+
+static int dy_stand_at(char kind, const char *addr, int64_t n) {
+    for (int i = 0; i < dy_stands_n; i++) {
+        if (dy_stands[i].kind == kind && dy_stands[i].addr_n == n && (n == 0 || memcmp(dy_stands[i].addr, addr, (size_t)n) == 0)) return i;
+    }
+    return -1;
+}
+// `given tcp("...") = fn`: the function is the test's from here on.
+static void dy_net_given(char kind, dy_str addr, dy_fn f) {
+    int i = dy_stand_at(kind, addr.p, addr.len);
+    if (i >= 0) {
+        dy_fn_drop(&dy_stands[i].f);
+    } else {
+        i = dy_stands_n++;
+        dy_stands = dy_io_room(dy_stands, (size_t)dy_stands_n * sizeof(dy_stand));
+        memset(&dy_stands[i], 0, sizeof(dy_stand));
+        dy_stands[i].kind = kind;
+        dy_file_put(&dy_stands[i].addr, &dy_stands[i].addr_n, addr.p, addr.len, false);
+    }
+    dy_stands[i].f = f;
+}
+// The test's own run is over: what it gave is let go of, so that it doesn't
+// count as memory that the program lost.
+static void dy_net_done(void) {
+    for (int i = 0; i < dy_stands_n; i++) {
+        dy_fn_drop(&dy_stands[i].f);
+        dy_stands[i].f = (dy_fn){0};
+    }
+}
+static void dy_net_reset(void) {
+    int64_t live = dy_live;
+    dy_net_done();
+    dy_live = live;
+    for (int i = 0; i < dy_stands_n; i++) {
+        free(dy_stands[i].addr);
+        free(dy_stands[i].sent);
+    }
+    free(dy_stands);
+    dy_stands = NULL;
+    dy_stands_n = 0;
+    for (int i = 0; i < dy_ports_n; i++) dy_port_close(i + 1);
+    free(dy_ports);
+    dy_ports = NULL;
+    dy_ports_n = dy_ports_made = 0;
+}
+static DY_COLD void dy_net_no_stand(const char *loc, const char *kind, dy_str addr) {
+    char b[600];
+    int n = addr.len > 120 ? 120 : (int)addr.len;
+    snprintf(b, sizeof b, "this test gave `%.*s` no stand-in. Write `given %s(\"%.*s\") = fn(sent: [u8]) -> [u8] { ... }` first", n, addr.p, kind, n, addr.p);
+    dy_panic(loc, b);
+}
+// `sent_to("...")`: everything the program sent to the address in this test.
+static dy_str dy_net_sent_to(dy_str addr) {
+    dy_str r = {0};
+    for (int i = 0; i < dy_stands_n; i++) {
+        dy_stand *s = &dy_stands[i];
+        if (s->addr_n == addr.len && (addr.len == 0 || memcmp(s->addr, addr.p, (size_t)addr.len) == 0) && s->sent_n > 0) {
+            char *q = dy_alloc(r.len + s->sent_n, 1);
+            if (r.len) memcpy(q, r.p, (size_t)r.len);
+            memcpy(q + r.len, s->sent, (size_t)s->sent_n);
+            dy_free(r.p);
+            r = (dy_str){q, r.len + s->sent_n, r.len + s->sent_n};
+        }
+    }
+    return r;
+}
+// A send in a test: the stand-in that gets it, or NULL where there is no test.
+static dy_fn *dy_udp_stand(dy_str addr, const char *p, int64_t n, const char *loc) {
+    if (!dy_testing) return NULL;
+    int i = dy_stand_at('u', addr.p, addr.len);
+    if (i < 0) dy_net_no_stand(loc, "udp", addr);
+    dy_file_put(&dy_stands[i].sent, &dy_stands[i].sent_n, p, n, true);
+    return &dy_stands[i].f;
+}
+static dy_fn *dy_tcp_stand(int64_t id, const char *p, int64_t n) {
+    dy_port *port = dy_port_at(id);
+    if (!dy_testing || !port || port->stand < 0) return NULL;
+    dy_file_put(&dy_stands[port->stand].sent, &dy_stands[port->stand].sent_n, p, n, true);
+    return &dy_stands[port->stand].f;
+}
+// What the stand-in answered: the program receives it next.
+static void dy_udp_feed(int64_t id, dy_str from, const char *p, int64_t n) {
+    dy_port *port = dy_port_at(id);
+    if (!port || n <= 0) return;
+    port->packs = dy_io_room(port->packs, ((size_t)port->packs_n + 1) * sizeof(dy_pack));
+    dy_pack *k = &port->packs[port->packs_n++];
+    memset(k, 0, sizeof *k);
+    dy_file_put(&k->from, &k->from_n, from.p, from.len, false);
+    dy_file_put(&k->data, &k->n, p, n, false);
+}
+static void dy_tcp_feed(int64_t id, const char *p, int64_t n) {
+    dy_port *port = dy_port_at(id);
+    if (port && n > 0) dy_file_put(&port->wait, &port->wait_n, p, n, true);
+}
+
+static void dy_net_error(dy_str *out, const char *what, const char *of, int64_t of_n, const char *why) {
+    dy_str r = {0};
+    dy_str_put(&r, what, (int64_t)strlen(what));
+    dy_str_put(&r, of, of_n);
+    dy_str_put(&r, ": ", 2);
+    dy_str_put(&r, why, (int64_t)strlen(why));
+    *out = r;
+}
+// Why it went wrong, in the same few words on every system.
+static const char *dy_net_why(int e) {
+    if (e == DY_NET_E(ECONNREFUSED)) return "refused";
+    if (e == DY_NET_E(ETIMEDOUT)) return "no answer in time";
+    if (e == DY_NET_E(ENETUNREACH) || e == DY_NET_E(EHOSTUNREACH) || e == DY_NET_E(ENETDOWN)) return "no way there";
+    if (e == DY_NET_E(EACCES)) return "not allowed";
+    if (e == DY_NET_E(EADDRINUSE)) return "taken";
+    if (e == DY_NET_E(EMSGSIZE)) return "too large";
+    if (e == DY_NET_E(ECONNRESET) || e == DY_NET_E(ECONNABORTED) || e == DY_NET_E(ENOTCONN)) return "the other side closed";
+#ifndef _WIN32
+    if (e == EPERM) return "not allowed";
+    if (e == EPIPE) return "the other side closed";
+#endif
+    return "failed";
+}
+static bool dy_net_later(int e) {
+#ifdef _WIN32
+    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
+#else
+    return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
+#endif
+}
+
+#ifndef DY_REPLAY
+static void dy_net_start(void) {
+#ifdef _WIN32
+    static bool done;
+    WSADATA w;
+    if (!done) WSAStartup(MAKEWORD(2, 2), &w);
+    done = true;
+#endif
+}
+// A socket never makes the program wait by itself, and what is sent goes out at once.
+static void dy_sock_tune(dy_sock s, bool tcp) {
+    int one = 1;
+#ifdef _WIN32
+    u_long on = 1;
+    ioctlsocket(s, FIONBIO, &on);
+#else
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+#endif
+#ifdef SO_NOSIGPIPE
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof one);
+#endif
+    if (tcp) setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+}
+// Waits until the socket has something, or can take something, for `nap` at most.
+static bool dy_sock_ready(dy_sock s, bool out, double nap) {
+    if (nap > 3600) nap = 3600;
+#ifdef _WIN32
+    fd_set set, bad;
+    FD_ZERO(&set);
+    FD_SET(s, &set);
+    bad = set;
+    struct timeval tv = {(long)nap, (long)((nap - (double)(long)nap) * 1e6)};
+    return select(0, out ? NULL : &set, out ? &set : NULL, &bad, &tv) > 0;
+#else
+    struct pollfd f = {s, out ? POLLOUT : POLLIN, 0};
+    return poll(&f, 1, (int)ceil(nap * 1e3)) > 0;
+#endif
+}
+#endif
+
+// One round of a wait: the clock, the rules of the motors, and how long the
+// system may wait now. `last` says that the time is up after this one.
+static double dy_net_round(double end, bool *last) {
+    double left = end - dy_now();
+    bool on = false;
+#ifdef DY_MOTORS
+    on = dy_motors_on();
+    if (on) dy_check();
+#endif
+    *last = !(left > 0);
+    return *last ? 0 : on && left > 0.005 ? 0.005 : left;
+}
+
+// "192.168.1.20:502" as four numbers and a port. An address has no other form here.
+static bool dy_addr_numbers(const char *p, int64_t n, int part[5]) {
+    int k = 0, digits = 0;
+    memset(part, 0, 5 * sizeof(int));
+    for (int64_t i = 0; i < n; i++) {
+        char c = p[i];
+        if (c >= '0' && c <= '9') {
+            if (++digits > (k == 4 ? 5 : 3) || (digits == 2 && part[k] == 0)) return false;
+            part[k] = part[k] * 10 + (c - '0');
+        } else if (digits && ((c == '.' && k < 3) || (c == ':' && k == 3))) {
+            k++;
+            digits = 0;
+        } else {
+            return false;
+        }
+    }
+    return k == 4 && digits && part[0] < 256 && part[1] < 256 && part[2] < 256 && part[3] < 256 && part[4] > 0 && part[4] < 65536;
+}
+
+#ifndef DY_REPLAY
+static struct sockaddr_in dy_addr_of(const int part[5]) {
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)part[4]);
+    a.sin_addr.s_addr = htonl(((uint32_t)part[0] << 24) | ((uint32_t)part[1] << 16) | ((uint32_t)part[2] << 8) | (uint32_t)part[3]);
+    return a;
+}
+
+// A name is looked up on a thread of its own, as the system gives no way to
+// stop waiting for it. When the time is up nobody waits for that thread any
+// more, and it cleans up after itself.
+typedef struct {
+    char *host;
+    struct in_addr at;
+    bool bad;
+    volatile int state; // 0: at work, 1: done, 2: nobody waits
+} dy_lookup;
+static void dy_lookup_work(dy_lookup *l) {
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    l->bad = getaddrinfo(l->host, NULL, &hints, &res) != 0 || !res;
+    if (!l->bad) l->at = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+    if (res) freeaddrinfo(res);
+    if (!__sync_bool_compare_and_swap(&l->state, 0, 1)) {
+        free(l->host);
+        free(l);
+    }
+}
+#ifdef _WIN32
+static DWORD WINAPI dy_lookup_run(LPVOID l) {
+    dy_lookup_work(l);
+    return 0;
+}
+#else
+static void *dy_lookup_run(void *l) {
+    dy_lookup_work(l);
+    return NULL;
+}
+#endif
+// NULL when it worked, or why not.
+static const char *dy_lookup_now(const char *host, int64_t n, double end, struct in_addr *at) {
+    dy_lookup *l = dy_io_room(NULL, sizeof(dy_lookup));
+    memset(l, 0, sizeof *l);
+    l->host = dy_io_room(NULL, (size_t)n + 1);
+    memcpy(l->host, host, (size_t)n);
+    l->host[n] = 0;
+    bool started;
+#ifdef _WIN32
+    HANDLE t = CreateThread(NULL, 0, dy_lookup_run, l, 0, NULL);
+    started = t != NULL;
+    if (t) CloseHandle(t);
+#else
+    // the signals of the program stay with the thread of the program
+    sigset_t all, old;
+    pthread_t t;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &old);
+    started = pthread_create(&t, NULL, dy_lookup_run, l) == 0;
+    if (started) pthread_detach(t);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+#endif
+    if (!started) {
+        bool last;
+        dy_net_round(end, &last);
+        free(l->host);
+        free(l);
+        return "failed";
+    }
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        if (l->state != 1 && !last) {
+            dy_nap(nap < 0.002 ? nap : 0.002);
+            continue;
+        }
+        if (l->state != 1 && __sync_bool_compare_and_swap(&l->state, 0, 2)) return "no answer in time";
+        bool bad = l->bad;
+        *at = l->at;
+        free(l->host);
+        free(l);
+        return bad ? "no such host" : NULL;
+    }
+}
+
+static const char *dy_bind_now(bool udp, int64_t port, int64_t *id, int64_t *got) {
+    if (port < 0 || port > 65535) return "not a port";
+    dy_net_start();
+    dy_sock s = socket(AF_INET, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
+    if (s == DY_NO_SOCK) return dy_net_why(dy_net_errno());
+#ifndef _WIN32
+    // a server that is started again gets its port back at once
+    int one = 1;
+    if (!udp) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons((unsigned short)port);
+    socklen_t an = sizeof a;
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || (!udp && listen(s, 16) != 0) || getsockname(s, (struct sockaddr *)&a, &an) != 0) {
+        const char *why = dy_net_why(dy_net_errno());
+        closesocket(s);
+        return why;
+    }
+    dy_sock_tune(s, false);
+    *got = ntohs(a.sin_port);
+    *id = dy_port_new(udp ? 'u' : 'l', s, false);
+    return NULL;
+}
+
+static const char *dy_udp_send_now(dy_port *port, dy_str addr, const char *p, int64_t n) {
+    int part[5];
+    if (!dy_addr_numbers(addr.p, addr.len, part)) return "the address has to be numbers and a port, as in 192.168.1.20:9000";
+    if (n > 65507) return "too large";
+    struct sockaddr_in a = dy_addr_of(part);
+    long k = (long)sendto(port->s, p ? p : "", (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+    if (k == n) return NULL;
+    int e = dy_net_errno();
+    return dy_net_later(e) ? "the system is not taking it now" : dy_net_why(e);
+}
+
+static bool dy_udp_receive_now(int64_t id, double d, dy_str *from, dy_str *data) {
+    static char buf[65536];
+    double end = dy_now() + d;
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        dy_port *port = dy_port_at(id);
+        if (port && dy_sock_ready(port->s, false, nap)) {
+            struct sockaddr_in a;
+            socklen_t an = sizeof a;
+            memset(&a, 0, sizeof a);
+            long k = (long)recvfrom(port->s, buf, sizeof buf, 0, (struct sockaddr *)&a, &an);
+            if (k >= 0) {
+                char who[32];
+                uint32_t h = ntohl(a.sin_addr.s_addr);
+                int w = snprintf(who, sizeof who, "%u.%u.%u.%u:%u", h >> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255, (unsigned)ntohs(a.sin_port));
+                dy_str_put(from, who, w);
+                *data = (dy_str){dy_bytes(buf, k), k, k};
+                return true;
+            }
+            // Windows hands over here that something sent earlier came back
+            if (!last) dy_nap(0.001);
+        }
+        if (last) return false;
+    }
+}
+
+static const char *dy_tcp_connect_now(dy_str addr, double d, int64_t *id) {
+    double end = dy_now() + d;
+    int part[5];
+    struct sockaddr_in a;
+    dy_net_start();
+    if (dy_addr_numbers(addr.p, addr.len, part)) {
+        a = dy_addr_of(part);
+    } else {
+        int64_t colon = addr.len - 1, port = 0;
+        while (colon >= 0 && addr.p[colon] != ':') colon--;
+        bool good = colon > 0 && addr.len - colon - 1 >= 1 && addr.len - colon - 1 <= 5 && !memchr(addr.p, 0, (size_t)addr.len) && !memchr(addr.p, ':', (size_t)colon);
+        for (int64_t i = colon + 1; good && i < addr.len; i++) {
+            good = addr.p[i] >= '0' && addr.p[i] <= '9';
+            port = port * 10 + (addr.p[i] - '0');
+        }
+        if (!good || port < 1 || port > 65535) {
+            bool last;
+            dy_net_round(end, &last);
+            return "the address has to be a host and a port, as in 192.168.1.20:502";
+        }
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_port = htons((unsigned short)port);
+        const char *why = dy_lookup_now(addr.p, colon, end, &a.sin_addr);
+        if (why) return why;
+    }
+    dy_sock s = socket(AF_INET, SOCK_STREAM, 0);
+    const char *why = NULL;
+    if (s == DY_NO_SOCK) why = dy_net_why(dy_net_errno());
+    else dy_sock_tune(s, true);
+    bool begun = false, there = false;
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        if (why) return why;
+        if (!begun) {
+            begun = true;
+            if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) there = true;
+            else if (!dy_net_later(dy_net_errno())) why = dy_net_why(dy_net_errno());
+        }
+        if (!there && !why && dy_sock_ready(s, true, nap)) {
+            int e = 0;
+            socklen_t en = sizeof e;
+            if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&e, &en) != 0) e = dy_net_errno();
+            if (e == 0) there = true;
+            else why = dy_net_why(e);
+        }
+        if (there) {
+            *id = dy_port_new('t', s, false);
+            return NULL;
+        }
+        if (!why && last) why = "no answer in time";
+        if (why) {
+            closesocket(s);
+            return why;
+        }
+    }
+}
+
+static const char *dy_tcp_send_now(dy_port *port, const char *p, int64_t n) {
+    if (port->broken) return "closed";
+    int64_t done = 0;
+    while (done < n) {
+        int64_t part = n - done < (1 << 20) ? n - done : (1 << 20);
+#ifdef MSG_NOSIGNAL
+        long k = (long)send(port->s, p + done, (size_t)part, MSG_NOSIGNAL);
+#else
+        long k = (long)send(port->s, p + done, (int)part, 0);
+#endif
+        if (k > 0) {
+            done += k;
+            continue;
+        }
+        int e = dy_net_errno();
+#ifndef _WIN32
+        if (e == EINTR) continue;
+#endif
+        // the rest of this one can't follow later, so nothing can
+        if (done > 0 || !dy_net_later(e)) port->broken = true;
+        return dy_net_later(e) ? "the other side is not reading" : dy_net_why(e);
+    }
+    return NULL;
+}
+
+static const char *dy_tcp_receive_now(int64_t id, int64_t max, double d, dy_str *out) {
+    double end = dy_now() + d;
+    if (max > 65536) max = 65536;
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        dy_port *port = dy_port_at(id);
+        if (!port || port->broken) return "closed";
+        if (max < 1) return NULL;
+        if (dy_sock_ready(port->s, false, nap)) {
+            char *b = dy_alloc(max, 1);
+            long k = (long)recv(port->s, b, (size_t)max, 0);
+            if (k > 0) {
+                *out = (dy_str){b, k, max};
+                return NULL;
+            }
+            int e = dy_net_errno();
+            dy_free(b);
+            if (k == 0) return "the other side closed";
+            if (!dy_net_later(e)) return dy_net_why(e);
+        }
+        if (last) return NULL;
+    }
+}
+
+static bool dy_accept_now(int64_t id, double d, int64_t *conn) {
+    double end = dy_now() + d;
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        dy_port *port = dy_port_at(id);
+        if (port && dy_sock_ready(port->s, false, nap)) {
+            dy_sock s = accept(port->s, NULL, NULL);
+            if (s != DY_NO_SOCK) {
+                dy_sock_tune(s, true);
+                *conn = dy_port_new('t', s, false);
+                return true;
+            }
+            if (!last) dy_nap(0.001);
+        }
+        if (last) return false;
+    }
+}
+#endif
+
+#ifdef DY_REPLAY
+// The wait of the recorded run: the clock and the rules, as often as then.
+static void dy_net_waited(const char *name, double d) {
+    if (dy_tape_kind != 't') dy_tape_want('f', name); // the message names the call, not its look at the clock
+    double end = dy_now() + d;
+    for (;;) {
+        bool last;
+        dy_net_round(end, &last);
+        if (last || (dy_tape_kind == 'f' && strcmp(dy_tape_name, name) == 0)) return;
+    }
+}
+#endif
+// A step of the network on the recording: what the program asked with, what it
+// sent, and what came back. `bad` is the tag, and a replay gets all of it from there.
+static bool dy_net_step(const char *name, dy_str asked, const char *sent, int64_t sent_n, bool bad, dy_str *got) {
+#ifdef DY_REPLAY
+    (void)bad;
+    return dy_tape_file(name, asked, sent, sent_n, got) != 0;
+#else
+#ifdef DY_RECORD
+    dy_rec_file(name, asked, sent, sent_n, bad, got ? got->p : NULL, got ? got->len : 0);
+#endif
+    return bad;
+#endif
+}
+static dy_str dy_net_number(char b[24], int64_t v) {
+    return (dy_str){b, snprintf(b, 24, "%lld", (long long)v), 0};
+}
+
+// `udp_open` and `tcp_listen`. In a test every port is free, and port 0 gets a made-up one.
+static bool dy_net_open(bool udp, int64_t port, int64_t *id, int64_t *got, dy_str *err) {
+    const char *name = udp ? "udp_open" : "tcp_listen", *what = udp ? "can't open port " : "can't listen on port ", *why = NULL;
+    char b[24], g[24];
+    dy_str asked = dy_net_number(b, port), back = {0};
+    if (dy_testing) {
+        if (port < 0 || port > 65535) why = "not a port";
+        else *got = port ? port : 49152 + dy_ports_made++;
+    } else {
+#ifndef DY_REPLAY
+        why = dy_bind_now(udp, port, id, got);
+#endif
+    }
+#ifndef DY_REPLAY
+    if (why) dy_net_error(&back, what, asked.p, asked.len, why);
+    else if (!dy_testing) back = dy_net_number(g, *got);
+#endif
+    if (!dy_testing && dy_net_step(name, asked, NULL, 0, why != NULL, &back)) {
+        *err = back;
+        return true;
+    }
+#ifdef DY_REPLAY
+    *got = 0;
+    for (int64_t i = 0; i < back.len; i++) *got = *got * 10 + (back.p[i] - '0');
+    dy_str_drop(&back);
+    *id = dy_port_new(udp ? 'u' : 'l', DY_NO_SOCK, true);
+#endif
+    if (dy_testing) {
+        if (why) {
+            *err = back;
+            return true;
+        }
+        *id = dy_port_new(udp ? 'u' : 'l', DY_NO_SOCK, true);
+    }
+    return false;
+}
+
+// Outside of a test. In one the stand-in of the address got it already.
+static bool dy_udp_send(int64_t id, dy_str addr, const char *p, int64_t n, dy_str *err) {
+    const char *why = NULL;
+    dy_str back = {0};
+#ifndef DY_REPLAY
+    dy_port *port = dy_port_at(id);
+    why = port ? dy_udp_send_now(port, addr, p, n) : "closed";
+    if (why) dy_net_error(&back, "can't send to ", addr.p, addr.len, why);
+#endif
+    if (!dy_net_step("send", addr, p, n, why != NULL, &back)) return false;
+    *err = back;
+    return true;
+}
+
+// True with a packet. In a test that is what a stand-in answered.
+static bool dy_udp_receive(int64_t id, double d, dy_str *from, dy_str *data) {
+    if (dy_testing) {
+        dy_port *port = dy_port_at(id);
+        if (!port || port->packs_at == port->packs_n) {
+            dy_sleep(d);
+            return false;
+        }
+        dy_pack *k = &port->packs[port->packs_at++];
+        dy_str_put(from, k->from, k->from_n);
+        *data = (dy_str){dy_bytes(k->data, k->n), k->n, k->n};
+        return true;
+    }
+    dy_str both = {0};
+    bool none;
+#ifdef DY_REPLAY
+    dy_net_waited("receive", d);
+    none = dy_net_step("receive", (dy_str){0}, NULL, 0, false, &both);
+    int64_t cut = 0;
+    while (cut < both.len && both.p[cut] != '\n') cut++;
+    if (!none) {
+        dy_str_put(from, both.p, cut);
+        int64_t n = both.len - cut - 1;
+        *data = (dy_str){dy_bytes(both.p + cut + 1, n), n > 0 ? n : 0, n > 0 ? n : 0};
+    }
+    dy_str_drop(&both);
+#else
+    none = !dy_udp_receive_now(id, d, from, data);
+#ifdef DY_RECORD
+    if (!none) {
+        dy_str_put(&both, from->p, from->len);
+        dy_str_put(&both, "\n", 1);
+        dy_str_put(&both, data->p, data->len);
+    }
+    dy_net_step("receive", (dy_str){0}, NULL, 0, none, &both);
+    dy_str_drop(&both);
+#endif
+#endif
+    return !none;
+}
+
+// In a test the address has to have a stand-in, and the connection is there at once.
+static bool dy_tcp_connect(dy_str addr, double d, const char *loc, int64_t *id, dy_str *err) {
+    if (dy_testing) {
+        int i = dy_stand_at('t', addr.p, addr.len);
+        if (i < 0) dy_net_no_stand(loc, "tcp", addr);
+        *id = dy_port_new('t', DY_NO_SOCK, true);
+        dy_port_at(*id)->stand = i;
+        return false;
+    }
+    const char *why = NULL;
+    dy_str back = {0};
+#ifdef DY_REPLAY
+    dy_net_waited("tcp_connect", d);
+#else
+    why = dy_tcp_connect_now(addr, d, id);
+    if (why) dy_net_error(&back, "can't connect to ", addr.p, addr.len, why);
+#endif
+    if (dy_net_step("tcp_connect", addr, NULL, 0, why != NULL, &back)) {
+        *err = back;
+        return true;
+    }
+#ifdef DY_REPLAY
+    *id = dy_port_new('t', DY_NO_SOCK, true);
+#endif
+    return false;
+}
+
+static bool dy_tcp_send(int64_t id, const char *p, int64_t n, dy_str *err) {
+    const char *why = NULL;
+    dy_str back = {0};
+#ifndef DY_REPLAY
+    dy_port *port = dy_port_at(id);
+    why = !port ? "closed" : port->made_up ? NULL : dy_tcp_send_now(port, p, n);
+    if (why) dy_net_error(&back, "can't send", "", 0, why);
+#endif
+    if (dy_testing) {
+        *err = back;
+        return why != NULL;
+    }
+    if (!dy_net_step("send", (dy_str){0}, p, n, why != NULL, &back)) return false;
+    *err = back;
+    return true;
+}
+
+// True for an error, and `out` is its text. Else `out` is what came, which is
+// nothing when the time was up.
+static bool dy_tcp_receive(int64_t id, int64_t max, double d, dy_str *out) {
+    if (dy_testing) {
+        dy_port *port = dy_port_at(id);
+        int64_t n = port ? port->wait_n - port->wait_at : 0;
+        if (n > max) n = max;
+        if (n <= 0) {
+            if (max > 0) dy_sleep(d);
+            return false;
+        }
+        *out = (dy_str){dy_bytes(port->wait + port->wait_at, n), n, n};
+        port->wait_at += n;
+        return false;
+    }
+    const char *why = NULL;
+    char b[24];
+    dy_str back = {0};
+#ifdef DY_REPLAY
+    dy_net_waited("receive", d);
+#else
+    why = dy_tcp_receive_now(id, max, d, &back);
+    if (why) dy_net_error(&back, "can't receive", "", 0, why);
+#endif
+    bool bad = dy_net_step("receive", dy_net_number(b, max), NULL, 0, why != NULL, &back);
+    *out = back;
+    return bad;
+}
+
+static bool dy_tcp_accept(int64_t id, double d, int64_t *conn) {
+    if (dy_testing) {
+        dy_sleep(d); // nobody calls in a test
+        return false;
+    }
+    bool none;
+#ifdef DY_REPLAY
+    dy_net_waited("accept", d);
+    none = dy_net_step("accept", (dy_str){0}, NULL, 0, false, NULL);
+    if (!none) *conn = dy_port_new('t', DY_NO_SOCK, true);
+#else
+    none = !dy_accept_now(id, d, conn);
+    dy_net_step("accept", (dy_str){0}, NULL, 0, none, NULL);
+#endif
+    return !none;
+}
+#endif
 #endif
 
 // ---- parallel loops ----
@@ -2740,6 +3520,9 @@ static int dy_run_tests(const dy_test *t, int n) {
         if (setjmp(dy_test_exit) == 0) {
             t[i].run();
             dy_shut_down(false);
+#ifdef DY_NET
+            dy_net_done();
+#endif
             if (dy_live != 0) {
                 fprintf(stderr, "  %lld blocks of memory were not freed\n", (long long)dy_live);
                 longjmp(dy_test_exit, 1);
