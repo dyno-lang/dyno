@@ -41,6 +41,9 @@ cargo build --release
 
 There's also `dyno test`, `dyno check` and `dyno build`.
 
+If you only want the command, `cargo install --git https://github.com/dyno-lang/dyno`
+puts `dyno` on your path.
+
 ## Things it does that others mostly don't
 
 You say what a motor may do where you declare it, and Dyno keeps it everywhere:
