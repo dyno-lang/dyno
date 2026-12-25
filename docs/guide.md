@@ -564,10 +564,13 @@ The module is Python and `ctypes`, and nothing in it knows MuJoCo: any
 simulator with a clock and a step that Python can call should fit, and only
 MuJoCo was tried. `examples/mujoco` has `lift.dy` and the model. There the
 rules stop the drive at the top and when the guard opens, and asserts look at
-every step of the run. This part is new. The example ran with MuJoCo 4.2.0 on
-a Mac, and runs on Linux after every push. It follows the simulator's clock
-and not real time: to watch a run at the speed of the world, wait in your
-`sleep`.
+every step of the run. It follows the simulator's clock and not real time: to
+watch a run at the speed of the world, wait in your `sleep`.
+
+This part is new. The example runs on Linux and on Windows after every push,
+with Python 3.12 and the MuJoCo that pip installs, 4.2.0 when this was
+written, and it ran on a Mac. No real robot was driven by a program that ran
+here first.
 
 ## On a microcontroller
 
