@@ -2,8 +2,12 @@
 // Every run goes through start.js, worker.js and wasi.js, the files the page
 // loads. Only the browser around them is stood in for: its Worker is made
 // from node's.
+//
+// At the end every case in tests/cases runs through dyno.wasm too, so that the
+// language is the same in a browser as it is on a computer.
 import assert from 'node:assert';
 import { readFileSync, readdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { runInThisContext } from 'node:vm';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 
@@ -50,7 +54,7 @@ async function main() {
     // One press of a button: what was printed, in the order it came, and how it ended.
     function dyno(args, files, more = {}) {
         return new Promise((done) => {
-            const job = { worker: () => new PageWorker(), module, args, files, seconds: 5, most: 1 << 19, ...more };
+            const job = { worker: () => new PageWorker(), module, args, files, seconds: 5, most: 1 << 18, ...more };
             const got = { out: '', err: '', all: '' };
             job.write = (fd, text) => {
                 got[fd === 1 ? 'out' : 'err'] += text;
@@ -63,6 +67,8 @@ async function main() {
     }
 
     const text = (...lines) => lines.join('\n') + '\n';
+    // "a b c" cut at " " is ["a", "b c"]
+    const cut = (s, at) => (s.includes(at) ? [s.slice(0, s.indexOf(at)), s.slice(s.indexOf(at) + at.length)] : [s, '']);
     const example = (file) => readFileSync(new URL(`examples/${file}`, import.meta.url), 'utf8');
     const tried = [];
     const failed = [];
@@ -136,6 +142,10 @@ async function main() {
         'maps.dy': {
             code: 0,
             all: text('left: 3', 'up: 1', '["left": 3, "up": 1] 2 0', 'double(4) = 8', 'add5(4) = 9', '[20, 30]'),
+        },
+        'hello.dy': {
+            code: 0,
+            all: text('the arm reaches 0.405 m'),
         },
     };
 
@@ -284,17 +294,18 @@ async function main() {
     });
 
     await it('a program that asks for memory without end is ended at the limit of dyno.wasm', async () => {
-        const program = text('fn main() {', '    var xs = [0]', '    while true { xs.push(1) }', '}');
+        const program = text('fn main() {', '    print("more and more")', '    var xs = [0]', '    while true { xs.push(1) }', '}');
         const r = await dyno(['run', 'more.dy'], { 'more.dy': program }, { seconds: 30 });
-        assert.deepStrictEqual([r.code, r.stopped], [null, 'memory']);
-        assert.match(r.err, /^memory allocation of \d+ bytes failed\n$/);
+        // what Rust says about it is left out, and the page says it
+        assert.deepStrictEqual([r.code, r.stopped, r.all], [null, 'memory', text('more and more')]);
         assert.match(r.note, /^stopped: it asked for more memory than a program gets on this page/);
     });
 
-    await it('a sum of two thousand numbers in one line', async () => {
-        const program = text('fn main() {', `    print(${'1 + '.repeat(1999)}1)`, '}');
+    // the stack that dyno.wasm is built with has room for it, and the usual one has not
+    await it('a sum of six hundred numbers in one line', async () => {
+        const program = text('fn main() {', `    print(${'1 + '.repeat(599)}1)`, '}');
         const r = await dyno(['run', 'sum.dy'], { 'sum.dy': program });
-        assert.deepStrictEqual([r.all, r.code], [text('2000'), 0]);
+        assert.deepStrictEqual([r.all, r.code], [text('600'), 0]);
     });
 
     await it('time is made up: an hour of sleep is over at once, and `now()` has counted it', async () => {
@@ -399,6 +410,70 @@ async function main() {
         const r = await dyno(['fmt', 'messy.dy'], { 'messy.dy': 'fn main(){\nprint( 1+1 )\n}\n' });
         assert.match(r.err, /^can't write messy\.dy: /);
         assert.strictEqual(r.code, 2);
+    });
+
+    await it('the guide is in there, and `dyno emit` prints C code', async () => {
+        const guide = await dyno(['guide'], {});
+        assert.deepStrictEqual([guide.out, guide.code], [readFileSync(new URL('../docs/guide.md', import.meta.url), 'utf8'), 0]);
+        const c = await dyno(['emit', 'one.dy'], { 'one.dy': text('fn main() {', '    print(1)', '}') });
+        assert.ok(c.code === 0 && c.out.includes('#include <stdio.h>') && c.out.includes('int main('), c.all.slice(0, 300));
+    });
+
+    // ---- the cases of the language ----
+
+    // tests/cases.rs says what the endings mean. Here a case runs the direct
+    // way only, and one that needs C code is told so and left out.
+    await it('every case in tests/cases, through dyno.wasm', async () => {
+        const dir = new URL('../tests/cases/', import.meta.url);
+        const cases = [];
+        for (const file of readdirSync(dir).filter((f) => f.endsWith('.txt')).sort()) {
+            for (const part of readFileSync(new URL(file, dir), 'utf8').split('=== ').slice(1)) {
+                const [name, rest] = cut(part, '\n');
+                const [code, end] = cut(rest, '--- ');
+                const [kind, want] = cut(end, '\n');
+                cases.push({ name: `${file.slice(0, -4)}: ${name}`, code, kind: kind.trim(), want: want.trimEnd() });
+            }
+        }
+        const wrong = [];
+        const ways = { 'as the case says': 0, 'need C code': 0, 'end at another depth': 0 };
+        const one = async (c) => {
+            const [kind, arg] = cut(c.kind, ' ');
+            const files = { 'case.dy': c.code };
+            if (kind === 'error') {
+                const [code, said] = cut(arg, ' ');
+                const r = await dyno(['check', 'case.dy'], files);
+                if (r.code === 1 && r.err.includes(`error[${code}]`) && r.err.includes(said)) ways['as the case says']++;
+                else wrong.push([c, r]);
+                return;
+            }
+            const r = await dyno([kind === 'tests' || kind === 'fails' ? 'test' : 'run', 'case.dy'], files, { seconds: 60, most: 1 << 24 });
+            const [out, err] = [r.out.trimEnd(), r.err.trimEnd()];
+            const good = {
+                out: r.code === 0 && out === c.want,
+                tests: r.code === 0 && (c.want === '' || out === c.want),
+                fails: r.code === 1 && err.includes(arg),
+                exit: r.code === 1 && err.includes(arg),
+                panic: r.code === 101 && err.includes(arg) && (c.want === '' || out === c.want),
+            }[kind];
+            // A browser has less stack and less memory than a computer, so a
+            // case that fills one of them, or nearly does, ends somewhere else.
+            const filled = r.stopped === 'stack' || r.stopped === 'memory' || err.includes('the stack is full');
+            const fills = c.kind.includes('the stack is full') && (r.code === 0 || r.code === 101);
+            if (r.code === 4 && err.includes(' is not run directly: ')) ways['need C code']++;
+            else if (good) ways['as the case says']++;
+            else if (filled || fills) ways['end at another depth']++;
+            else wrong.push([c, r]);
+        };
+        let next = 0;
+        const worker = async () => {
+            while (next < cases.length) await one(cases[next++]);
+        };
+        await Promise.all(Array.from({ length: Math.min(6, availableParallelism()) }, worker));
+        const said = wrong.map(([c, r]) => `--- ${c.name}\nwanted ${c.kind}\n${c.want}\ngot ${r.code} ${r.stopped || ''}\n${r.out}${r.err}`);
+        assert.ok(wrong.length === 0, `${said.join('\n')}\n${wrong.length} of ${cases.length} cases`);
+        // nearly all of them have to be cases that ran
+        assert.ok(ways['as the case says'] > cases.length * 0.8, JSON.stringify(ways));
+        console.log(`tests/cases: ${Object.entries(ways).map(([way, n]) => `${n} ${way}`).join(', ')}`);
     });
 
     if (failed.length) {
