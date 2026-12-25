@@ -1143,10 +1143,11 @@ fn main() ! str {
   `can't listen on port 8080: taken`.
   `can't send to 192.168.1.30:9000: too large`.
   `can't send: the other side closed` and `can't receive: the other side
-  closed`. Everything else ends in `failed`. Which of them a network gives can
-  differ: a computer that is there and has nothing on that port says `refused`
-  at once on Linux and macOS, and on Windows after two seconds, so with a
-  shorter wait it is `no answer in time` there.
+  closed`. What a system says in some other way ends in `failed`. Which of
+  them a network gives can differ: a port of the computer itself with nothing
+  on it says `refused` at once on Linux and macOS, and on Windows only after
+  more than a second, so with a wait of 300 ms it is `no answer in time`
+  there.
 - All of them go through the system, so a `steady` round refuses them, and so
   do a motor's rule and a `parallel for`: receive in the program, keep what
   came, and work with that.
