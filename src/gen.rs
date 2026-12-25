@@ -2819,7 +2819,9 @@ impl Gen<'_> {
         // The value comes first, as in a plain `=`: where it and the place can both
         // stop the program, it is the value that does.
         let plain = matches!(p.kind, E::Var(_)) || (pure(p) && matches!(e.kind, E::Var(_)));
-        let v = if plain || constant(e) { v } else { self.steady(e, &v) };
+        // one that can't stop the program stays in the statement, where the C
+        // compiler may join its `*` to the `+` of the assignment
+        let v = if plain || constant(e) || self.calm(e) { v } else { self.steady(e, &v) };
         let c = self.val(p);
         if p.ty == Ty::Str {
             let q = self.name();
