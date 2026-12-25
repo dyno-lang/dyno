@@ -54,9 +54,13 @@ The port can also stand in the C file, `static sts_bus bus = {"/dev/ttyUSB0"};`,
 and a second bus is a second `sts_bus`. `STS_BAUD` or a second value there is
 the rate, when it is not the one the servos are sold with. On Linux that can
 be a rate that termios has a name for, such as 57600, 115200, 500000, 1000000
-or 2000000. An angle is in
-radians, with 0 in the middle of the servo's turn. If your joint counts from
-somewhere else or the other way round, change it in these two functions.
+or 2000000. An angle is in radians, with 0 in the middle of the servo's turn.
+If your joint counts from somewhere else or the other way round, change it in
+these two functions. From C++ the headers can be used as they are.
+
+`dyno ros2` copies the C files it is given into its package and nothing else.
+`sts.h` and `bus.h` have to be put next to them by hand, and that was never
+built.
 
 `examples/arm2` is an arm with two joints, with its rules, its tests, and how
 to see it move against the stand-in.
@@ -74,8 +78,10 @@ most 50 ms, and not while a joint on that bus is turning. That is so that a
 program can ask where a joint is in its first line. A speed is stored and the
 call comes back. A stop, which is a speed of 0 after another speed, waits
 until the thread has sent it on, at most 50 ms. Against the stand-in on a Mac,
-300 stops took between 0.5 and 2.8 ms, and the longest of 10,000 calls for an
-angle took 0.2 ms.
+300 stops with each driver took between 0.5 and 4.4 ms, and the longest of
+10,000 calls for an angle took 0.2 ms. A real wire is slower than the
+stand-in: at 57,600 baud the places for six Dynamixel servos alone are 8 ms on
+the wire.
 
 **Readings.** A reading is given once. If nothing new came since the last
 call, the answer is "no reading", and Dyno keeps the last one for as long as
@@ -101,7 +107,8 @@ rest of the way to it, which is the little that it was behind, and holds
 there. A servo that was the whole 0.1 rad behind would go on pushing, so it is
 told to stay where it has got to. The call comes back when that is on its way
 to the servo: it is safe in a signal handler, where Dyno sends it at Ctrl+C
-and after a crash, and uses no lock, no memory and no stdio.
+and after a crash, and uses no lock, no memory and no stdio. That holds for a
+speed of 0 only, so the `off` value of a joint has to be `0rad/s`.
 
 If the program is killed outright, the thread is gone with it. The servo then
 stays at the last place it was sent, at most 0.1 rad from where it was.
