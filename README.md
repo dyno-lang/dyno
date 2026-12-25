@@ -49,6 +49,9 @@ type of what the cursor is on, and where a name is declared.
 [editors](editors) says how to point an editor at it, and has an extension for
 VS Code with colours.
 
+`dyno` also builds as WebAssembly, for a page where a program is written and
+run in the browser. [play](play) has what it needs around it.
+
 Dyno itself is written in Rust, so that is what you need to build it from the
 source:
 
