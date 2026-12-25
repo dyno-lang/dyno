@@ -3552,14 +3552,19 @@ impl Gen<'_> {
                 ln!(self, "{put}({q}, {key}, {own}, {v});");
                 "0".into()
             }
+            // the map before its key, where both could stop the program
             "map_has" => {
-                let (c, key) = (self.val(&args[0]), self.val(&args[1]));
+                let c = self.val(&args[0]);
+                let c = self.first(&args[0], &args[1], c);
+                let key = self.val(&args[1]);
                 format!("({}(&{c}, {key}) >= 0)", self.ask("find", &args[0].ty))
             }
             // a copy of the value, or nothing
             "map_get" => {
                 let Ty::Map(_, x) = &args[0].ty else { unreachable!() };
-                let (c, key) = (self.val(&args[0]), self.val(&args[1]));
+                let c = self.val(&args[0]);
+                let c = self.first(&args[0], &args[1], c);
+                let key = self.val(&args[1]);
                 let (i, n) = (self.name(), self.cty(&args[0].ty));
                 let find = self.ask("find", &args[0].ty);
                 ln!(self, "int64_t {i} = {find}(&{c}, {key});");
