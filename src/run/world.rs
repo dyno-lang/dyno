@@ -434,6 +434,7 @@ impl<'a> Run<'a> {
         for i in &tests {
             self.now = 0.0;
             self.world.reset();
+            self.io_reset();
             self.due = false;
             let passed = match self.invoke(*i, vec![]) {
                 Ok(_) => self.shut_down(false).is_ok(),

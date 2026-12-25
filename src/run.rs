@@ -16,6 +16,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod io;
 mod text;
 mod world;
 
@@ -280,6 +281,8 @@ pub struct Run<'a> {
     start: std::time::Instant,
     /// Where the stack of this thread is nearly used up.
     stack_low: usize,
+    /// The files of a test.
+    io: io::Outside,
 }
 
 /// Can a value of this type be kept here?
@@ -296,7 +299,7 @@ fn kept(t: &Ty) -> bool {
 /// Is this node run here? One that is not makes the program build instead.
 fn known(e: &TE) -> bool {
     match &e.kind {
-        E::Prim(p, _) => PRIMS.contains(p),
+        E::Prim(p, _) => PRIMS.contains(p) || io::PRIMS.contains(p),
         E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Interp(_) | E::Var(_) | E::Field(..) | E::Index(..) | E::Move(_) | E::Copy(_) | E::Neg(_) | E::Not(_) => true,
         E::Bin(..) | E::Call(..) | E::New(_) | E::Variant(..) | E::List(_) | E::Repeat(..) | E::If(..) | E::Match(..) | E::Block(_) | E::Within(..) | E::Arena(_) => true,
         E::Try(_) | E::Else(..) | E::Cast(_) | E::Retag(_) | E::Return(_) | E::Break | E::Continue => true,
@@ -447,6 +450,7 @@ impl<'a> Run<'a> {
             due: false,
             start: std::time::Instant::now(),
             stack_low,
+            io: io::Outside::default(),
         };
         // what a function value holds is a variable of its function
         run.maps = fns.iter().any(|f| f.vars.iter().any(|v| run.has_map(&v.ty)));
@@ -1848,6 +1852,7 @@ impl<'a> Run<'a> {
                     _ => x.ln(),
                 })
             }
+            _ if io::PRIMS.contains(&p) => self.io_prim(fr, p, args)?,
             _ => unreachable!("`{p}` is not run here, and `able` should have said so"),
         })
     }
