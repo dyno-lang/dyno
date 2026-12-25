@@ -889,6 +889,9 @@ impl Checker {
             if three(&t) && matches!(f.role, Role::Sensor(_)) {
                 return err_hint("D054", p.span, format!("a sensor can't be asked with a `{t}`"), "ask it with plain numbers, or make it an `extern fn`");
             }
+            if self.holds_fn(&t) {
+                return err_hint("D054", p.span, format!("`{}` is a function value, and C can't call one", p.name), "C doesn't know what the function holds or how to give it its values. Call it on this side, and pass C the numbers");
+            }
             if p.mode != Mode::Borrow || !self.is_scalar(&t) || t == Ty::Unit || matches!(t, Ty::Named(..)) {
                 return err_hint("D054", p.span, format!("`{}` can't be passed to C", p.name), hint);
             }
@@ -897,6 +900,9 @@ impl Checker {
         let one = r.as_option().unwrap_or(&r);
         if let Ty::Range(n) = one {
             return err_hint("D054", f.span, format!("C can't promise that a value stays inside `{n}`"), format!("return the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
+        }
+        if self.holds_fn(&r) {
+            return err_hint("D054", f.span, "a function value can't come back from C", "a function value holds what it uses, and only this side knows how. Give back a number that says which function is meant");
         }
         if !(matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit) || three(one)) || (*one == Ty::Unit && r != Ty::Unit) {
             return err_hint("D054", f.span, format!("`{r}` can't come back from C"), hint);
@@ -920,12 +926,18 @@ impl Checker {
             if framed(&t).is_some() {
                 return err_hint("D054", p.span, format!("`{}` can't come from C yet", p.name), "take the place and the turn as numbers and make it inside, as in `Camera.on(Base, x, y, z, qx, qy, qz, qw)`");
             }
+            if self.holds_fn(&t) {
+                return err_hint("D054", p.span, format!("`{}` is a function value, and C has none to give", p.name), "take a number that says which function is meant, and pick the function on this side");
+            }
             if p.mode != Mode::Borrow || !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) {
                 return err_hint("D054", p.span, format!("`{}` can't come from C", p.name), hint);
             }
         }
         let r = self.insts[i].ret.clone();
         let one = r.as_option().unwrap_or(&r);
+        if self.holds_fn(&r) {
+            return err_hint("D054", f.span, "a function value can't go back to C", "C can't call it or free what it holds. Give back what the function works out");
+        }
         if !(matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit | Ty::Range(_)) || three(one)) || (*one == Ty::Unit && r != Ty::Unit) {
             return err_hint("D054", f.span, format!("`{r}` can't go back to C"), hint);
         }
@@ -1088,7 +1100,8 @@ impl Checker {
         }
         if self.cx.anon && v < self.cx.takes {
             let n = var.name.clone();
-            return err_hint("D043", e.span, format!("`{n}` can't change"), format!("a function value only looks at what it gets. Work on a variable of its own: `var mine = {n}`"));
+            let copy = if self.needs_drop(part) { ".copy()" } else { "" };
+            return err_hint("D043", e.span, format!("`{n}` can't change"), format!("a function value only looks at what it gets. Work on a variable of its own: `var mine = {n}{copy}`"));
         }
         if !var.mutable {
             let n = var.name.clone();
@@ -1865,6 +1878,9 @@ impl Checker {
             EK::Ident(n) => self.ident(n, h, span),
             EK::Field(b, n) => {
                 if let Some(t) = self.type_ident(b) {
+                    if let Some(f) = self.funcs.get(&format!("{t}.{n}")).cloned() {
+                        self.not_a_value(&f, &f.name, span)?;
+                    }
                     return self.variant(&t, n, None, h, span);
                 }
                 let b = self.check(b, H::None)?;
@@ -2784,6 +2800,9 @@ impl Checker {
                                 Some(v) => v,
                                 None => {
                                     let v = self.check(a, H::None)?;
+                                    if matches!(p.ty, TyEx::Fn(..)) && !matches!(v.ty, Ty::Fn(..) | Ty::Never) {
+                                        return err_hint("D010", v.span, format!("`{shown}` takes a function here, found `{}`", v.ty), "write one in its place: `fn(x) { ... }`");
+                                    }
                                     unify(&p.ty, &v.ty, &f.generics, &mut map);
                                     v
                                 }
@@ -2810,7 +2829,7 @@ impl Checker {
                 unify(&f.ret, t, &f.generics, &mut map);
             }
         }
-        if helper && shown == "map" && matches!(map.get("U"), None | Some(Ty::Unit)) {
+        if helper && shown == "map" && map.get("U") == Some(&Ty::Unit) {
             return err_hint("D014", span, "this function gives nothing back, so `map` has nothing to put in its list", "go through the list with `for`");
         }
         let targs = self.solved(&f.generics, &map, shown, span)?;

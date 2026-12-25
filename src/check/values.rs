@@ -307,7 +307,7 @@ impl Checker {
         if let Some(t) = takes {
             if t.len() != params.len() {
                 let s = |n: usize| if n == 1 { "" } else { "s" };
-                return err("D018", span, format!("this function takes {} value{}, and it is called with {} here", params.len(), s(params.len()), t.len()));
+                return err("D018", span, format!("this function takes {} value{}, and one that takes {} is wanted here", params.len(), s(params.len()), t.len()));
             }
         }
         let mut tys = vec![];
@@ -416,6 +416,8 @@ impl Checker {
     pub(super) fn not_a_value(&self, f: &Func, shown: &str, span: Span) -> Res<()> {
         let wrap = format!("wrap the call, which keeps it in sight of every check: `{}`", Self::wrapped(f));
         let what = match f.role {
+            // the function a program calls for a motor is a plain one that looks at the rule first
+            _ if self.funcs.contains_key(&format!("{}'run", f.name)) => "a motor",
             Role::Motor(..) => "a motor",
             Role::Sensor(_) => "a sensor",
             Role::Export => "an `export fn`",
