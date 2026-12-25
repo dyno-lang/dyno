@@ -1,0 +1,693 @@
+=== fails without a value: the error is passed on
+fn save(text: str) ! str {
+    if text.len == 0 {
+        fail "nothing to save"
+    }
+    print("saved {text}")
+}
+fn both() ! str {
+    save("a")?
+    save("")?
+    save("never")?
+}
+fn main() {
+    save("x") else {
+        print("not saved")
+    }
+    save("") else {
+        print("not saved")
+    }
+    match both() {
+        ok(_) => print("both")
+        err(e) => print("failed: {e}")
+    }
+}
+--- out
+saved x
+not saved
+saved a
+failed: nothing to save
+=== fails without a value: the error can't be dropped
+fn save(text: str) ! str {
+    if text.len == 0 { fail "nothing to save" }
+}
+fn main() { save("x") }
+--- error D045 this can fail, and the error is ignored
+=== fails without a value: main ends with it
+fn save(text: str) ! str { fail "the disk is away" }
+fn main() ! str {
+    save("x")?
+    print("never")
+}
+--- exit error: the disk is away
+=== text: split
+fn main() {
+    print("a,b,,c".split(","))
+    print("max 40".split(" "))
+    print("".split(","))
+    print("abc".split(""))
+    print("ab".split("abc"))
+    print("aXXbXXXc".split("XX"))
+    print(",".split(","))
+    print("one".split(",").len)
+    let parts = "x=1;y=2".split(";")
+    for p in parts {
+        let pair = p.split("=")
+        print("{pair[0]} is {pair[1]}")
+    }
+}
+--- out
+["a", "b", "", "c"]
+["max", "40"]
+[""]
+["abc"]
+["ab"]
+["a", "b", "Xc"]
+["", ""]
+1
+x is 1
+y is 2
+=== text: lines
+fn main() {
+    print("one\ntwo\r\n\nthree\n".lines())
+    print("".lines())
+    print("x".lines())
+    print("\n".lines())
+    print("a\rb\n".lines()[0].len)
+    print("last\n\n".lines().len)
+}
+--- out
+["one", "two", "", "three"]
+[]
+["x"]
+[""]
+3
+2
+=== text: trim
+fn main() {
+    print("[{"  max 40 \r\n".trim()}]")
+    print("[{"\t\n".trim()}]")
+    print("[{"".trim()}]")
+    print("[{"a".trim()}]")
+    print("[{" a b ".trim()}]")
+    let s = "  kept  "
+    let t = s.trim()
+    print("{s.len} {t.len}")
+}
+--- out
+[max 40]
+[]
+[]
+[a]
+[a b]
+8 4
+=== text: starts_with, ends_with, contains
+fn main() {
+    let s = "hello"
+    print("{s.starts_with("he")} {s.starts_with("hello")} {s.starts_with("hello!")} {s.starts_with("")} {s.starts_with("el")}")
+    print("{s.ends_with("llo")} {s.ends_with("hello")} {s.ends_with("xhello")} {s.ends_with("")} {s.ends_with("ll")}")
+    print("{s.contains("ll")} {s.contains("lo!")} {s.contains("")} {s.contains("hello")} {"".contains("a")} {"".contains("")}")
+    if "GET /state".starts_with("GET ") && !"log.txt".ends_with(".bin") {
+        print("yes")
+    }
+}
+--- out
+true true false true false
+true true false true false
+true false true true false true
+yes
+=== text: find
+fn at(v: int?) -> str {
+    match v {
+        some(n) => "{n}"
+        none => "none"
+    }
+}
+fn main() {
+    let s = "max=40"
+    print("{at(s.find("="))} {at(s.find("max"))} {at(s.find("40"))} {at(s.find("x=4"))} {at(s.find("41"))} {at(s.find(""))} {at("".find(""))} {at("".find("a"))}")
+    print(at("aaab".find("ab")))
+    if let i = s.find("=") {
+        print("{s.slice(0, i)} and {s.slice(i + 1, s.len)}")
+    }
+    let i = s.find("?") else -1
+    print(i)
+}
+--- out
+3 0 4 2 none 0 0 none
+2
+max and 40
+-1
+=== text: to_int
+fn n(s: str) -> str {
+    match s.to_int() {
+        some(v) => "{v}"
+        none => "none"
+    }
+}
+fn main() {
+    print("{n("40")} {n("-40")} {n("+7")} {n("0")} {n("-0")} {n("00012")}")
+    print("{n("")} {n("-")} {n("+")} {n("4x")} {n(" 4")} {n("4 ")} {n("4.0")} {n("1e3")} {n("0x10")} {n("--4")}")
+    print("{n("9223372036854775807")} {n("9223372036854775808")} {n("-9223372036854775808")} {n("-9223372036854775809")} {n("99999999999999999999999")}")
+    let speed = "25".to_int() else 10
+    let other = "fast".to_int() else 10
+    print(speed + other)
+}
+--- out
+40 -40 7 0 0 12
+none none none none none none none none none none
+9223372036854775807 none -9223372036854775808 none none
+35
+=== text: to_float
+fn f(s: str) -> str {
+    match s.to_float() {
+        some(v) => "{v}"
+        none => "none"
+    }
+}
+fn main() {
+    print("{f("1.5")} {f("-2")} {f(".5")} {f("5.")} {f("1e3")} {f("1E-2")} {f("+0.25")} {f("-0")} {f("007.50")}")
+    print("{f("")} {f(".")} {f("+")} {f("1e")} {f("1e+")} {f("e5")} {f("inf")} {f("nan")} {f(" 1")} {f("1 ")} {f("1,5")} {f("0x10")} {f("1.2.3")} {f("1_000")}")
+    print("{f("0.1")} {f("0.30000000000000004")} {f("9007199254740993")} {f("9007199254740995")} {f("123456789012345678901234567890")}")
+    print("{f("1.7976931348623157e308")} {f("1.7976931348623159e308")} {f("1e999")} {f("-1e999")} {f("1e-999")}")
+    print("{f("4.9e-324")} {f("2.4e-324")} {f("2.5e-324")} {f("2.2250738585072011e-308")} {f("2.2250738585072014e-308")}")
+    print("{f("0.000000000000000000000000000000000000000000000001e48")} {f("1000000000000000000000000000000000000000000e-42")} {f("1e99999999999999999999")} {f("0e99999999999999999999")}")
+    let gain = "0.75".to_float() else 1.0
+    print(gain * 2.0)
+}
+--- out
+1.5 -2.0 0.5 5.0 1000.0 0.01 0.25 -0.0 7.5
+none none none none none none none none none none none none none none
+0.1 0.30000000000000004 9007199254740992.0 9007199254740996.0 1.2345678901234568e+29
+1.7976931348623157e+308 none none none 0.0
+5e-324 0.0 5e-324 2.225073858507201e-308 2.2250738585072014e-308
+1.0 1.0 none 0.0
+1.5
+=== text: to_float is exact for long numbers
+fn main() {
+    // the middle between 1 and the float after it, and one digit more
+    let middle = "1.00000000000000011102230246251565404236316680908203125"
+    print(middle.to_float() else 0.0)
+    print((middle + "0000000000000000000000000001").to_float() else 0.0)
+    var long = "0."
+    for i in 0..900 {
+        long = long + "3"
+    }
+    print(long.to_float() else 0.0)
+    var zeros = "1"
+    for i in 0..400 {
+        zeros = zeros + "0"
+    }
+    print((zeros + "e-400").to_float() else 0.0)
+    print((zeros + "").to_float() else -1.0)
+}
+--- out
+1.0
+1.0000000000000002
+0.3333333333333333
+1.0
+-1.0
+=== text: bytes and back
+fn main() {
+    let b = "hi!".bytes()
+    print(b)
+    print(b.len)
+    print("".bytes().len)
+    var frame: [u8] = [104, 101]
+    frame.push(121)
+    print(frame.text() else "not text")
+    let broken: [u8] = [104, 255]
+    print(broken.text() else "not text")
+    let half: [u8] = [0xE2, 0x82]
+    print(half.text() else "not text")
+    let long: [u8] = [0xC0, 0x80]
+    print(long.text() else "not text")
+    let euro: [u8] = [0xE2, 0x82, 0xAC]
+    if let t = euro.text() {
+        print("{t} {t.len}")
+    }
+    let none: [u8] = []
+    print("[{none.text() else "not text"}]")
+    print("grüße".bytes().text() else "not text")
+}
+--- out
+[104, 105, 33]
+3
+0
+hey
+not text
+not text
+not text
+€ 3
+[]
+grüße
+=== text: a helper of a text takes a text
+fn main() { print("a,b".split(44)) }
+--- error D010 expected `str`, found `int`
+=== text: how many values a helper takes
+fn main() { print("a b".split()) }
+--- error D018 `split` takes 1 value
+=== text: trim takes nothing
+fn main() { print(" a ".trim(" ")) }
+--- error D018 `trim` takes 0 values, found 1
+=== text: to_float takes nothing
+fn main() { print("1".to_float(10)) }
+--- error D018 `to_float` takes 0 values, found 1
+=== text: a method that is not there
+fn main() { print("a".upper()) }
+--- error D017 `str` has no method `upper`
+=== text: a method from another language
+fn main() { print(" a ".strip()) }
+--- error D017 it is called `trim`
+=== text: a number is asked for with to_int
+fn main() { print("4".parse()) }
+--- error D017 `to_int()` and `to_float()` give the number
+=== text: a name that is nearly right
+fn main() { print("a b".splitt(" ")) }
+--- error D017 did you mean `split`?
+=== text: text is for bytes
+fn main() { print([104, 105].text() else "") }
+--- error D017 `text` turns bytes into a `str`, and bytes are a `[u8]`
+=== text: a missing number is not a number
+fn main() {
+    let n: int = "4".to_int()
+    print(n)
+}
+--- error D010 it may be empty: add `else default` or use `match`
+=== text: a list has no trim
+fn main() { print([1, 2].trim()) }
+--- error D017 `[int]` has no method `trim`
+=== text: in a steady round, what only looks is allowed
+fn main() {
+    let line = "speed=40"
+    var total = 0
+    var rounds = 0
+    every 1ms steady {
+        if line.starts_with("speed") && line.ends_with("0") && line.contains("=") {
+            let at = line.find("=") else 0
+            total += at
+        }
+        total += "12".to_int() else 0
+        total += int("1.5".to_float() else 0.0)
+        rounds += 1
+        if rounds == 3 { break }
+    }
+    print(total)
+}
+--- out
+54
+=== text: split in a steady round
+fn main() {
+    let line = "a b"
+    every 1ms steady {
+        let parts = line.split(" ")
+        break
+    }
+}
+--- error D066 `split` makes a new list, which needs memory, and a `steady` round can't ask for memory
+=== text: lines in a steady round
+fn main() {
+    let text = "a\nb"
+    every 1ms steady {
+        let n = text.lines().len
+        break
+    }
+}
+--- error D066 `lines` makes a new list, which needs memory, and a `steady` round can't ask for memory
+=== text: trim in a steady round
+fn main() {
+    let line = " a "
+    every 1ms steady {
+        let n = line.trim().len
+        break
+    }
+}
+--- error D066 `trim` makes a new text, which needs memory, and a `steady` round can't ask for memory
+=== text: bytes in a steady round
+fn main() {
+    let line = "abc"
+    every 1ms steady {
+        let n = line.bytes().len
+        break
+    }
+}
+--- error D066 `bytes` makes a new list, which needs memory, and a `steady` round can't ask for memory
+=== text: text in a steady round
+fn main() {
+    let b: [u8] = [104]
+    every 1ms steady {
+        let ok = b.text() else ""
+        break
+    }
+}
+--- error D066 `text` makes a new text, which needs memory, and a `steady` round can't ask for memory
+=== text: a function called from a steady round that splits
+fn first(line: str) -> int {
+    line.split(" ").len
+}
+fn main() {
+    every 1ms steady {
+        let n = first("a b")
+        break
+    }
+}
+--- error D066 `first` has `split` in it, and a `steady` round can't ask for memory
+=== text: the rule of a motor can look into a text
+type Power = 0..=100
+fn mode() -> str { "slow run" }
+motor fn pump(p: Power) when p <= 50 || !mode().starts_with("slow") off 0
+test "rule" {
+    assert pump(40)
+    assert !pump(60)
+}
+--- tests
+=== text: helpers in a parallel loop
+struct Row { line: str, max: int }
+fn main() {
+    var rows = [Row { line: "max 40", max: 0 }, Row { line: " max 2 ", max: 0 }, Row { line: "off", max: 0 }]
+    parallel for mut r in rows {
+        let parts = r.line.trim().split(" ")
+        if parts.len == 2 {
+            r.max = parts[1].to_int() else -1
+        }
+    }
+    for r in rows {
+        print(r.max)
+    }
+}
+--- out
+40
+2
+0
+=== text: a function of the program with the name of a helper
+struct Line { text: str }
+fn Line.split(self, sep: str) -> int { self.text.split(sep).len }
+fn main() {
+    let l = Line { text: "a b c" }
+    print(l.split(" "))
+}
+--- out
+3
+=== files: a test says what a file holds
+fn limit(path: str) -> int ! str {
+    let text = read_file(path)?
+    for line in text.lines() {
+        let parts = line.split(" ")
+        if parts.len == 2 && parts[0] == "max" {
+            return parts[1].to_int() else 0
+        }
+    }
+    fail "{path} has no max"
+}
+test "a limit from a file" {
+    given file("limits.txt") = "min 2\nmax 40\n"
+    assert file_exists("limits.txt")
+    assert (limit("limits.txt") else -1) == 40
+    given file("limits.txt") = "min 2\n"
+    match limit("limits.txt") {
+        ok(_) => assert false
+        err(e) => assert e == "limits.txt has no max"
+    }
+}
+test "a file that is not there" {
+    assert !file_exists("limits.txt")
+    match limit("limits.txt") {
+        ok(_) => assert false
+        err(e) => assert e == "can't read limits.txt: no such file"
+    }
+    match read_bytes("limits.txt") {
+        ok(_) => assert false
+        err(e) => assert e == "can't read limits.txt: no such file"
+    }
+}
+--- tests
+=== files: what the program wrote
+fn log(line: str) ! str {
+    append_file("log.txt", line + "\n")?
+}
+fn save(n: int) ! str {
+    write_file("state.txt", "n {n}\n")?
+}
+test "written" {
+    assert written("log.txt") == ""
+    log("start") else { assert false }
+    log("stop") else { assert false }
+    assert written("log.txt") == "start\nstop\n"
+    save(1) else { assert false }
+    save(2) else { assert false }
+    assert written("state.txt") == "n 2\n"
+    assert file_exists("state.txt")
+    assert (read_file("state.txt") else "") == "n 2\n"
+    assert written("other.txt") == ""
+    assert !file_exists("other.txt")
+}
+test "the next test starts with nothing written" {
+    assert written("log.txt") == ""
+    assert !file_exists("state.txt")
+}
+--- tests
+=== files: adding to a file that the test gave
+test "append" {
+    given file("log.txt") = "old\n"
+    assert written("log.txt") == ""
+    append_file("log.txt", "new\n") else { assert false }
+    assert written("log.txt") == "new\n"
+    assert (read_file("log.txt") else "") == "old\nnew\n"
+    write_file("log.txt", "fresh\n") else { assert false }
+    assert written("log.txt") == "fresh\n"
+    assert (read_file("log.txt") else "") == "fresh\n"
+    append_file("log.txt", "more\n") else { assert false }
+    assert written("log.txt") == "fresh\nmore\n"
+}
+--- tests
+=== files: bytes
+test "bytes" {
+    given file("shot.bin") = [1, 2, 255]
+    let got = read_bytes("shot.bin") else []
+    assert got.len == 3 && got[2] == 255
+    match read_file("shot.bin") {
+        ok(_) => assert false
+        err(e) => assert e == "can't read shot.bin: not text"
+    }
+    let frame: [u8] = [9, 0, 200]
+    write_bytes("out.bin", frame) else { assert false }
+    assert written("out.bin").bytes() == [9, 0, 200]
+    assert (read_bytes("out.bin") else []) == frame
+    given file("words.txt") = "héllo"
+    assert (read_bytes("words.txt") else []).len == 6
+    given file("empty.txt") = ""
+    assert file_exists("empty.txt")
+    assert (read_file("empty.txt") else "x") == ""
+    assert (read_bytes("empty.txt") else [1]).len == 0
+}
+--- tests
+=== files: a path is taken letter for letter in a test
+test "paths" {
+    given file("a.txt") = "a"
+    assert !file_exists("./a.txt")
+    assert !file_exists("A.txt")
+    given file("") = "nameless"
+    assert (read_file("") else "") == "nameless"
+}
+--- tests
+=== files: a file that was not given fails the test that needs it
+fn limit() -> int ! str {
+    read_file("limits.txt")?.trim().to_int() else 0
+}
+test "needs it" {
+    match limit() {
+        ok(n) => assert n == 40
+        err(e) => panic(e)
+    }
+}
+--- fails can't read limits.txt: no such file
+=== files: one that is not there
+fn main() {
+    print(file_exists("no/such/file.txt"))
+    match read_file("no/such/file.txt") {
+        ok(t) => print(t)
+        err(e) => print(e)
+    }
+    match read_bytes("no-such-file.bin") {
+        ok(b) => print(b)
+        err(e) => print(e)
+    }
+    match read_file("") {
+        ok(t) => print(t)
+        err(e) => print(e)
+    }
+    print(file_exists(""))
+}
+--- out
+false
+can't read no/such/file.txt: no such file
+can't read no-such-file.bin: no such file
+can't read : no such file
+false
+=== files: a folder is not a file
+fn main() {
+    print(file_exists("."))
+    match read_file(".") {
+        ok(t) => print(t)
+        err(e) => print(e)
+    }
+    match write_file(".", "x") {
+        ok(_) => print("written")
+        err(e) => print(e)
+    }
+    match append_file(".", "x") {
+        ok(_) => print("written")
+        err(e) => print(e)
+    }
+    match write_file("no-such-folder/a.txt", "x") {
+        ok(_) => print("written")
+        err(e) => print(e)
+    }
+    let b: [u8] = [1]
+    match write_bytes("", b) {
+        ok(_) => print("written")
+        err(e) => print(e)
+    }
+}
+--- out
+false
+can't read .: is a folder
+can't write .: is a folder
+can't write .: is a folder
+can't write no-such-folder/a.txt: no such folder
+can't write : no such folder
+=== files: main ends with the error
+fn main() ! str {
+    let text = read_file("no-such-file.txt")?
+    print(text)
+}
+--- exit error: can't read no-such-file.txt: no such file
+=== files: a read that is dropped
+fn main() { read_file("a.txt") }
+--- error D045 this can fail, and the error is ignored
+=== files: a write that is dropped
+fn main() { write_file("a.txt", "x") }
+--- error D045 this can fail, and the error is ignored
+=== files: an append that is dropped
+fn log(line: str) { append_file("log.txt", line) }
+fn main() { log("x") }
+--- error D045 add `?` to pass it on, or `else { ... }` to handle it
+=== files: what was read is not a text yet
+fn main() {
+    let text: str = read_file("a.txt")
+    print(text)
+}
+--- error D010 it may have failed: add `?`, `else default` or use `match`
+=== files: write_file takes the path and the text
+fn main() ! str { write_file("a.txt")? }
+--- error D018 it takes the path and the text: `write_file("log.txt", line)?`
+=== files: read_file takes a path
+fn main() ! str { print(read_file()?) }
+--- error D018 `read_file` takes 1 value, found 0
+=== files: write_file takes a text
+fn main() ! str { write_file("a.txt", 40)? }
+--- error D010 expected `str`, found `int`
+=== files: write_bytes takes bytes
+fn main() ! str { write_bytes("a.bin", "text")? }
+--- error D010 expected `[u8]`, found `str`
+=== files: a name that is nearly right
+fn main() ! str { print(readfile("a.txt")?) }
+--- error D007 did you mean `read_file`?
+=== files: written is for tests
+fn main() { print(written("log.txt")) }
+--- error D061 `written` is for tests
+=== files: given file is for tests
+fn main() { given file("a.txt") = "a" }
+--- error D061
+=== files: given file takes one path
+test "t" { given file("a.txt", "b.txt") = "a" }
+--- error D090 `given file` takes the path of one file
+=== files: given file takes a text or bytes
+test "t" { given file("a.txt") = 40 }
+--- error D090 a file holds a text or bytes, found `int`
+=== files: given file has no later
+test "t" { given file("a.txt") = "a" after 1s }
+--- error D090 a file that a test gives is there from then on
+=== files: not in a steady round
+fn main() {
+    every 10ms steady {
+        let text = read_file("limits.txt") else ""
+        break
+    }
+}
+--- error D066 `read_file` waits for the disk, and a `steady` round can't wait
+=== files: no write in a steady round
+fn main() {
+    var n = 0
+    every 10ms steady {
+        n += 1
+        append_file("log.txt", "round\n") else { break }
+    }
+}
+--- error D066 `append_file` waits for the disk, and a `steady` round can't wait
+=== files: no look for a file in a steady round
+fn main() {
+    every 10ms steady {
+        if file_exists("stop") { break }
+    }
+}
+--- error D066 `file_exists` waits for the disk, and a `steady` round can't wait
+=== files: not through a function in a steady round
+fn log(line: str) {
+    append_file("log.txt", line) else { return }
+}
+fn main() {
+    every 10ms steady {
+        log("round\n")
+        break
+    }
+}
+--- error D066 `log` has `append_file` in it, and a `steady` round can't wait
+=== files: not in the rule of a motor
+type Power = 0..=100
+motor fn pump(p: Power) when p <= 50 || file_exists("fast") off 0
+fn main() { assert pump(40) }
+--- error D067 the rule of `pump` can't use a file, and this calls `file_exists`
+=== files: not in a function that a rule calls
+type Power = 0..=100
+fn limit() -> int {
+    (read_file("limit.txt") else "50").to_int() else 50
+}
+motor fn pump(p: Power) when int(p) <= limit() off 0
+fn main() { assert pump(40) }
+--- error D067 the rule of `pump` can't use a file, and `limit` calls `read_file`
+=== files: not in a parallel loop
+fn main() {
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        x += (read_file("n.txt") else "").len
+    }
+}
+--- error D053 a parallel loop can't use `read_file`, a file belongs to one thread
+=== files: not in a function that a parallel loop calls
+fn note(n: int) {
+    append_file("log.txt", "{n}\n") else { return }
+}
+fn main() {
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        note(x)
+    }
+}
+--- error D053 a parallel loop can't use `append_file`, a file belongs to one thread
+=== files: a function of the program with the same name
+fn read_file(path: str) -> str { "mine: {path}" }
+fn main() { print(read_file("a.txt")) }
+--- out
+mine: a.txt
+=== files: in an arena
+fn main() {
+    var n = 0
+    arena {
+        let lines = (read_file("no-such-file.txt") else "a\nb\n").lines()
+        n = lines.len
+    }
+    print(n)
+}
+--- out
+2

@@ -35,7 +35,7 @@ fn sanitizers(name: &str) -> &'static [&'static str] {
 
 /// What a microcontroller does in another way: no process can end there, and a
 /// motor function that gets stuck inside the interrupt stays there.
-const NOT_BARE: [&str; 2] = ["C code that ends the program", "a stuck one goes last"];
+const NOT_BARE: [&str; 3] = ["C code that ends the program", "a stuck one goes last", "io: files:"];
 
 /// The firmware for the tests is written for Unix.
 fn bare(c: &Case) -> bool {
