@@ -26,13 +26,15 @@ dyno 0.1.0
   dyno check file.dy          look for mistakes without building
   dyno emit file.dy           print the C code
   dyno lib file.dy            build a library for C and C++ from its `export fn`
+  dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
 `extern fn`.
 
 options
-  -o name      name of the program that `build` writes, or of the library
+  -o name      name of the program that `build` writes, of the library, or of
+               the files for a microcontroller
   --release    optimise, and stop checking whole numbers for overflow
   --native     use every instruction this computer has
   --sanitize   build with the address and undefined behaviour sanitizers
@@ -40,6 +42,7 @@ options
                `void dyno_sleep(double seconds)` in the linked C code
   --tests      let `emit` print the test program
   --lib        let `emit` print the library
+  --mcu        let `emit` print the code for a microcontroller
   --shared     let `lib` build a shared library, with the C files after the
                program in it
   --python     the same, and a Python module that calls it
@@ -81,7 +84,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--shared" | "--python" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -99,7 +102,7 @@ fn main() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit", "lib"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "emit", "lib", "mcu"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
     JSON.set(flags.contains("--json")).unwrap();
@@ -112,8 +115,10 @@ fn main() {
     let mut ck = check::Checker::new();
     let testing = cmd == "test" || (cmd == "emit" && flags.contains("--tests"));
     ck.program(&program);
-    if ck.errors.is_empty() && matches!(cmd.as_str(), "run" | "build") {
+    let mcu = cmd == "mcu" || (cmd == "emit" && flags.contains("--mcu"));
+    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build")) {
         match program.funcs.iter().find(|f| f.name == "main") {
+            None if mcu => {}
             None => fail(&format!("{file} has no `fn main()`")),
             Some(f) if !f.params.is_empty() || !f.generics.is_empty() => {
                 ck.errors.push(*diag("D018", f.span, "`main` takes no values"));
@@ -143,17 +148,24 @@ fn main() {
     if cmd == "check" {
         return;
     }
-    let as_lib = cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
+    let as_lib = mcu || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
     // `-o out/arm` writes out/arm.h and out/libarm.a
     let lib_at = PathBuf::from(output.clone().unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned()));
     let lib_name = lib_at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     if as_lib {
         let mut exported = program.funcs.iter().filter(|f| f.role == ast::Role::Export).peekable();
-        if exported.peek().is_none() {
+        let main = program.funcs.iter().any(|f| f.name == "main");
+        if exported.peek().is_none() && !(mcu && main) {
+            if mcu {
+                fail(&format!("{file} has no `fn main()` and exports nothing. The firmware needs one of them to call"));
+            }
             fail(&format!("{file} exports nothing. Write `export fn` before the functions that C may call"));
         }
-        // every library has these four
-        let taken = ["dyno_look", "dyno_stop", "dyno_now", "dyno_sleep"];
+        if mcu && !linked.is_empty() {
+            fail("`dyno mcu` takes the program alone. Its C code is built with your firmware");
+        }
+        // every library has these
+        let taken = ["dyno_look", "dyno_stop", "dyno_failed", "dyno_now", "dyno_sleep", "dyno_tick", "dyno_write", "dyno_halt"];
         if let Some(f) = exported.find(|f| taken.contains(&format!("{}_{}", gen::c_word(&lib_name), f.name).as_str())) {
             fail(&format!("`{}` would get a name that every library has. Give this one another name with `-o`", f.name));
         }
@@ -168,11 +180,18 @@ fn main() {
         return;
     }
     let release = flags.contains("--release");
-    let (settings, body, header, python) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()));
-    let settings = format!("{settings}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" });
+    let (settings, body, header, python) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), mcu);
+    let settings = format!("{settings}{}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" }, if mcu { "#define DY_BARE\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
         print!("{code}");
+        return;
+    }
+    if mcu {
+        for (end, text) in [("c", &code), ("h", &header)] {
+            let at = lib_at.with_file_name(format!("{lib_name}.{end}"));
+            std::fs::write(&at, text).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", at.display())));
+        }
         return;
     }
     let dir = std::env::temp_dir().join(format!("dyno-{}", std::process::id()));

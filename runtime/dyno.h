@@ -1,4 +1,15 @@
 // Runtime for programs written in Dyno. It is included in every program.
+#ifdef DY_BARE
+// A microcontroller. There is no operating system, so the firmware around the
+// program has the clock and the serial port, and there is one thread.
+#ifndef DY_HOST_CLOCK
+#define DY_HOST_CLOCK
+#endif
+#ifdef DY_PARALLEL
+#undef DY_PARALLEL
+#define DY_IN_TURN
+#endif
+#endif
 #ifdef __linux__
 #define _GNU_SOURCE
 #include <sched.h>
@@ -15,14 +26,16 @@
 #define funlockfile _unlock_file
 #endif
 #include <math.h>
-#include <setjmp.h>
-#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef DY_BARE
+#include <setjmp.h>
+#include <signal.h>
 #include <time.h>
+#endif
 
 // Programs with a parallel loop define DY_PARALLEL. Then every thread needs
 // its own copy of the state below.
@@ -63,7 +76,7 @@ static void dy_nap(double d) {
     double end = dy_clock() + d, left;
     while ((left = end - dy_clock()) > 0) Sleep(left > 1e6 ? 1000000000 : (DWORD)(left * 1e3) + (left < 0.001));
 }
-#else
+#elif !defined(DY_BARE)
 static double dy_clock(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -81,9 +94,29 @@ static void dy_nap(double d) {
 
 static bool dy_testing, dy_virtual;
 DY_LOCAL double dy_virtual_now;
+#ifndef DY_BARE
 static jmp_buf dy_test_exit;
 DY_LOCAL jmp_buf *dy_catch; // set while this thread works on a parallel loop
+#endif
 DY_LOCAL int64_t dy_live;   // blocks that are allocated right now
+
+#ifdef DY_BARE
+extern void dyno_write(const char *text, int n);
+extern void dyno_halt(void);
+static void dy_put(const char *p, int64_t n) {
+    for (; n > 0; p += 4096, n -= 4096) dyno_write(p, n > 4096 ? 4096 : (int)n);
+}
+static void dy_say(const char *s) { dy_put(s, (int64_t)strlen(s)); }
+#endif
+
+static int dy_int_text(char *t, uint64_t v, bool minus) {
+    char b[24];
+    int k = 0, n = 0;
+    do b[k++] = (char)('0' + v % 10); while (v /= 10);
+    if (minus) t[n++] = '-';
+    while (k) t[n++] = b[--k];
+    return n;
+}
 
 #ifdef DY_PARALLEL
 static _Atomic bool dy_failed;
@@ -153,7 +186,17 @@ static void dy_look(void) {
     dy_next_look = t + 0.005;
     if (dy_motors_on()) dy_check();
 }
+#ifdef DY_BARE
+// The firmware calls `dyno_tick` from a timer interrupt. That does the work of
+// the watcher thread: it says when it is time to look at the rules, and turns
+// the motors off when the program doesn't come round to it. Without the calls
+// the program asks the clock at every look, and nothing notices that it is stuck.
+static volatile bool dy_ticks;
+static const char dy_stuck_text[] = "stopped: a motor was on, and the program was stuck for a tenth of a second\n";
+#define DY_LOOK() do { if (!dy_ticks) dy_look(); else if (dy_due) dy_check(); } while (0)
+#else
 #define DY_LOOK() dy_look()
+#endif
 static void dy_watch(void) {}
 #else
 static void dy_stuck(void);
@@ -274,6 +317,25 @@ static void dy_begin(void) {
 }
 #elif defined(_WIN32)
 static void dy_begin(void) { atexit(dy_at_exit); }
+#elif defined(DY_BARE)
+static void dy_begin(void) {}
+void dyno_tick(void) {
+    static double since = -1;
+    dy_ticks = true;
+    if (dy_finished || !(dy_ended || dy_motors_on()) || !dy_due) {
+        dy_due = true;
+        since = -1;
+        return;
+    }
+    // the look that the last tick asked for is still open
+    double t = dyno_now();
+    if (since < 0) since = t;
+    if (t - since <= 0.08) return;
+    dy_shut_down(true);
+    dy_say(dy_stuck_text);
+    dyno_halt();
+    for (;;) {}
+}
 #else
 #ifdef DY_LIB
 static struct sigaction dy_before[65]; // what the program around the library did with each signal
@@ -319,8 +381,33 @@ static void dy_begin(void) {
 #else
 static void dy_begin(void) {}
 static void dy_shut_down(bool crash) { (void)crash; }
+#ifdef DY_BARE
+void dyno_tick(void) {}
+#endif
 #endif
 
+#ifdef DY_BARE
+static DY_COLD void dy_stop(void) {
+    dy_shut_down(true);
+    dyno_halt();
+    for (;;) {}
+}
+
+// A serial port is slow, so the motors are off before the message goes out.
+static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
+    dy_shut_down(true);
+    dy_say("panic at ");
+    dy_say(loc);
+    dy_say(": ");
+    dy_put(s.p, s.len);
+    dy_say("\n");
+    dy_stop();
+}
+
+static DY_COLD void dy_panic(const char *loc, const char *msg) {
+    dy_panic_str(loc, DY_LIT(msg, (int64_t)strlen(msg)));
+}
+#else
 static DY_COLD void dy_stop(void) {
     if (dy_catch) longjmp(*dy_catch, 1);
     dy_shut_down(true);
@@ -341,11 +428,14 @@ static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
     fprintf(stderr, "%s%s: %.*s\n", dy_testing ? "  " : "panic at ", loc, (int)s.len, s.p);
     dy_stop();
 }
+#endif
 
 #ifdef DY_RECURSES
 // A function that calls itself first looks at how much of the stack is left, so
 // one that never stops ends with a message and not with a crash.
-#if defined(_WIN32)
+#if defined(DY_BARE)
+static char *dy_stack_low(void) { return NULL; } // the firmware knows, we don't yet
+#elif defined(_WIN32)
 static char *dy_stack_low(void) {
     MEMORY_BASIC_INFORMATION m;
     return VirtualQuery(__builtin_frame_address(0), &m, sizeof m) ? (char *)m.AllocationBase : NULL;
@@ -405,6 +495,13 @@ static __attribute__((noinline, cold)) void dy_deep(const char *loc, const char 
 
 // Inside `arena { }` memory comes from large chunks, and nothing is freed until
 // the block ends. The checker makes sure that no value crosses its border.
+#ifndef DY_CHUNK
+#ifdef DY_BARE
+#define DY_CHUNK 1024
+#else
+#define DY_CHUNK (1 << 20)
+#endif
+#endif
 typedef struct dy_chunk { struct dy_chunk *prev; int64_t size; } dy_chunk;
 typedef struct { dy_chunk *chunk; char *top; } dy_mark;
 DY_LOCAL dy_chunk *dy_chunks, *dy_spare;
@@ -416,7 +513,7 @@ static __attribute__((noinline)) void *dy_new_chunk(int64_t n) {
     if (c && c->size >= n) {
         dy_spare = NULL;
     } else {
-        int64_t size = dy_chunks ? dy_chunks->size * 2 : 1 << 20;
+        int64_t size = dy_chunks ? dy_chunks->size * 2 : DY_CHUNK;
         if (size > 64 << 20) size = 64 << 20;
         if (size < n) size = n;
         c = malloc(sizeof *c + (size_t)size);
@@ -514,8 +611,11 @@ static __attribute__((noinline)) dy_room dy_grow(void *p, int64_t cap, int64_t n
 }
 
 static DY_COLD void dy_bad_index(int64_t i, int64_t n, const char *loc) {
-    char b[96];
-    snprintf(b, sizeof b, "index %lld is outside a list of %lld", (long long)i, (long long)n);
+    char b[96] = "index ";
+    int k = 6 + dy_int_text(b + 6, i < 0 ? 0 - (uint64_t)i : (uint64_t)i, i < 0);
+    memcpy(b + k, " is outside a list of ", 22);
+    k += 22 + dy_int_text(b + k + 22, (uint64_t)n, false);
+    b[k] = 0;
     dy_panic(loc, b);
 }
 
@@ -692,20 +792,27 @@ static int dy_str_cmp(dy_str a, dy_str b) {
     return c ? c : (a.len > b.len) - (a.len < b.len);
 }
 
+#ifdef DY_BARE
+static void dy_print_str(dy_str s) {
+    dy_put(s.p, s.len);
+    dy_put("\n", 1);
+}
+#else
 static void dy_print_str(dy_str s) {
     flockfile(stdout); // lines from two threads must not mix
     if (s.len) fwrite(s.p, 1, (size_t)s.len, stdout);
     putchar('\n');
     funlockfile(stdout);
 }
+#endif
 
 static void dy_show_i(dy_str *b, int64_t v) {
-    char t[32];
-    dy_str_put(b, t, snprintf(t, sizeof t, "%lld", (long long)v));
+    char t[24];
+    dy_str_put(b, t, dy_int_text(t, v < 0 ? 0 - (uint64_t)v : (uint64_t)v, v < 0));
 }
 static void dy_show_u(dy_str *b, uint64_t v) {
-    char t[32];
-    dy_str_put(b, t, snprintf(t, sizeof t, "%llu", (unsigned long long)v));
+    char t[24];
+    dy_str_put(b, t, dy_int_text(t, v, false));
 }
 static void dy_show_bool(dy_str *b, bool v) { dy_str_put(b, v ? "true" : "false", v ? 4 : 5); }
 
@@ -773,7 +880,9 @@ static void dy_wait(double d) {
         dy_virtual_now += d;
         return;
     }
+#ifndef DY_BARE
     fflush(stdout);
+#endif
 #ifdef DY_HOST_CLOCK
     dyno_sleep(d);
 #else
@@ -933,8 +1042,40 @@ static void dy_parallel(dy_body f, void *c, int64_t n) {
 }
 #endif
 
+#ifdef DY_IN_TURN
+// one thread: the pieces of a parallel loop run one after the other
+typedef void (*dy_body)(void *, int64_t, int64_t);
+static void dy_parallel(dy_body f, void *c, int64_t n) {
+    if (n > 0) f(c, 0, n);
+}
+#endif
+
 // ---- tests ----
 
+// `program_ends()` and `program_crashes()` in a test
+#ifdef DY_MOTORS
+#define dy_program_over(crash) dy_shut_down(crash)
+#else
+#define dy_program_over(crash) ((void)0)
+#endif
+
+#ifdef DY_BARE
+static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a, dy_str *b) {
+    dy_shut_down(true);
+    dy_say("panic at ");
+    dy_say(loc);
+    dy_say(": assert ");
+    dy_say(text);
+    if (a) {
+        dy_say("\n    left:  ");
+        dy_put(a->p, a->len);
+        dy_say("\n    right: ");
+        dy_put(b->p, b->len);
+    }
+    dy_say("\n");
+    dy_stop();
+}
+#else
 static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a, dy_str *b) {
     if (!DY_FIRST()) dy_stop();
     fflush(stdout);
@@ -962,13 +1103,6 @@ static void dy_rule_untried(bool *any, const char *where, const char *rule) {
     printf("  %s  %s\n", where, rule);
 }
 #endif
-// `program_ends()` and `program_crashes()` in a test
-#ifdef DY_MOTORS
-#define dy_program_over(crash) dy_shut_down(crash)
-#else
-#define dy_program_over(crash) ((void)0)
-#endif
-
 static int dy_run_tests(const dy_test *t, int n) {
     static volatile int failed;
     static volatile int i;
@@ -1020,6 +1154,7 @@ static int dy_finish(void) {
     }
     return 0;
 }
+#endif
 
 // ---- a library ----
 
@@ -1060,7 +1195,9 @@ void dyno_stop(void) {
     if (!dy_started) return;
     dy_enter("dyno_stop");
     dy_shut_down(false);
+#ifndef DY_BARE
     fflush(stdout);
+#endif
 }
 
 // What is above the library failed and may take long over saying so. From any
@@ -1068,6 +1205,8 @@ void dyno_stop(void) {
 void dyno_failed(void) {
     if (!dy_started || !DY_SAME(dy_caller, DY_CALLER())) return;
     dy_shut_down(true);
+#ifndef DY_BARE
     fflush(stdout);
+#endif
 }
 #endif

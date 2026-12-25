@@ -168,7 +168,7 @@ fn c_name(i: usize, f: &FnInst) -> String {
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>) -> (String, String, String, String) {
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, mcu: bool) -> (String, String, String, String) {
     let mut g = Gen {
         ck,
         src,
@@ -279,6 +279,18 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             let name = format!("{}_{}", c_word(lib.unwrap()), f.name);
             write!(end, "{line} DY_SYMBOL({name});\n{line} {{\ndy_enter({});\n{body}}}\n", c_text(&name)).unwrap();
         }
+        // on a microcontroller the firmware starts the program
+        if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| mcu && f.name == "main" && !f.test) {
+            let name = format!("{}_main", c_word(lib.unwrap()));
+            write!(end, "void e_main(void) DY_SYMBOL({name});\nvoid e_main(void) {{\ndy_enter({});\n", c_text(&name)).unwrap();
+            if let Some((_, e)) = f.ret.as_result() {
+                let show = g.show(e, "&b", "r.u.v1.a0", false);
+                write!(end, "{} r = f{i}_main();\nif (r.tag == 1) {{\ndy_str b = {{0}};\n{show}\ndy_shut_down(true);\ndy_say(\"error: \");\ndy_put(b.p, b.len);\ndy_say(\"\\n\");\ndy_stop();\n}}\n", g.cty(&f.ret)).unwrap();
+            } else {
+                writeln!(end, "f{i}_main();").unwrap();
+            }
+            end.push_str("dy_shut_down(false);\n}\n");
+        }
     } else if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| f.name == "main" && !f.test) {
         if let Some((_, e)) = f.ret.as_result() {
             let show = g.show(e, "&b", "r.u.v1.a0", false);
@@ -381,7 +393,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let (mut header, mut python) = (String::new(), String::new());
     if let Some(name) = lib {
         settings.push_str("#define DY_LIB\n");
-        header = g.header(name, !motors.is_empty());
+        header = g.header(name, !motors.is_empty(), mcu);
         python = g.python(name, !motors.is_empty());
     }
     (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python)
@@ -1116,13 +1128,15 @@ impl Gen<'_> {
     }
 
     /// The header of a library: what C can call, and what it has to bring.
-    fn header(&mut self, lib: &str, motors: bool) -> String {
+    fn header(&mut self, lib: &str, motors: bool, mcu: bool) -> String {
         let insts = std::mem::take(&mut self.ck.insts);
         let guard = c_word(lib).to_ascii_uppercase();
         let file = &self.src.files[0];
         let from = std::path::Path::new(&file.0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
         let mut h = format!("// Made by `dyno lib {from}`. Change {from}, not this file.\n//\n// Call the library from one thread.");
-        if motors {
+        if mcu {
+            h = format!("// Made by `dyno mcu {from}`. Change {from}, not this file.\n//\n// Build {lib}.c with your firmware. It needs no operating system: only the\n// functions below, and `malloc`, `snprintf` and `strtod` from the C library.");
+        } else if motors {
             h.push_str(" While a motor is on, call it at least every\n// 50 ms: `dyno_look()` if there is nothing else to ask. The rules of the motors\n// are looked at with every call. If no call comes for a tenth of a second, or the\n// process crashes or ends, every motor gets its `off` value. A process that\n// stopped calling is ended.");
         }
         write!(h, "\n#ifndef DYNO_{guard}_H\n#define DYNO_{guard}_H\n#include <stdbool.h>\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n").unwrap();
@@ -1134,7 +1148,16 @@ impl Gen<'_> {
             }
             writeln!(h, "// {sig}\n{};", self.export(i, f, &c_word(lib)).0).unwrap();
         }
+        if mcu {
+            if insts.iter().any(|f| f.name == "main" && !f.test) {
+                write!(h, "\n// Runs `main`. When it comes back, every motor has its `off` value.\nvoid {}_main(void);\n", c_word(lib)).unwrap();
+            }
+            h.push_str("\n// Call this from a timer interrupt, every millisecond or so. It says when the\n// rules of the motors are due. If a motor is on and the program doesn't come\n// round to them for a tenth of a second, it gives every motor its `off` value\n// from inside the interrupt and calls `dyno_halt`.\nvoid dyno_tick(void);\n");
+        }
         h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid dyno_failed(void);\n");
+        if mcu {
+            h.push_str("\n// The program calls these four. Write them in your firmware.\n// Seconds since the chip started. It never goes back, and `dyno_tick` asks it too.\ndouble dyno_now(void);\n// Waits that long.\nvoid dyno_sleep(double seconds);\n// Where `print` and messages go, such as a serial port.\nvoid dyno_write(const char *text, int n);\n// The program failed and the motors are off. This must not come back.\nvoid dyno_halt(void);\n");
+        }
         // every motor, sensor and other function that the program takes from C
         let mut theirs = String::new();
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Plain | Role::Motor(..) | Role::Sensor(_))) {
@@ -1158,7 +1181,7 @@ impl Gen<'_> {
             writeln!(theirs, "{ret} {name}({});", if ps.is_empty() { "void".into() } else { ps.join(", ") }).unwrap();
         }
         if !theirs.is_empty() {
-            write!(h, "\n// The library calls these. Write them in your program.\n{theirs}").unwrap();
+            write!(h, "\n// {} calls these. Write them in your {}.\n{theirs}", if mcu { "The program" } else { "The library" }, if mcu { "firmware" } else { "program" }).unwrap();
         }
         h.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif\n");
         self.ck.insts = insts;
