@@ -7,7 +7,9 @@
 //!
 //! The other endings are `--- error CODE text`, `--- panic text`, `--- exit
 //! text`, `--- tests` and `--- fails text`. Programs run twice: with the
-//! sanitizers and a leak check, and as an optimised build.
+//! sanitizers and a leak check, and as an optimised build. Those that print or
+//! fail run a third time as the code for a microcontroller, with tests/mcu/desk.c
+//! as the firmware.
 //!
 //! All programs are linked into one file per build, because macOS scans every
 //! new program the first time it starts.
@@ -24,11 +26,41 @@ struct Case {
     want: String,
 }
 
-const BUILDS: [(&str, &[&str]); 2] = [("checked", &["-O1", "-g"]), ("release", &["-O2"])];
+const BUILDS: [(&str, &[&str]); 3] = [("checked", &["-O1", "-g"]), ("release", &["-O2"]), ("bare", &["-O1", "-g"])];
 
 /// The C compiler for Windows has no sanitizers.
 fn sanitizers(name: &str) -> &'static [&'static str] {
-    if name == "checked" && !windows() { &["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"] } else { &[] }
+    if name != "release" && !windows() { &["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"] } else { &[] }
+}
+
+/// What a microcontroller can't do yet, or does in another way: it doesn't know
+/// where its stack ends, a process can't end there, and a motor function that
+/// gets stuck inside the interrupt stays there.
+const NOT_BARE: [&str; 3] = ["called itself too deeply", "C code that ends the program", "a stuck one goes last"];
+
+/// The firmware for the tests is written for Unix.
+fn bare(c: &Case) -> bool {
+    !windows() && matches!(split(&c.kind).0, "out" | "panic" | "exit") && !NOT_BARE.iter().any(|n| c.name.contains(n) || c.kind.contains(n))
+}
+
+/// Runs a program that may never end, and gives it a minute.
+fn run_for_a_minute(c: &mut Command, dir: &Path, id: &str) -> (i32, String, String) {
+    let file = |end: &str| dir.join(format!("{id}.{end}"));
+    let mut child = c.stdout(std::fs::File::create(file("out")).unwrap()).stderr(std::fs::File::create(file("err")).unwrap()).spawn().unwrap();
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().unwrap() {
+            Some(s) => break s.code().unwrap_or(-1),
+            None if start.elapsed().as_secs() >= 60 => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break -2;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    };
+    let s = |end: &str| String::from_utf8_lossy(&std::fs::read(file(end)).unwrap()).trim_end().to_string();
+    (status, s("out"), s("err"))
 }
 
 /// `CC=x86_64-w64-mingw32-gcc RUN=wine64 cargo test` tests Windows from Linux.
@@ -87,10 +119,16 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         return Err(format!("wanted error {code} `{text}`, got exit {s}\n{e}"));
     }
     for (name, flags) in BUILDS {
+        if name == "bare" && !bare(c) {
+            continue;
+        }
         let mut d = dyno();
         d.arg("emit").arg(&file);
         if name == "release" {
             d.arg("--release");
+        }
+        if name == "bare" {
+            d.arg("--mcu");
         }
         if matches!(kind, "tests" | "fails") {
             d.arg("--tests");
@@ -104,6 +142,10 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         let mut c = Command::new(cc());
         c.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).args(flags).args(sanitizers(name));
         c.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
+        if name == "bare" {
+            // every program has these, and they all go into one file
+            c.args(["look", "stop", "failed", "tick"].map(|f| format!("-Ddyno_{f}={f}{i}")));
+        }
         let (s, _, e) = run(&mut c);
         if s != 0 {
             return Err(format!("{name}: the C code is wrong\n{e}"));
@@ -113,25 +155,44 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
 }
 
 fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
-    let mut c = String::from("#include <stdlib.h>\n");
-    for i in ids {
-        c += &format!("int case{i}(void);\n");
+    let mut c = String::from("#include <stdio.h>\n#include <stdlib.h>\n");
+    let mut more = vec![];
+    if name == "bare" {
+        // the second value says whether the firmware has the timer interrupt
+        c += "void desk_start(void (*tick)(void));\n";
+        for i in ids {
+            c += &format!("void case{i}_main(void);\nvoid tick{i}(void);\n");
+        }
+        c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
+        for i in ids {
+            c += &format!("    case {i}: desk_start(atoi(a[2]) ? tick{i} : NULL); case{i}_main(); break;\n");
+        }
+        c += "    default: return 98;\n    }\n    fflush(stdout);\n    return 0;\n}\n";
+        more.push(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcu/desk.c"));
+    } else {
+        for i in ids {
+            c += &format!("int case{i}(void);\n");
+        }
+        c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
+        for i in ids {
+            c += &format!("    case {i}: return case{i}();\n");
+        }
+        c += "    }\n    return 98;\n}\n";
     }
-    c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
-    for i in ids {
-        c += &format!("    case {i}: return case{i}();\n");
-    }
-    c += "    }\n    return 98;\n}\n";
     let src = dir.join(format!("{name}.c"));
     std::fs::write(&src, c).unwrap();
     let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
-    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(objects).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
+    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(more).args(objects).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
     assert!(s == 0, "linking failed\n{e}");
 }
 
 fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
     let (kind, arg) = split(&c.kind);
-    for (name, _) in BUILDS {
+    for (name, tick) in [("checked", ""), ("release", ""), ("bare", "1"), ("bare", "0")] {
+        // without the interrupt nothing notices a program that is stuck
+        if name == "bare" && (!bare(c) || (tick == "0" && arg.contains("stopped: a motor was on"))) {
+            continue;
+        }
         // DYNO_LEAKS counts what is left at a normal end. The sanitizer on Linux
         // would also count after a panic, where nothing is freed on purpose.
         let exe = dir.join(name).with_extension(if windows() { "exe" } else { "" });
@@ -140,8 +201,13 @@ fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
             p.arg(&exe);
         }
         p.arg(i.to_string()).env("DYNO_LEAKS", "1").env("ASAN_OPTIONS", "detect_leaks=0");
-        let (s, o, e) = run(&mut p);
+        if name == "bare" {
+            p.arg(tick);
+        }
+        let (s, o, e) = if name == "bare" { run_for_a_minute(&mut p, dir, &format!("{i}-{tick}")) } else { run(&mut p) };
+        // a microcontroller has one way out for text, and one way to end badly
         let good = match kind {
+            "panic" | "exit" if name == "bare" => s == 101 && o.contains(arg) && o.starts_with(&c.want),
             "out" => s == 0 && o == c.want,
             "tests" => s == 0 && (c.want.is_empty() || o.replace(&format!("case{i}.dy"), "case.dy") == c.want),
             "fails" | "exit" => s == 1 && e.contains(arg),
@@ -185,7 +251,12 @@ fn cases() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut results = each(all.len(), |i| build(&all[i], i, &dir));
     let ids: Vec<usize> = (0..all.len()).filter(|&i| matches!(results[i], Ok(true))).collect();
-    each(BUILDS.len(), |b| link(&dir, BUILDS[b].0, BUILDS[b].1, &ids));
+    let on_chip: Vec<usize> = ids.iter().copied().filter(|&i| bare(&all[i])).collect();
+    each(BUILDS.len(), |b| match BUILDS[b].0 {
+        "bare" if on_chip.is_empty() => {}
+        "bare" => link(&dir, "bare", BUILDS[b].1, &on_chip),
+        name => link(&dir, name, BUILDS[b].1, &ids),
+    });
     for (k, r) in each(ids.len(), |k| start(&all[ids[k]], ids[k], &dir)).into_iter().enumerate() {
         results[ids[k]] = r.map(|_| true);
     }
