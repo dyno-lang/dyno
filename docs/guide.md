@@ -666,7 +666,9 @@ fn main() {
 A `match` has to handle every case, `_ => ...` takes the rest. Lists also have
 `pop`, `clear`, `swap`, `reserve` and `copy`. `[int; 5]` has a fixed length and
 `[0; n]` repeats a value. `map`, `filter` and the other helpers that take a
-function are under Functions.
+function are under Functions. `sum` and `dot` on floats add in eight rows side
+by side, which is faster. The last digit can differ from a loop that adds one
+by one, and is the same on every machine.
 
 An array with a fixed length stands in the function that has it, so it can take
 1 MB. More than that is for a list. A value can hold lists of its own type, as a
