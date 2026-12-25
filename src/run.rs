@@ -332,6 +332,8 @@ pub fn able(ck: &Checker, tests: bool) -> Result<(), String> {
             }
             if let E::Prim("recorded", _) = e.kind {
                 why = Some("a test plays a recording".to_string());
+            } else if let (E::Prim("serial_open", _), false) = (&e.kind, tests || f.test) {
+                why = Some("`serial_open` needs the serial ports of the system, and only a built program reaches them".to_string());
             } else if let (E::Prim(p, _), true) = (&e.kind, OTHER_LIBM && matches!(e.kind, E::Prim(p, _) if FROM_LIBM.contains(&p))) {
                 why = Some(format!("`{p}` comes from the C library, and this `dyno` has another one than a built program"));
             } else if let (E::Prim(p, _), false) = (&e.kind, known(e)) {

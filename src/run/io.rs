@@ -10,7 +10,7 @@ pub use net::Handle;
 /// The built-in functions that `io_prim` knows.
 pub(super) const PRIMS: &[&str] = &[
     "to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file", "udp_open", "tcp_listen", "tcp_connect", "udp_send",
-    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to",
+    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to", "serial_open", "serial_clear",
 ];
 
 /// In a test there is no disk: a file is what the test said it holds, and

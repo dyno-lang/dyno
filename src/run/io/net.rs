@@ -10,7 +10,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
-pub(in super::super) const PRIMS: &[&str] = &["udp_open", "tcp_listen", "tcp_connect", "udp_send", "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to"];
+pub(in super::super) const PRIMS: &[&str] = &["udp_open", "tcp_listen", "tcp_connect", "udp_send", "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to", "serial_open", "serial_clear"];
 
 /// What a handle of the program stands for. It closes when the last value
 /// that holds it is let go of, or at `close()`.
@@ -25,7 +25,8 @@ enum Port {
     Listener(TcpListener),
     /// In a test: the packets that stand-ins answered with.
     TestUdp(VecDeque<(Vec<u8>, Vec<u8>)>),
-    /// In a test: which stand-in answers, and what it answered so far.
+    /// In a test: which stand-in answers, and what it answered so far. A
+    /// serial port is one of these too, as only a test has one here.
     TestTcp(usize, VecDeque<u8>),
     TestListener,
 }
@@ -279,6 +280,25 @@ impl<'a> Run<'a> {
                     Ok((got, s)) => fine(V::R(held(vec![V::I(got), handle(s)]))),
                     Err(w) => fail(error(if p == "udp_open" { "can't open port " } else { "can't listen on port " }, port.to_string().as_bytes(), w)),
                 }
+            }
+            "serial_open" => {
+                let path = self.bytes_of(fr, &args[0])?;
+                let V::I(speed) = self.eval(fr, &args[1])? else { unreachable!() };
+                if !self.ck.serial_speed(speed as i128) {
+                    return Ok(fail(error("can't open ", &path, "no such speed")));
+                }
+                // `able` lets a program through only when a test opens the port
+                match self.stand(b's', &path) {
+                    Some(i) => fine(V::R(held(vec![handle(Port::TestTcp(i, VecDeque::new()))]))),
+                    None => return Err(self.no_stand(e.span, "serial", &path)),
+                }
+            }
+            "serial_clear" => {
+                let h = self.port(fr, &args[0])?;
+                if let Port::TestTcp(_, q) = &mut *h.0.borrow_mut() {
+                    q.clear();
+                }
+                V::Unit
             }
             "tcp_connect" => {
                 let addr = self.bytes_of(fr, &args[0])?;
