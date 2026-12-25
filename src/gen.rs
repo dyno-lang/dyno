@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 mod ros2;
+mod sim;
 pub use ros2::Node;
 
 #[derive(Clone)]
@@ -226,12 +227,13 @@ fn c_name(i: usize, f: &FnInst) -> String {
 
 /// Gives the settings that go above the runtime, and the program itself.
 /// What a library is for: C code that calls it, the firmware of a
-/// microcontroller, or a ROS 2 node.
+/// microcontroller, a ROS 2 node, or Python with a simulator behind it.
 #[derive(Clone, Copy, PartialEq)]
 pub enum For {
     C,
     Mcu,
     Ros2,
+    Sim,
 }
 
 /// A program that writes its run down, or one that gets a run back.
@@ -413,6 +415,8 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             .map(|(i, f)| format!("    {{{}, f{i}_test}},\n", c_text(&f.name)))
             .collect();
         write!(end, "static const dy_test tests[] = {{\n{}    {{0}}\n}};\nint main(void) {{ return dy_run_tests(tests, {}); }}\n", t.concat(), t.len()).unwrap();
+    } else if use_ == For::Sim {
+        end.push_str(&g.sim(&insts, lib.unwrap_or_default()));
     } else if lib.is_some() {
         for (i, f) in insts.iter().enumerate().filter(|(_, f)| f.role == Role::Export) {
             let (line, body) = g.export(i, f, "");
@@ -511,7 +515,8 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         }
     }
     if g.loops > 0 {
-        settings.push_str("#define DY_PARALLEL\n");
+        // against a simulator the turns come one after the other, so a run is the same twice
+        settings.push_str(if use_ == For::Sim { "#define DY_IN_TURN\n" } else { "#define DY_PARALLEL\n" });
     }
     if deep || g.deep_values {
         settings.push_str("#define DY_RECURSES\n");
@@ -563,7 +568,10 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             writeln!(settings, "#define DY_API(name) {}_dyno_##name", c_word(name)).unwrap();
         }
         header = g.header(name, !motors.is_empty(), use_);
-        python = g.python(name, !motors.is_empty());
+        python = g.python(name, !motors.is_empty(), use_ == For::Sim);
+        if use_ == For::Sim {
+            settings.push_str(sim::SETTINGS);
+        }
         if use_ == For::Ros2 {
             node = Some(g.ros2(name));
         }
@@ -1568,7 +1576,7 @@ impl Gen<'_> {
     /// A Python module that loads the shared library and gives every exported
     /// function the types it has in C. Without them Python would pass a `double`
     /// as a whole number.
-    fn python(&mut self, lib: &str, motors: bool) -> String {
+    fn python(&mut self, lib: &str, motors: bool, sim: bool) -> String {
         let insts = std::mem::take(&mut self.ck.insts);
         let word = c_word(lib);
         let from = std::path::Path::new(&self.src.files[0].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
@@ -1577,11 +1585,14 @@ impl Gen<'_> {
             p.push_str(" While a motor is on, call\nat least every 50 ms: `dyno_look()` if there is nothing else to ask. If no call\ncomes for a tenth of a second, or Python crashes or ends, every motor gets its\n`off` value. A program that stopped calling is ended. After an error that\nnothing catches the motors are off before Python reports it.");
         }
         write!(p, "\n\"\"\"\nimport atexit as _atexit\nimport ctypes as _c\nimport os as _os\nimport sys as _sys\n\n_file = {{\"darwin\": \"lib{lib}.dylib\", \"win32\": \"{lib}.dll\"}}.get(_sys.platform, \"lib{lib}.so\")\n_lib = _c.CDLL(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _file))\n\n\ndef _c_function(name, result, *values):\n    f = getattr(_lib, name)\n    f.restype = result\n    f.argtypes = list(values)\n    return f\n").unwrap();
+        if sim {
+            p = self.sim_python(lib, &insts);
+        }
         if insts.iter().any(|f| f.role == Role::Export && f.params.iter().any(|(v, _)| three(&f.vars[*v].ty))) {
             p.push_str("\n\ndef _three(v):\n    \"\"\"A point or a vector: x, y and z.\"\"\"\n    x, y, z = v\n    return (_c.c_double * 3)(x, y, z)\n");
         }
-        let safe = |n: &str| if PY_WORDS.contains(&n) || n.starts_with("dyno_") { format!("{n}_") } else { n.to_string() };
-        for f in insts.iter().filter(|f| f.role == Role::Export) {
+        let safe = |n: &str| if PY_WORDS.contains(&n) || n.starts_with("dyno_") || (sim && sim::WORDS.contains(&n)) { format!("{n}_") } else { n.to_string() };
+        for f in insts.iter().filter(|f| f.role == Role::Export && !(sim && f.name == "main")) {
             let ctype = |g: &mut Gen, t: &Ty| format!("_c.c_{}", g.cty(t).trim_end_matches("_t"));
             let (mut names, mut types, mut given) = (vec![], vec![], vec![]);
             for (v, _) in &f.params {
@@ -1627,6 +1638,11 @@ impl Gen<'_> {
             };
             let types: String = types.iter().map(|t| format!(", {t}")).collect();
             write!(p, "\n\n_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
+        }
+        if sim {
+            p.push_str(&sim::python_end(&c_word(lib), insts.iter().any(|f| f.name == "main" && !f.test)));
+            self.ck.insts = insts;
+            return p;
         }
         if motors {
             // Python can take longer than a tenth of a second to report an error or to

@@ -34,6 +34,8 @@ dyno 0.3.0
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno ros2 file.dy           write a ROS 2 package with the program as a node
+  dyno sim file.dy            build the program for a simulator: a Python module
+                              that takes its motors, sensors and clock from Python
   dyno fmt file.dy            put a file into the standard layout
   dyno lsp                    for an editor: mistakes as you type, types, declarations
   dyno guide                  print the whole language on one page
@@ -61,6 +63,7 @@ options
   --shared     let `lib` build a shared library, with the C files after the
                program in it
   --python     the same, and a Python module that calls it
+  --sim        let `emit` print the program as `sim` builds it
   --json       print mistakes as JSON, one per line
   --check      let `fmt` change nothing, and say which files it would change
 ";
@@ -222,7 +225,7 @@ fn start() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" | "--record" | "--built" | "--direct" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--sim" | "--shared" | "--python" | "--record" | "--built" | "--direct" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -243,7 +246,7 @@ fn start() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2", "replay"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
     // a replay has the recording where the C code would be, and needs none
@@ -260,6 +263,11 @@ fn start() {
     };
     if tape != gen::Tape::No && flags.contains("--host-clock") {
         fail("a recording has the time of the computer's own clock in it, so it can't be made or played with `--host-clock`");
+    }
+    // against a simulator the motors, the sensors and the clock come from Python
+    let sim = cmd == "sim" || (cmd == "emit" && flags.contains("--sim"));
+    if tape == gen::Tape::Record && sim {
+        fail("a recording has the time of the computer's own clock in it, and a program that is built for a simulator has the simulator's. `--record` goes with `run` and `build`");
     }
     if tape == gen::Tape::Record && !matches!(cmd.as_str(), "run" | "build") {
         fail("`--record` goes with `run` and `build`");
@@ -286,9 +294,9 @@ fn start() {
     }
     let mcu = cmd == "mcu" || (cmd == "emit" && flags.contains("--mcu"));
     let ros = cmd == "ros2";
-    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build" | "ros2" | "replay")) {
+    if ck.errors.is_empty() && (mcu || sim || matches!(cmd.as_str(), "run" | "build" | "ros2" | "replay")) {
         match program.funcs.iter().find(|f| f.name == "main") {
-            None if mcu || ros => {}
+            None if mcu || ros || sim => {}
             None => fail(&format!("{file} has no `fn main()`")),
             Some(f) if !f.params.is_empty() || !f.generics.is_empty() => {
                 ck.errors.push(*diag("D018", f.span, "`main` takes no values"));
@@ -313,16 +321,16 @@ fn start() {
     if cmd == "check" {
         return;
     }
-    let as_lib = mcu || ros || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
+    let as_lib = mcu || ros || sim || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
     // `-o out/arm` writes out/arm.h and out/libarm.a
     let lib_at = PathBuf::from(output.clone().unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned()));
     let lib_name = lib_at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     if as_lib {
         let mut exported = program.funcs.iter().filter(|f| f.role == ast::Role::Export).peekable();
         let main = program.funcs.iter().any(|f| f.name == "main");
-        if exported.peek().is_none() && !((mcu || ros) && main) {
-            if mcu || ros {
-                fail(&format!("{file} has no `fn main()` and exports nothing. The {} needs one of them to call", if mcu { "firmware" } else { "node" }));
+        if exported.peek().is_none() && !((mcu || ros || sim) && main) {
+            if mcu || ros || sim {
+                fail(&format!("{file} has no `fn main()` and exports nothing. {} needs one of them to call", if mcu { "The firmware" } else if ros { "The node" } else { "Python" }));
             }
             fail(&format!("{file} exports nothing. Write `export fn` before the functions that C may call"));
         }
@@ -339,9 +347,13 @@ fn start() {
         if let Some(f) = exported.iter().find(|f| taken[..3].contains(&f.name.as_str())) {
             fail(&format!("`{}` is a name that every library has. Give the function another one", f.name));
         }
+        // and one for a simulator has four more, for Python
+        if let Some(f) = exported.iter().find(|f| sim && ["dyno_give", "dyno_how", "dyno_said", "dyno_lost"].contains(&f.name.as_str())) {
+            fail(&format!("`{}` is a name that every library for a simulator has. Give the function another one", f.name));
+        }
     }
     // a shared library is complete, so the C code of the motors and sensors is in it
-    let shared = cmd == "lib" && (flags.contains("--shared") || flags.contains("--python"));
+    let shared = cmd == "sim" || (cmd == "lib" && (flags.contains("--shared") || flags.contains("--python")));
     if cmd == "lib" && !shared && !linked.is_empty() {
         fail("`dyno lib` takes the program alone. Its C code is linked where the library is used, or goes into the library with `--shared`");
     }
@@ -358,7 +370,7 @@ fn start() {
             fail(&format!("`{}` is an `extern fn`, and the node has no C code for it. Put the C file after the program: `dyno ros2 {file} hw.c`", f.name));
         }
     }
-    if matches!(cmd.as_str(), "lib" | "mcu") {
+    if matches!(cmd.as_str(), "lib" | "mcu" | "sim") {
         if let Some(dir) = lib_at.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(&format!("can't make the folder {}: {e}", dir.display())));
         }
@@ -396,7 +408,7 @@ fn start() {
         }
     }
     let release = flags.contains("--release");
-    let use_ = if mcu { gen::For::Mcu } else if ros { gen::For::Ros2 } else { gen::For::C };
+    let use_ = if mcu { gen::For::Mcu } else if ros { gen::For::Ros2 } else if sim { gen::For::Sim } else { gen::For::C };
     let gen::Made { tape: has, wrong, settings, body, header, python, node, .. } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_, tape);
     if let Some(r) = &recording {
         same_program(r, file, &has);
@@ -404,7 +416,7 @@ fn start() {
     if !wrong.is_empty() {
         fail(&wrong.join("\n"));
     }
-    let settings = format!("{settings}{}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" }, if mcu { "#define DY_BARE\n" } else { "" });
+    let settings = format!("{settings}{}{}", if flags.contains("--host-clock") || sim { "#define DY_HOST_CLOCK\n" } else { "" }, if mcu { "#define DY_BARE\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
         print!("{code}");
@@ -432,8 +444,8 @@ fn start() {
     // also when it is built somewhere else, with CC=x86_64-w64-mingw32-gcc
     let windows = cfg!(windows) || cc.contains("mingw");
     let exe = match (cmd.as_str(), output) {
-        ("lib", _) if windows => lib_at.with_file_name(format!("{lib_name}.dll")),
-        ("lib", _) => lib_at.with_file_name(format!("lib{lib_name}.{}", if cfg!(target_os = "macos") { "dylib" } else { "so" })),
+        ("lib" | "sim", _) if windows => lib_at.with_file_name(format!("{lib_name}.dll")),
+        ("lib" | "sim", _) => lib_at.with_file_name(format!("lib{lib_name}.{}", if cfg!(target_os = "macos") { "dylib" } else { "so" })),
         ("build", Some(o)) => PathBuf::from(o),
         ("build", None) => PathBuf::from(format!("{}{}", path.file_stem().unwrap().to_string_lossy(), if windows { ".exe" } else { "" })),
         _ => dir.join(if windows { "main.exe" } else { "main" }),
@@ -509,6 +521,11 @@ fn start() {
         }
         if cfg!(target_os = "linux") && !windows {
             k.arg("-Wl,--no-undefined"); // a missing motor should show here, not when the library is loaded
+            if sim {
+                // A sensor may have the name of a function that Python has loaded
+                // already, such as `time`. The program calls its own.
+                k.arg("-Wl,-Bsymbolic");
+            }
         }
     }
     k.arg(&c).args(linked).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
@@ -546,7 +563,7 @@ fn start() {
                 if !missing.is_empty() && said.contains("ndefined") {
                     let names: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
                     eprintln!("{} {} declared here, but no C code has {}", names.join(", "), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { "it" } else { "them" });
-                    let how = if shared { " --shared" } else { "" };
+                    let how = if shared && !sim { " --shared" } else { "" };
                     eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c{how}`. `dyno test` needs none, there `given` says what a sensor reads");
                     clean(3)
                 }
@@ -577,6 +594,10 @@ fn start() {
             let _ = std::fs::remove_file(&exe);
             clean(3)
         }
+    }
+    if sim {
+        write(format!("{lib_name}.py"), &python);
+        clean(0)
     }
     if shared {
         write(format!("{lib_name}.h"), &header);
