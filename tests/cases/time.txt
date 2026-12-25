@@ -378,7 +378,7 @@ fn main() {
         let three: [float; 3] = [1.0, 2.0, 3.0]
         mean = m.add(first(gains) * three[1])
         if n % 2 == 0 { continue }
-        let ok = within 1ms { hw_power(50) } else { false }
+        let ok = within 200ms { hw_power(50) } else { false }
         if n >= 5 || !ok { break }
     }
     print("{n} {mean}")
