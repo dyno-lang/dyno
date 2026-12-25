@@ -1949,7 +1949,7 @@ static void dy_sleep(double d) {
     dy_wait(d);
 }
 
-// ---- what is outside the program: numbers in a text, files, the network ----
+// ---- what is outside the program: numbers in a text, files, the network, serial ports ----
 
 // Is this UTF-8, as a `str` is? No bytes that stand for nothing, no long
 // forms of a short character, no halves of a pair.
@@ -2555,7 +2555,7 @@ static int dy_net_errno(void) { return errno; }
 // received. A handle of the program is the place in this row, counted from 1.
 typedef struct { char *from, *data; int64_t from_n, n; } dy_pack;
 typedef struct {
-    char kind;    // 0 when the place is free. u: udp, t: tcp, l: a listener
+    char kind;    // 0 when the place is free. u: udp, t: tcp, l: a listener, s: a serial port
     bool made_up; // there is no socket behind it
     bool broken;  // a part of something went out and the rest did not
     dy_sock s;
@@ -3029,7 +3029,137 @@ static const char *dy_tcp_connect_now(dy_str addr, double d, int64_t *id) {
     }
 }
 
+#if defined(DY_SERIAL) && !defined(_WIN32)
+// A serial port is a row of bytes in and out, like a connection, so it sends
+// and receives through the functions of one. Opening it and `clear` are its own.
+#include <sys/file.h>
+#include <sys/select.h>
+#include <termios.h>
+
+static bool dy_serial_rate(int64_t speed, speed_t *rate) {
+#ifdef __linux__
+    static const struct { int64_t speed; speed_t rate; } all[] = {
+        {300, B300}, {600, B600}, {1200, B1200}, {2400, B2400}, {4800, B4800}, {9600, B9600}, {19200, B19200}, {38400, B38400},
+        {57600, B57600}, {115200, B115200}, {230400, B230400}, {460800, B460800}, {500000, B500000}, {576000, B576000},
+        {921600, B921600}, {1000000, B1000000}, {1152000, B1152000}, {1500000, B1500000}, {2000000, B2000000},
+        {2500000, B2500000}, {3000000, B3000000}, {3500000, B3500000}, {4000000, B4000000},
+    };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (all[i].speed == speed) {
+            *rate = all[i].rate;
+            return true;
+        }
+    }
+    return false;
+#else
+    *rate = (speed_t)speed; // the number is its own name there, and the driver says if it has it
+    return true;
+#endif
+}
+
+// 8 bits, no parity, one stop bit, no flow control, and every byte as it is.
+static const char *dy_serial_open_now(dy_str path, int64_t speed, int64_t *id) {
+    speed_t rate;
+    if (!dy_serial_rate(speed, &rate)) return "no such speed";
+    if (path.len == 0 || memchr(path.p, 0, (size_t)path.len)) return "no such port";
+    char *name = dy_io_room(NULL, (size_t)path.len + 1);
+    memcpy(name, path.p, (size_t)path.len);
+    name[path.len] = 0;
+    int fd = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    int e = errno;
+    free(name);
+    if (fd < 0) return e == ENOENT || e == ENOTDIR || e == ENXIO || e == ENODEV ? "no such port" : e == EACCES || e == EPERM ? "not allowed" : e == EBUSY ? "in use" : "failed";
+    struct termios t;
+    const char *why = NULL;
+    if (!isatty(fd) || tcgetattr(fd, &t) != 0) {
+        why = "not a serial port";
+    } else if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        why = "in use"; // by another program that asked for it this way
+    } else {
+        t.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | INPCK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
+        t.c_oflag &= ~(tcflag_t)OPOST;
+        t.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK | ECHONL | ICANON | ISIG | IEXTEN);
+        t.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB);
+#ifdef CRTSCTS
+        t.c_cflag &= ~(tcflag_t)CRTSCTS;
+#endif
+        t.c_cflag |= CS8 | CREAD | CLOCAL;
+        t.c_cc[VMIN] = 1; // with nothing there a read says so, and gives no empty answer
+        t.c_cc[VTIME] = 0;
+        cfsetispeed(&t, rate);
+        cfsetospeed(&t, rate);
+        if (tcsetattr(fd, TCSANOW, &t) != 0) why = errno == EINVAL ? "no such speed" : "failed";
+    }
+    if (why) {
+        close(fd);
+        return why;
+    }
+    *id = dy_port_new('s', fd, false);
+    return NULL;
+}
+
+// Hands the bytes to the system, which sends them at the speed of the port.
+static const char *dy_serial_send_now(dy_port *port, const char *p, int64_t n) {
+    int64_t done = 0;
+    while (done < n) {
+        long k = (long)write(port->s, p + done, (size_t)(n - done));
+        if (k > 0) done += k;
+        else if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return "the port is full";
+        else if (k == 0 || errno != EINTR) return "the port is gone";
+    }
+    return NULL;
+}
+
+// `select`, as `poll` is not there for every device on macOS.
+static void dy_serial_ready(int fd, double nap) {
+    if (nap > 3600) nap = 3600;
+    if (fd >= FD_SETSIZE) {
+        dy_nap(nap < 0.001 ? nap : 0.001);
+        return;
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval tv = {(time_t)nap, (suseconds_t)((nap - (double)(long)nap) * 1e6)};
+    select(fd + 1, &set, NULL, NULL, &tv);
+}
+
+static const char *dy_serial_receive_now(int64_t id, int64_t max, double d, dy_str *out) {
+    double end = dy_now() + d;
+    if (max > 65536) max = 65536;
+    for (;;) {
+        bool last;
+        double nap = dy_net_round(end, &last);
+        dy_port *port = dy_port_at(id);
+        if (!port) return "closed";
+        if (max < 1) return NULL;
+        dy_serial_ready(port->s, nap);
+        char *b = dy_alloc(max, 1);
+        long k = (long)read(port->s, b, (size_t)max);
+        if (k > 0) {
+            *out = (dy_str){b, k, max};
+            return NULL;
+        }
+        int e = errno;
+        dy_free(b);
+        if (k == 0 || (e != EAGAIN && e != EWOULDBLOCK && e != EINTR)) return "the port is gone";
+        if (last) return NULL;
+    }
+}
+
+// What has come and was not received yet is dropped.
+static void dy_serial_clear_now(dy_port *port) {
+    char b[4096];
+    tcflush(port->s, TCIFLUSH);
+    for (int i = 0; i < 256 && read(port->s, b, sizeof b) > 0; i++) {}
+}
+#define DY_SERIAL_NOW
+#endif
+
 static const char *dy_tcp_send_now(dy_port *port, const char *p, int64_t n) {
+#ifdef DY_SERIAL_NOW
+    if (port->kind == 's') return dy_serial_send_now(port, p, n);
+#endif
     if (port->broken) return "closed";
     int64_t done = 0;
     while (done < n) {
@@ -3055,6 +3185,9 @@ static const char *dy_tcp_send_now(dy_port *port, const char *p, int64_t n) {
 }
 
 static const char *dy_tcp_receive_now(int64_t id, int64_t max, double d, dy_str *out) {
+#ifdef DY_SERIAL_NOW
+    if (dy_port_at(id) && dy_port_at(id)->kind == 's') return dy_serial_receive_now(id, max, d, out);
+#endif
     double end = dy_now() + d;
     if (max > 65536) max = 65536;
     for (;;) {
@@ -3316,6 +3449,67 @@ static bool dy_tcp_accept(int64_t id, double d, int64_t *conn) {
 #endif
     return !none;
 }
+
+#ifdef DY_SERIAL
+#if defined(_WIN32) && defined(DY_SERIAL_REAL) && !defined(DY_REPLAY)
+#error "a program that opens a serial port doesn't build for Windows yet"
+#endif
+// The speeds that a port can be asked for, on every system and in a test.
+static bool dy_serial_speed(int64_t v) {
+    static const int32_t all[] = {300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (all[i] == v) return true;
+    }
+    return false;
+}
+
+// True for an error. In a test the stand-in of the path is the port.
+static bool dy_serial_open(dy_str path, int64_t speed, const char *loc, int64_t *id, dy_str *err) {
+    const char *why = dy_serial_speed(speed) ? NULL : "no such speed";
+    char b[24];
+    dy_str back = {0}, at = dy_net_number(b, speed);
+    if (dy_testing) {
+        if (why) {
+            dy_net_error(err, "can't open ", path.p, path.len, why);
+            return true;
+        }
+        int i = dy_stand_at('s', path.p, path.len);
+        if (i < 0) dy_net_no_stand(loc, "serial", path);
+        *id = dy_port_new('s', DY_NO_SOCK, true);
+        dy_port_at(*id)->stand = i;
+        return false;
+    }
+#ifdef DY_SERIAL_NOW
+    if (!why) why = dy_serial_open_now(path, speed, id);
+#elif !defined(DY_REPLAY)
+    if (!why) why = "no serial ports on this system yet";
+#endif
+#ifndef DY_REPLAY
+    if (why) dy_net_error(&back, "can't open ", path.p, path.len, why);
+#endif
+    if (dy_net_step("serial_open", path, at.p, at.len, why != NULL, &back)) {
+        *err = back;
+        return true;
+    }
+#ifdef DY_REPLAY
+    *id = dy_port_new('s', DY_NO_SOCK, true);
+#endif
+    return false;
+}
+
+static void dy_serial_clear(int64_t id) {
+    dy_port *port = dy_port_at(id);
+    if (dy_testing) {
+        if (port) port->wait_at = port->wait_n;
+        return;
+    }
+#ifdef DY_SERIAL_NOW
+    if (port) dy_serial_clear_now(port);
+#endif
+    (void)port;
+    dy_net_step("clear", (dy_str){0}, NULL, 0, false, NULL);
+}
+#endif
 #endif
 #endif
 
