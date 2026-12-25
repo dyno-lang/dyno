@@ -99,8 +99,7 @@ the same computer. Of its 24,001 turns two came more than 5 ms late, the worst
 ## The ROS 2 node
 
 It needs the two message packages of the robot's own nodes, so it builds on
-the robot. Build `dyno` from this repository for it and not from the v0.1.0
-download: see Ctrl+C below.
+the robot, and it needs `dyno` v0.1.1 or later: see Ctrl+C below.
 
 ```sh
 cd examples/pincer1/ros2
@@ -131,7 +130,7 @@ showed that a container had not:
   again.
 - Ctrl+C with the library of v0.1.0 stopped the servo and then left the
   process hanging: the signal came to the thread that spins, and the library
-  kept that thread. That is fixed since. With the fix the node ended each
+  kept that thread. That is fixed in v0.1.1. With the fix the node ended each
   time, in four runs.
 - Each thread was made to hang with the motor on. When the library's thread
   hung, the library stopped the servo and ended the process. When the thread
