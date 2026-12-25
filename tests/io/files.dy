@@ -1,0 +1,55 @@
+// What the file functions do with real files. tests/io.rs runs this in an
+// empty folder, built and directly, and looks at the files afterwards.
+
+fn show(what: str, r: str ! str) {
+    match r {
+        ok(text) => print("{what}: {text.len} bytes")
+        err(e) => print("{what}: {e}")
+    }
+}
+
+fn try_write(what: str, path: str) {
+    match write_file(path, "x") {
+        ok(_) => print("{what}: written")
+        err(e) => print("{what}: {e}")
+    }
+}
+
+fn main() ! str {
+    print(file_exists("notes.txt"))
+    write_file("notes.txt", "one\n")?
+    append_file("notes.txt", "two\r\n")?
+    append_file("new.txt", "made by append\n")?
+    print(file_exists("notes.txt"))
+    print(read_file("notes.txt")?.lines())
+    print(read_bytes("notes.txt")?)
+    write_file("notes.txt", "")?
+    print(read_file("notes.txt")?.len)
+    print(read_bytes("notes.txt")?.len)
+    write_file("notes.txt", "three\n")?
+
+    let frame: [u8] = [0, 1, 13, 10, 26, 128, 255]
+    write_bytes("frame.bin", frame)?
+    print(read_bytes("frame.bin")? == frame)
+    show("bytes as a text", read_file("frame.bin"))
+
+    write_file("grüße.txt", "größe 40\n")?
+    print(read_file("grüße.txt")?.trim())
+    print(file_exists("grüße.txt"))
+
+    print(file_exists("sub"))
+    show("a folder", read_file("sub"))
+    try_write("a folder", "sub")
+    match append_file("sub", "x") {
+        ok(_) => print("a folder: written")
+        err(e) => print("a folder: {e}")
+    }
+    write_file("sub/inside.txt", "in\n")?
+    print(read_file("sub/inside.txt")?.trim())
+    show("no such file", read_file("sub/none.txt"))
+    show("no such folder", read_file("none/a.txt"))
+    try_write("no such folder", "none/a.txt")
+    show("below a file", read_file("notes.txt/a.txt"))
+    try_write("below a file", "notes.txt/a.txt")
+    print(file_exists("notes.txt/a.txt"))
+}

@@ -1,0 +1,30 @@
+// Reads its limit from a file and keeps a log. tests/io.rs records a run of
+// it and plays the run again in a folder that has neither file.
+
+fn limit() -> int ! str {
+    for line in read_file("limits.txt")?.lines() {
+        let parts = line.trim().split(" ")
+        if parts.len == 2 && parts[0] == "max" {
+            return parts[1].to_int() else 0
+        }
+    }
+    fail "limits.txt has no max"
+}
+
+fn main() ! str {
+    let most = limit()?
+    print("at most {most}")
+    if !file_exists("log.txt") {
+        write_file("log.txt", "a new log\n")?
+    }
+    for step in 0..3 {
+        append_file("log.txt", "step {step} of {most}\n")?
+    }
+    write_bytes("last.bin", [1, 2, 255, 0, 92, 10])?
+    print(read_bytes("last.bin")?)
+    print(read_file("log.txt")?.lines().len)
+    match read_file("other.txt") {
+        ok(text) => print(text)
+        err(e) => print(e)
+    }
+}
