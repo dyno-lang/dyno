@@ -14,7 +14,7 @@ mod units;
 
 use ast::Program;
 use diag::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -98,6 +98,43 @@ fn load(path: &Path, src: &mut Sources, units: &mut parser::Units, out: &mut Pro
 
 static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+/// Copies a C file into the one folder of a package, and with it every file
+/// that it includes by a path from its own folder, such as
+/// `#include "../drivers/sts.h"`. In the package they stand side by side, so
+/// those lines get the bare name.
+fn bring(from: &Path, src: &Path, own: &[String], there: &mut HashMap<String, PathBuf>) {
+    let cant = |e: std::io::Error| -> ! { fail(&format!("can't read {}: {e}", from.display())) };
+    let name = from.file_name().unwrap_or_else(|| fail(&format!("{} is not a file", from.display()))).to_string_lossy().into_owned();
+    let full = from.canonicalize().unwrap_or_else(|e| cant(e));
+    match there.get(&name) {
+        Some(other) if *other == full => return,
+        Some(other) => fail(&format!("a package keeps its C files in one folder, and two of these are called {name}: {} and {}", other.display(), full.display())),
+        None => {}
+    }
+    there.insert(name.clone(), full);
+    let bytes = std::fs::read(from).unwrap_or_else(|e| cant(e));
+    let mut out = String::new();
+    for line in std::str::from_utf8(&bytes).unwrap_or("").split_inclusive('\n') {
+        let rest = line.trim_start().strip_prefix('#').and_then(|l| l.trim_start().strip_prefix("include")).and_then(|l| l.trim_start().strip_prefix('"'));
+        if let Some((path, _)) = rest.and_then(|r| r.split_once('"')) {
+            let file = from.parent().unwrap_or(Path::new("")).join(path);
+            let bare = Path::new(path).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+            if own.contains(&bare) || file.is_file() {
+                if !own.contains(&bare) {
+                    bring(&file, src, own, there);
+                }
+                out.push_str(&line.replacen(&format!("\"{path}\""), &format!("\"{bare}\""), 1));
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    // a file that is no text is copied as it is
+    let to = src.join(&name);
+    let done = if out.is_empty() { std::fs::write(&to, &bytes) } else { std::fs::write(&to, out) };
+    done.unwrap_or_else(|e| fail(&format!("can't write {}: {e}", to.display())));
+}
+
 /// Writes the package: the program as C, the node around it, and what colcon
 /// needs to build them.
 #[allow(clippy::too_many_arguments)]
@@ -106,12 +143,14 @@ fn ros2(at: &Path, name: &str, file: &str, linked: &[String], release: bool, cod
     let src = at.join("src");
     std::fs::create_dir_all(&src).unwrap_or_else(|e| fail(&format!("can't make the folder {}: {e}", src.display())));
     let mut sources = format!("src/{name}_node.cpp src/{name}.dy.c");
+    let own = [format!("{name}.dy.c"), format!("{name}_node.cpp"), format!("{name}.h")];
+    let mut there = HashMap::new();
     for l in linked {
         let to = Path::new(l).file_name().unwrap_or_else(|| fail(&format!("{l} is not a file")));
-        if [format!("{name}.dy.c"), format!("{name}_node.cpp"), format!("{name}.h")].iter().any(|taken| to.to_string_lossy() == *taken) {
+        if own.iter().any(|taken| to.to_string_lossy() == *taken) {
             fail(&format!("the package has a {} of its own. Give {l} another name", to.to_string_lossy()));
         }
-        std::fs::copy(l, src.join(to)).unwrap_or_else(|e| fail(&format!("can't read {l}: {e}")));
+        bring(Path::new(l), &src, &own, &mut there);
         write!(sources, " src/{}", to.to_string_lossy()).unwrap();
     }
     let from = Path::new(file).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
