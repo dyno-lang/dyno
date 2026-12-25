@@ -4,8 +4,14 @@
 use super::*;
 use std::io::ErrorKind;
 
+mod net;
+pub use net::Handle;
+
 /// The built-in functions that `io_prim` knows.
-pub(super) const PRIMS: &[&str] = &["to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file"];
+pub(super) const PRIMS: &[&str] = &[
+    "to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file", "udp_open", "tcp_listen", "tcp_connect", "udp_send",
+    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to",
+];
 
 /// In a test there is no disk: a file is what the test said it holds, and
 /// what the program wrote to it.
@@ -13,6 +19,12 @@ pub(super) const PRIMS: &[&str] = &["to_float", "bytes", "text", "read_file", "r
 pub(super) struct Outside {
     files: HashMap<Vec<u8>, Vec<u8>>,
     written: HashMap<Vec<u8>, Vec<u8>>,
+    /// The stand-ins of a test for addresses, and how many ports it made up.
+    stands: Vec<net::Stand>,
+    made: i128,
+    /// The program has handles, and which variables of each function hold one.
+    pub(super) handles: bool,
+    holds: Vec<Vec<bool>>,
 }
 
 fn fail(v: Vec<u8>) -> V {
@@ -100,7 +112,9 @@ fn nothing() -> std::io::Error {
 impl<'a> Run<'a> {
     /// A test starts with nothing outside.
     pub(super) fn io_reset(&mut self) {
-        self.io = Outside::default();
+        self.io.files.clear();
+        self.io.written.clear();
+        self.net_reset();
     }
 
     fn bytes_of(&mut self, fr: &mut Frame, e: &'a TE) -> R<Rc<Vec<u8>>> {
@@ -147,7 +161,10 @@ impl<'a> Run<'a> {
         done.map_err(|e| error(false, p, why(at, &e, false)))
     }
 
-    pub(super) fn io_prim(&mut self, fr: &mut Frame, p: &str, args: &'a [TE]) -> R {
+    pub(super) fn io_prim(&mut self, fr: &mut Frame, p: &str, args: &'a [TE], e: &'a TE) -> R {
+        if net::PRIMS.contains(&p) {
+            return self.net_prim(fr, p, args, e);
+        }
         Ok(match p {
             "to_float" => {
                 let s = self.bytes_of(fr, &args[0])?;

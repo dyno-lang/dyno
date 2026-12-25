@@ -57,6 +57,8 @@ pub enum V {
     Fn(usize, Option<Rc<Items>>),
     /// The variable of a `for mut` loop is the item in the list itself.
     At(Rc<Path>),
+    /// What is open: a socket, or what a test has in its place.
+    H(Rc<io::Handle>),
 }
 
 /// What a list, a struct or a variant holds. A value can hold its own kind a
@@ -455,6 +457,7 @@ impl<'a> Run<'a> {
         // what a function value holds is a variable of its function
         run.maps = fns.iter().any(|f| f.vars.iter().any(|v| run.has_map(&v.ty)));
         run.with_map.clear();
+        run.net_setup();
         run
     }
 
@@ -733,7 +736,11 @@ impl<'a> Run<'a> {
     }
 
     fn block(&mut self, fr: &mut Frame, b: &'a HB) -> R {
-        self.body(fr, b, None)
+        let r = self.body(fr, b, None);
+        if self.io.handles {
+            self.let_go(fr, b);
+        }
+        r
     }
 
     fn call(&mut self, fr: &mut Frame, i: usize, args: &'a [(Mode, TE)]) -> R {
@@ -1489,7 +1496,11 @@ impl<'a> Run<'a> {
                 for (i, (p, b)) in arms.iter().enumerate() {
                     if i + 1 == arms.len() || self.fits(p, &v, &x.ty) {
                         self.bind(fr, p, &v);
-                        return self.block(fr, b);
+                        let r = self.block(fr, b);
+                        if self.io.handles {
+                            self.unbind(fr, p);
+                        }
+                        return r;
                     }
                 }
                 unreachable!("a match without arms")
@@ -1852,7 +1863,7 @@ impl<'a> Run<'a> {
                     _ => x.ln(),
                 })
             }
-            _ if io::PRIMS.contains(&p) => self.io_prim(fr, p, args)?,
+            _ if io::PRIMS.contains(&p) => self.io_prim(fr, p, args, e)?,
             _ => unreachable!("`{p}` is not run here, and `able` should have said so"),
         })
     }

@@ -245,6 +245,7 @@ impl Run<'_> {
             return Err(self.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
         }
         match (t, v) {
+            _ if self.ck.handle_of(t).is_some() => b.extend(self.ck.handle_of(t).unwrap().bytes()),
             (Ty::Range(n), _) => {
                 let base = self.ck.ranges[&**n].base.clone();
                 self.show(b, &base, v, nested)?
