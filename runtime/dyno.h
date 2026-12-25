@@ -430,11 +430,29 @@ static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
 }
 #endif
 
+#ifdef DY_BARE
+// Only the firmware knows where the stack ends. Until it says so, nothing looks
+// at how deep the program is.
+static char *dy_stack_end;
+static char *dy_deep_at;
+void dyno_stack(void *lowest) {
+    dy_stack_end = lowest;
+    dy_deep_at = (char *)UINTPTR_MAX; // ask again
+}
+#endif
+
 #ifdef DY_RECURSES
 // A function that calls itself first looks at how much of the stack is left, so
 // one that never stops ends with a message and not with a crash.
+#ifndef DY_STACK_ROOM // for the message, and for turning the motors off
+#ifdef DY_BARE
+#define DY_STACK_ROOM 1024
+#else
+#define DY_STACK_ROOM (256 << 10)
+#endif
+#endif
 #if defined(DY_BARE)
-static char *dy_stack_low(void) { return NULL; } // the firmware knows, we don't yet
+static char *dy_stack_low(void) { return dy_stack_end; }
 #elif defined(_WIN32)
 static char *dy_stack_low(void) {
     MEMORY_BASIC_INFORMATION m;
@@ -460,11 +478,13 @@ static char *dy_stack_low(void) {
 #else
 static char *dy_stack_low(void) { return NULL; } // not known here, so nothing is looked at
 #endif
+#ifndef DY_BARE
 DY_LOCAL char *dy_deep_at = (char *)UINTPTR_MAX; // nobody has asked yet
+#endif
 // Asks again every time: a library may be called from another thread than before.
 static __attribute__((noinline, cold)) void dy_deep(const char *loc, const char *msg) {
     char *low = dy_stack_low();
-    dy_deep_at = low ? low + (256 << 10) : NULL; // room for the message, and for turning the motors off
+    dy_deep_at = low ? low + DY_STACK_ROOM : NULL;
     if (low && (char *)__builtin_frame_address(0) < dy_deep_at) dy_panic(loc, msg);
 }
 // Where the stack is now. Asking for the frame would make every call set one up,

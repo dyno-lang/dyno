@@ -165,7 +165,7 @@ fn main() {
             fail("`dyno mcu` takes the program alone. Its C code is built with your firmware");
         }
         // every library has these
-        let taken = ["dyno_look", "dyno_stop", "dyno_failed", "dyno_now", "dyno_sleep", "dyno_tick", "dyno_write", "dyno_halt"];
+        let taken = ["dyno_look", "dyno_stop", "dyno_failed", "dyno_now", "dyno_sleep", "dyno_tick", "dyno_stack", "dyno_write", "dyno_halt"];
         if let Some(f) = exported.find(|f| taken.contains(&format!("{}_{}", gen::c_word(&lib_name), f.name).as_str())) {
             fail(&format!("`{}` would get a name that every library has. Give this one another name with `-o`", f.name));
         }

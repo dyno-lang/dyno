@@ -1152,7 +1152,7 @@ impl Gen<'_> {
             if insts.iter().any(|f| f.name == "main" && !f.test) {
                 write!(h, "\n// Runs `main`. When it comes back, every motor has its `off` value.\nvoid {}_main(void);\n", c_word(lib)).unwrap();
             }
-            h.push_str("\n// Call this from a timer interrupt, every millisecond or so. It says when the\n// rules of the motors are due. If a motor is on and the program doesn't come\n// round to them for a tenth of a second, it gives every motor its `off` value\n// from inside the interrupt and calls `dyno_halt`.\nvoid dyno_tick(void);\n");
+            h.push_str("\n// Call this from a timer interrupt, every millisecond or so. It says when the\n// rules of the motors are due. If a motor is on and the program doesn't come\n// round to them for a tenth of a second, it gives every motor its `off` value\n// from inside the interrupt and calls `dyno_halt`.\nvoid dyno_tick(void);\n// Says where the stack of the program ends: its lowest address. Then a function\n// that never stops calling itself ends with a message before the stack is full.\nvoid dyno_stack(void *lowest);\n");
         }
         h.push_str("\n// Looks at the rules of the motors.\nvoid dyno_look(void);\n// The normal end: every motor gets its `off` value, and none runs after it.\nvoid dyno_stop(void);\n// The program failed: the same, and what a motor gets `on crash` too.\nvoid dyno_failed(void);\n");
         if mcu {

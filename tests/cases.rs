@@ -33,10 +33,9 @@ fn sanitizers(name: &str) -> &'static [&'static str] {
     if name != "release" && !windows() { &["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"] } else { &[] }
 }
 
-/// What a microcontroller can't do yet, or does in another way: it doesn't know
-/// where its stack ends, a process can't end there, and a motor function that
-/// gets stuck inside the interrupt stays there.
-const NOT_BARE: [&str; 3] = ["called itself too deeply", "C code that ends the program", "a stuck one goes last"];
+/// What a microcontroller does in another way: no process can end there, and a
+/// motor function that gets stuck inside the interrupt stays there.
+const NOT_BARE: [&str; 2] = ["C code that ends the program", "a stuck one goes last"];
 
 /// The firmware for the tests is written for Unix.
 fn bare(c: &Case) -> bool {
@@ -144,7 +143,8 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         c.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
         if name == "bare" {
             // every program has these, and they all go into one file
-            c.args(["look", "stop", "failed", "tick"].map(|f| format!("-Ddyno_{f}={f}{i}")));
+            c.args(["look", "stop", "failed", "tick", "stack"].map(|f| format!("-Ddyno_{f}={f}{i}")));
+            c.arg("-DDY_STACK_ROOM=262144"); // the sanitizers make every call larger
         }
         let (s, _, e) = run(&mut c);
         if s != 0 {
@@ -159,13 +159,13 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     let mut more = vec![];
     if name == "bare" {
         // the second value says whether the firmware has the timer interrupt
-        c += "void desk_start(void (*tick)(void));\n";
+        c += "void desk_start(void (*tick)(void));\nvoid *desk_stack(void);\n";
         for i in ids {
-            c += &format!("void case{i}_main(void);\nvoid tick{i}(void);\n");
+            c += &format!("void case{i}_main(void);\nvoid tick{i}(void);\nvoid stack{i}(void *);\n");
         }
         c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
         for i in ids {
-            c += &format!("    case {i}: desk_start(atoi(a[2]) ? tick{i} : NULL); case{i}_main(); break;\n");
+            c += &format!("    case {i}: stack{i}(desk_stack()); desk_start(atoi(a[2]) ? tick{i} : NULL); case{i}_main(); break;\n");
         }
         c += "    default: return 98;\n    }\n    fflush(stdout);\n    return 0;\n}\n";
         more.push(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcu/desk.c"));

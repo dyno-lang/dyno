@@ -1,5 +1,9 @@
 // Firmware for the tests that runs on this computer. A timer signal is the
 // interrupt, and the serial port is the terminal.
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/time.h>
@@ -39,4 +43,20 @@ void desk_start(void (*dyno_tick)(void)) {
     signal(SIGALRM, interrupt);
     struct itimerval every = {{0, 1000}, {0, 1000}};
     setitimer(ITIMER_REAL, &every, NULL);
+}
+
+// What a firmware reads from its linker script.
+void *desk_stack(void) {
+    pthread_t t = pthread_self();
+#ifdef __APPLE__
+    return (char *)pthread_get_stackaddr_np(t) - pthread_get_stacksize_np(t);
+#else
+    pthread_attr_t a;
+    void *low = NULL;
+    size_t size;
+    if (pthread_getattr_np(t, &a)) return NULL;
+    if (pthread_attr_getstack(&a, &low, &size)) low = NULL;
+    pthread_attr_destroy(&a);
+    return low;
+#endif
 }
