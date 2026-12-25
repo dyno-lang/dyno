@@ -521,20 +521,24 @@ fn a_peer_that_does_not_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Nobody listens: an error in the time that was given, built and directly.
+/// Nobody listens. Linux and macOS say so at once. Windows asks three times
+/// first, so a short wait is over before it says so.
 #[test]
 fn nobody_there() {
     let dir = room("nobody");
     // a port that was free a moment ago
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let text = "fn main() {
+    let text = "fn ask(wait: s) {
     let t0 = now()
-    match tcp_connect(\"127.0.0.1:PORT\", 500ms) {
+    match tcp_connect(\"127.0.0.1:PORT\", wait) {
         ok(_) => print(\"connected\")
-        err(e) => print(e.starts_with(\"can't connect to 127.0.0.1:PORT: \") && (e.ends_with(\"refused\") || e.ends_with(\"no answer in time\")))
+        err(e) => print(\"{e}, {if now() - t0 < 1s { \"at once\" } else { \"later\" }}\")
     }
-    print(now() - t0 < 5s)
-    match tcp_connect(\"no-such-host.invalid:80\", 10s) {
+}
+fn main() {
+    ask(300ms)
+    ask(20s)
+    match tcp_connect(\"no-such-host.invalid:80\", 20s) {
         ok(_) => print(\"connected\")
         err(e) => print(e)
     }
@@ -543,8 +547,37 @@ fn nobody_there() {
     let p = program(&dir, "nobody.dy", &text.replace("PORT", &port.to_string()));
     let started = Instant::now();
     let (code, out, err) = both(&p, &dir, || {});
-    assert_eq!((code, out.as_str()), (0, "true\ntrue\ncan't connect to no-such-host.invalid:80: no such host"), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(60));
+    let to = format!("can't connect to 127.0.0.1:{port}: ");
+    let want = if cfg!(windows) {
+        format!("{to}no answer in time, at once\n{to}refused, later\ncan't connect to no-such-host.invalid:80: no such host")
+    } else {
+        format!("{to}refused, at once\n{to}refused, at once\ncan't connect to no-such-host.invalid:80: no such host")
+    };
+    assert_eq!((code, out.as_str()), (0, want.as_str()), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(90));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program that listens is started again and again: it gets its port back
+/// each time, with a caller of the run before only just gone.
+#[test]
+fn a_listener_again() {
+    let dir = room("again");
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let text = "fn main() ! str {
+    let server = tcp_listen(PORT)?
+    let conn = tcp_connect(\"127.0.0.1:PORT\", 5s)?
+    if let c = server.accept(5s) {
+        c.send(\"x\")?
+        print(conn.receive(1, 5s)?)
+    }
+}
+";
+    let p = program(&dir, "again.dy", &text.replace("PORT", &port.to_string()));
+    for _ in 0..3 {
+        let (code, out, err) = both(&p, &dir, || {});
+        assert_eq!((code, out.as_str()), (0, "[120]"), "{err}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -587,6 +620,48 @@ fn recorded_network() {
     let (code, _, said) = replay(&changed("order.dy", "    conn.send(\"status\\n\")?\n", ""), &rec, &dir);
     assert_eq!(code, 1);
     assert!(said.ends_with("the recorded run called `send`, and this program calls `receive`"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A library that uses the network, called from C.
+#[test]
+fn a_library_with_the_network() {
+    let dir = room("libnet");
+    let cc = std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into());
+    let windows = cfg!(windows) || cc.contains("mingw");
+    let p = program(&dir, "ask.dy", "export fn twice(port: int, n: int) -> int {
+    let conn = tcp_connect(\"127.0.0.1:{port}\", 5s) else { return -1 }
+    conn.send([u8(n)]) else { return -2 }
+    let got = conn.receive(8, 5s) else { return -3 }
+    if got.len == 0 {
+        return -4
+    }
+    int(got[0])
+}
+");
+    let (code, _, said) = run(dyno().arg("lib").arg(&p).arg("-o").arg(dir.join("ask")));
+    assert_eq!(code, 0, "{said}");
+    std::fs::write(dir.join("host.c"), "#include \"ask.h\"\n#include <stdio.h>\n#include <stdlib.h>\nint main(int argc, char **argv) {\n    printf(\"%d\\n\", (int)ask_twice(argc > 1 ? atoi(argv[1]) : 0, 21));\n    return 0;\n}\n").unwrap();
+    let exe = dir.join("host").with_extension(if windows { "exe" } else { "" });
+    let mut c = Command::new(&cc);
+    c.arg("-I").arg(&dir).arg(dir.join("host.c")).arg("-L").arg(&dir).arg("-lask").arg("-o").arg(&exe);
+    c.args(if windows { &["-static", "-lwinmm", "-lws2_32"][..] } else { &["-lm", "-pthread"][..] });
+    let (code, _, said) = run(&mut c);
+    assert_eq!(code, 0, "the host doesn't build:\n{said}");
+    let doubles = |mut s: std::net::TcpStream| {
+        let mut b = [0u8; 1];
+        if s.read(&mut b).is_ok_and(|n| n == 1) {
+            let _ = s.write_all(&[b[0] * 2]);
+        }
+    };
+    let (code, out, said) = with_peer(doubles, |tcp, _| {
+        let mut host = if let Ok(r) = std::env::var("RUN") { Command::new(r) } else { Command::new(&exe) };
+        if std::env::var("RUN").is_ok() {
+            host.arg(&exe);
+        }
+        run(host.arg(tcp.to_string()))
+    });
+    assert_eq!((code, out.as_str()), (0, "42"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
