@@ -33,6 +33,12 @@ kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
 - `n * 1m` turns a plain `float` into a measurement
 - an angle times a length is a length: `90deg/s * 10cm` is a `m/s`. The other way
   round, say what a turn is: `v / (2.0 * 3.14159 * r) * 1rev` or `v / r * 1rad`
+- what is for each turn stays so until it meets an angle: with `lead: mm/rev`,
+  `lead * 3rev` is a length and `lead * 3.0` is still a `mm/rev`. The same holds
+  for `N*m/rad`, and for what is left after dividing by an angle: a torque from
+  a power is `power / speed * 1rad`
+- a product is taken as a whole, so `turns * 80cm / 1rev` is a length however it
+  is grouped
 - `rpm` is a turning speed like `rad/s` and `rev/s`, so `v / r * 1rad` fits where
   `rpm` is expected, and `(v / r * 1rad) to rpm` is the number of turns in a minute
 
