@@ -58,9 +58,13 @@ or 2000000. An angle is in radians, with 0 in the middle of the servo's turn.
 If your joint counts from somewhere else or the other way round, change it in
 these two functions. From C++ the headers can be used as they are.
 
-`dyno ros2` copies the C files it is given into its package and nothing else.
-`sts.h` and `bus.h` have to be put next to them by hand, and that was never
-built.
+In a library, `dyno lib arm.dy`, the driver is linked where the library is
+used: `cc main.c hw.c sts.c -L. -larm -lm -lpthread`. That was built and run
+once, with no servo. In a node that `dyno ros2` writes, the motors and the
+sensors are topics and not C functions, so a driver has no place there. Make
+a library and call it from a node of your own, as
+[examples/pincer1](../examples/pincer1) does with its own C side. A driver
+under ROS 2 was never tried.
 
 `examples/arm2` is an arm with two joints, with its rules, its tests, and how
 to see it move against the stand-in.
