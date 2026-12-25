@@ -151,7 +151,7 @@ impl Checker {
     }
 
     pub(super) fn is_list_fn(&self, i: usize) -> bool {
-        self.insts[i].name.ends_with("'list")
+        self.insts[i].name.ends_with("'list") || self.insts[i].name.ends_with("'text")
     }
 
     /// The name of a function as an error says it. An anonymous one is shown

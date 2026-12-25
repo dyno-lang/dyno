@@ -14,7 +14,7 @@ const END: &str = "has to end";
 const MEMORY: &str = "can't ask for memory";
 
 #[derive(Clone)]
-struct Slow {
+pub(super) struct Slow {
     at: Span,
     /// "`sleep`", "a `while`", "a new list"
     what: String,
@@ -30,7 +30,7 @@ struct Slow {
     made: Option<(usize, Span)>,
 }
 
-fn slow(at: Span, what: impl Into<String>, why: &'static str, rule: &'static str, fix: &'static str) -> Option<Slow> {
+pub(super) fn slow(at: Span, what: impl Into<String>, why: &'static str, rule: &'static str, fix: &'static str) -> Option<Slow> {
     Some(Slow { at, what: what.into(), why, rule, fix, through: vec![], again: None, made: None })
 }
 
@@ -208,7 +208,7 @@ impl Checker {
                     _ => None,
                 }
             }
-            _ => None,
+            _ => self.rule_io(e),
         }
     }
 
@@ -250,7 +250,7 @@ impl Checker {
             E::Prim("map_keys", _) => slow(e.span, "`keys`", "makes a new list, which needs memory", MEMORY, "go through the map itself: `for key, value in map`"),
             E::Prim("map_get", _) if self.needs_drop(&e.ty) => slow(e.span, "`get`", "copies the value, which needs memory here", MEMORY, "ask `has(key)` and read `map[key]`, which copies nothing"),
             E::Prim("slice", _) => slow(e.span, "a piece of a text", "is a new text, which needs memory", MEMORY, text),
-            _ => None,
+            _ => self.slow_io(e),
         }
     }
 }

@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 mod frames;
 use frames::framed;
+mod io;
 mod seen;
 mod steady;
 mod values;
@@ -347,6 +348,7 @@ impl Checker {
             return;
         }
         self.list_fns();
+        self.text_fns();
         for f in &p.funcs {
             if f.generics.is_empty() {
                 self.root_fn(f);
@@ -401,6 +403,7 @@ impl Checker {
             self.check_rules();
         self.check_fresh();
         self.check_threads();
+        self.check_io_threads();
             self.check_motors(p);
         }
         if self.errors.is_empty() {
@@ -2745,6 +2748,9 @@ impl Checker {
                 if let Some(d) = self.funcs.get(n).cloned() {
                     return self.call_fn(&d, None, args, h, span);
                 }
+                if let Some(r) = self.io_call(n, args, span) {
+                    return r;
+                }
                 if let Some(s) = n.strip_suffix("'given") {
                     return err_hint("D007", f.span, format!("`{s}` is not a sensor"), "`given` sets what a `sensor fn` reads in a test: `given lid_closed() = true`");
                 }
@@ -2755,7 +2761,7 @@ impl Checker {
                     return self.prim(n, args, h, span);
                 }
                 let mut d = diag("D007", f.span, format!("there is no function called `{n}`"));
-                let near = self.funcs.keys().map(|s| s.as_str()).filter(|s| !s.contains('\'')).chain(PRIMS.iter().copied()).filter(|c| close(c, n)).min();
+                let near = self.funcs.keys().map(|s| s.as_str()).filter(|s| !s.contains('\'')).chain(PRIMS.iter().copied()).chain(io::NAMES.iter().copied()).filter(|c| close(c, n)).min();
                 d.hint = match n.as_str() {
                     "println" | "printf" => Some("use `print(...)`".into()),
                     "len" => Some("write `x.len`".into()),
@@ -2800,6 +2806,7 @@ impl Checker {
                         let d = self.funcs[&format!("{n}'list")].clone();
                         self.call_fn(&d, Some(recv), args, h, span)
                     }
+                    t if self.is_text_method(t, n) => self.text_method(recv, n, args, h, span),
                     Ty::List(_) | Ty::Array(..) | Ty::Str => self.list_method(recv, n, args, span),
                     Ty::Map(..) => self.map_method(recv, n, args, span),
                     t if framed(t).is_some() => self.frame_method(recv, n, args, span),
@@ -2841,7 +2848,7 @@ impl Checker {
     }
 
     fn call_fn(&mut self, f: &Rc<Func>, recv: Option<TE>, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
-        let helper = f.name.ends_with("'list");
+        let helper = f.name.ends_with("'list") || f.name.ends_with("'text");
         let shown = f.name.split('\'').next().unwrap();
         if !helper {
             self.saw_call(f, span);
