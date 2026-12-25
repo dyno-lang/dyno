@@ -350,3 +350,31 @@ fn main() {}
 unit bool = 1s
 fn main() {}
 --- error D006 `bool` is a type
+=== times or over a bracket that gives measurements
+fn main() {
+    let c = true
+    let a = 720km
+    let far: m? = some(4m)
+    print(a / (if c { 360km } else { 1.5m }))
+    print(a * (if c { 2m } else { 3m }))
+    print(a / (match c { true => 2m, false => 3m }))
+    print(a / { 2m })
+    print(a / (if let f = far { f } else { 1m }))
+    print(a / (if c { 2 } else { 3 }))
+    print(a * (if c { -2 } else { -(1 + 2) }))
+}
+--- out
+2.0
+1440000 m^2
+360000.0
+360000.0
+180000.0
+360000 m
+-1440000 m
+=== and the two sides of the bracket still have to agree
+fn main() {
+    let c = true
+    let a = 720km
+    print(a / (if c { 2m } else { 3s }))
+}
+--- error D011 expected `m`, found `s`
