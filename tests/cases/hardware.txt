@@ -1032,3 +1032,11 @@ fn main() { print(hw_speed(0.5m/s)) }
 speed 0.5
 true
 speed 0
+=== a reading can't stay fresh for no time
+sensor fn level() -> float? fresh 0ms
+fn main() { print(level() else -1.0) }
+--- error D009 the time a reading stays fresh has to be longer than zero
+=== or for less than none
+sensor fn level() -> float? fresh -5s
+fn main() { print(level() else -1.0) }
+--- error D009 say how old a reading of `level` may be

@@ -347,6 +347,7 @@ impl Checker {
             self.check_hangs();
             self.check_steady();
             self.check_rules();
+        self.check_fresh();
         self.check_threads();
             self.check_motors(p);
         }

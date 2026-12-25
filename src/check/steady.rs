@@ -134,6 +134,20 @@ impl Checker {
     /// A rule is looked at every few milliseconds, whoever calls the motor or
     /// nobody at all, so it may only ask: sensors, `sent`, and functions that
     /// do no more than that.
+    /// `fresh 0ms` would hold no reading at all, and a time below zero none ever.
+    pub(super) fn check_fresh(&mut self) {
+        for f in &self.insts {
+            let (Some(sensor), Some(t)) = (f.name.strip_suffix("'fresh"), &f.body.tail) else { continue };
+            if let Some(Const::F(v)) = fold(t) {
+                if v <= 0.0 || v.is_nan() {
+                    let mut d = diag("D009", t.span, "the time a reading stays fresh has to be longer than zero");
+                    d.hint = Some(format!("say how old a reading of `{sensor}` may be, for example `fresh 200ms`"));
+                    self.errors.push(*d);
+                }
+            }
+        }
+    }
+
     pub(super) fn check_rules(&mut self) {
         let mut known = HashMap::new();
         let motors: HashSet<String> = self.insts.iter().filter(|f| matches!(f.role, Role::Motor(..))).filter_map(|f| f.name.strip_suffix("'run").map(String::from)).collect();
