@@ -1015,12 +1015,18 @@ impl Checker {
     /// The smallest and largest value this can have, where that is certain.
     fn bounds(&self, e: &TE) -> (Option<Const>, Option<Const>) {
         if let Some(c) = fold(e) {
+            // what is not a number is not between anything
+            if matches!(c, Const::F(f) if f.is_nan()) {
+                return (None, None);
+            }
             return (Some(c), Some(c));
         }
         if let Ty::Range(n) = &e.ty {
             let r = &self.ranges[&**n];
             return (Some(r.lo), Some(r.hi));
         }
+        // the smallest whole number has no opposite: with `--release` it stays as it is
+        let lowest = |x: &TE, lo: Option<Const>| matches!((&x.ty, lo), (Ty::Int(k), Some(Const::I(n))) if n <= k.min());
         let neg = |c: Option<Const>| match c {
             Some(Const::I(n)) => Some(Const::I(-n)),
             Some(Const::F(f)) => Some(Const::F(-f)),
@@ -1034,6 +1040,9 @@ impl Checker {
             E::Retag(x) => self.bounds(x),
             E::Neg(x) => {
                 let (lo, hi) = self.bounds(x);
+                if lowest(x, lo) {
+                    return (None, None);
+                }
                 (neg(hi), neg(lo))
             }
             E::Prim(p @ ("min" | "max"), v) => {
@@ -1051,6 +1060,9 @@ impl Checker {
             }
             E::Prim("abs", v) => {
                 let (lo, hi) = self.bounds(&v[0]);
+                if lowest(&v[0], lo) {
+                    return (None, None);
+                }
                 let zero = if matches!(e.ty, Ty::Int(_)) { Const::I(0) } else { Const::F(0.0) };
                 (lo.and(hi).map(|_| zero), pick(neg(lo), hi, false))
             }
@@ -1089,6 +1101,22 @@ impl Checker {
                 if let Some(c) = fold(&e) {
                     if c >= r.lo && c <= r.hi {
                         return Ok(te(E::Retag(Box::new(e)), t.clone(), span));
+                    }
+                    // `10cm + 20cm` is 0.30000000000000004 m. A limit that is
+                    // missed by that last digit only is the limit
+                    if let (Const::F(v), Const::F(lo), Const::F(hi)) = (c, r.lo, r.hi) {
+                        let slack = lo.abs().max(hi.abs()) * 4.0 * f64::EPSILON;
+                        let limit = if v > hi && v - hi <= slack {
+                            Some(hi)
+                        } else if v < lo && lo - v <= slack {
+                            Some(lo)
+                        } else {
+                            None
+                        };
+                        if let Some(limit) = limit {
+                            let at = te(E::Float(limit), e.ty.clone(), span);
+                            return Ok(te(E::Retag(Box::new(at)), t.clone(), span));
+                        }
                     }
                     let (c, lo, hi) = (self.show_const(c, &r.base), self.show_const(r.lo, &r.base), self.show_const(r.hi, &r.base));
                     return err("D020", span, format!("{c} is outside `{n}`, which goes from {lo} to {hi}"));
