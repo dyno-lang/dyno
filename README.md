@@ -41,7 +41,8 @@ cd dyno-macos-arm64
 The files for Linux (x86-64 and ARM) and Windows are on the
 [releases page](https://github.com/dyno-lang/dyno/releases/latest).
 
-There's also `dyno test`, `dyno check` and `dyno build`.
+There's also `dyno test`, `dyno check`, `dyno build` and `dyno fmt`, which
+lays a file out the usual way.
 
 For editors there is `dyno lsp`: the compiler's mistakes while you type, the
 type of what the cursor is on, and where a name is declared.
@@ -98,6 +99,20 @@ test "the pump stops when the lid opens" {
 }
 ```
 
+A test can also say how the world answers the motors, so a control loop runs
+against something that moves, without a simulator:
+
+```
+test "it gets there, and stops" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to(40cm)
+    assert abs((height() else 0cm) - 40cm) < 2mm
+}
+```
+
+The model is yours and as rough as you write it. It doesn't say that the robot
+is like it.
+
 A robot has more than one set of axes, and a point that the camera reports is
 not a point the arm can go to. Dyno keeps them apart, the way it keeps metres
 and seconds apart:
@@ -114,6 +129,17 @@ fn reach(target: point in Base) { ... }
 let seen = Camera.point(50cm, 0cm, 0cm)
 reach(seen)                  // error: expected `point in Base`, found `point in Camera`
 reach(CAMERA.apply(seen))    // fine
+```
+
+Where the camera is can also come from a sensor, with a time after which it is
+too old. A place worked out with an old one is then never used, because there
+is nothing left to work it out with:
+
+```
+sensor fn mount() -> Camera to Base? fresh 50ms
+
+let way = mount() else { return none }
+reach(way.apply(seen))
 ```
 
 You can say how long something may take. You also have to say what happens when
@@ -141,6 +167,17 @@ together {
 }
 ```
 
+A loop that has to keep its time says `steady`, and then it doesn't build if
+anything in it, or anything it calls, can take a time nobody knows: waiting,
+asking for memory, a loop that may not end.
+
+```
+every 1ms steady {
+    let lean = tilt() else { continue }
+    balance(Torque.clamp(lean * gain))
+}
+```
+
 You can write down what must never happen. Before your program ever runs, Dyno
 tries every order of events and tells you if one of them breaks the rule:
 
@@ -165,6 +202,13 @@ error[D030]: `never inner && outer` can happen in `Airlock`
 ```
 
 It only knows about the rules you wrote. It can't see a loose cable.
+
+When something does go wrong on the robot, you can have the run again at your
+desk. `dyno run cart.dy cart.c --record` writes down everything that reached
+the program from outside: the clock, every sensor reading, every answer from C.
+`dyno replay cart.dy run.rec` runs the program again on that, with no robot. It
+takes every branch it took then, so a `print` you add shows what the program
+saw on the way to the mistake.
 
 ## Inside a C, C++ or Python program
 
@@ -266,7 +310,7 @@ test "one step" {
 }
 ```
 
-The clock in tests is fake, so testing a one hour timeout is instant.
+Tests have their own clock, so testing a one hour timeout takes no time.
 
 More in [examples](examples), and the whole language is on one page in
 [docs/guide.md](docs/guide.md).
