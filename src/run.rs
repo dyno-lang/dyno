@@ -385,7 +385,10 @@ impl<'a> Run<'a> {
     /// `dy_now`
     fn clock(&mut self) -> f64 {
         if !self.testing {
-            return self.start.elapsed().as_secs_f64();
+            // The clock of a built program counts from when the machine started, so it
+            // is a large number, and adding a period to it loses nothing. Next to zero
+            // two rounds that are due together would come out a hair apart.
+            return 4096.0 + self.start.elapsed().as_secs_f64();
         }
         if self.has_motors && (self.now < self.looked || self.now >= self.looked + 0.005) {
             self.looked = self.now;
