@@ -5,6 +5,7 @@ mod fmt;
 mod gen;
 mod hir;
 mod lexer;
+mod lsp;
 mod machine;
 mod parser;
 mod tape;
@@ -33,6 +34,7 @@ dyno 0.2.0
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno ros2 file.dy           write a ROS 2 package with the program as a node
   dyno fmt file.dy            put a file into the standard layout
+  dyno lsp                    for an editor: mistakes as you type, types, declarations
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
@@ -193,6 +195,9 @@ fn main() {
             _ if a.starts_with('-') => fail(&format!("unknown option {a}\n\n{HELP}")),
             _ => rest.push(a),
         }
+    }
+    if rest.len() == 1 && rest[0] == "lsp" {
+        lsp::serve();
     }
     if rest.len() == 1 && rest[0] == "guide" {
         print!("{GUIDE}");

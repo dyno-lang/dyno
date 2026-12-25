@@ -10,6 +10,8 @@ use std::rc::Rc;
 
 mod frames;
 use frames::framed;
+mod seen;
+pub use seen::Seen;
 
 pub type Subst = HashMap<String, Ty>;
 
@@ -123,6 +125,8 @@ pub struct Checker {
     pub recordings: Vec<(String, Span)>,
     /// What is in them, once they are read.
     pub tapes: Vec<crate::tape::Recording>,
+    /// for an editor: what was found where
+    pub seen: Option<Box<Seen>>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -264,6 +268,7 @@ impl Checker {
             files: vec![],
             recordings: vec![],
             tapes: vec![],
+            seen: None,
         }
     }
 
@@ -817,6 +822,7 @@ impl Checker {
         };
         self.hang[i] = Hang::default();
         self.cur = i;
+        self.saw_body(f);
         let h = if ret == Ty::Unit { H::Discard } else { H::Ty(&ret) };
         let (body, _) = self.block(&f.body, h)?;
         self.insts[i].body = body;
@@ -861,6 +867,7 @@ impl Checker {
         if name != "_" {
             self.cx.scope.push((name.into(), i));
         }
+        self.saw_var(i);
         i
     }
 
@@ -1367,6 +1374,7 @@ impl Checker {
                 if t == Ty::Unit && name != "_" {
                     return err("D014", value.span, "this gives no value, so there is nothing to name");
                 }
+                self.saw_next(stmt_span(s));
                 let i = self.add_var(name, t, *mutable, false, true);
                 Ok(HS::Let(i, v))
             }
@@ -1450,6 +1458,7 @@ impl Checker {
                     }
                     let mut v = 0;
                     let (body, _) = self.loop_body(body, |s| {
+                        s.saw_next(*span);
                         v = s.add_var(name, a.ty.clone(), false, false, false);
                         Ok(())
                     })?;
@@ -1479,6 +1488,7 @@ impl Checker {
                         if let Some((r, p)) = r {
                             s.cx.frozen.push((r, p, "the loop is going through it"));
                         }
+                        s.saw_next(*span);
                         v = s.add_var(name, t, *mutable, ptr, false);
                         Ok(())
                     })?;
@@ -1536,6 +1546,12 @@ impl Checker {
     }
 
     pub fn check(&mut self, e: &Expr, h: H) -> Res<TE> {
+        let r = self.check_expr(e, h);
+        self.saw(e, &r);
+        r
+    }
+
+    fn check_expr(&mut self, e: &Expr, h: H) -> Res<TE> {
         let span = e.span;
         let ok = |k, t| Ok(te(k, t, span));
         match &e.kind {
@@ -1887,6 +1903,7 @@ impl Checker {
 
     fn ident(&mut self, n: &str, h: H, span: Span) -> Res<TE> {
         if let Some(v) = self.lookup(n) {
+            self.saw_use(v, span);
             if let Some(s) = self.cx.flow.moved.get(&v) {
                 let mut d = diag("D040", span, format!("`{n}` was given away earlier"));
                 d.hint = Some(format!("use `{n}.copy()` where it is given away"));
@@ -2383,6 +2400,7 @@ impl Checker {
     }
 
     fn call_fn(&mut self, f: &Rc<Func>, recv: Option<TE>, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
+        self.saw_call(f, span);
         let skip = recv.is_some() as usize;
         if args.len() + skip != f.params.len() {
             let sig: Vec<String> = f.params[skip..].iter().map(|p| p.name.clone()).collect();
@@ -2772,6 +2790,7 @@ impl Checker {
                 }
                 let drop = self.needs_drop(t);
                 let ptr = borrowed && drop && !self.by_value(t);
+                self.saw_next(p.span);
                 HP::Bind(self.add_var(n, t.clone(), false, ptr, !(borrowed && drop)))
             }
             PK::Int(n) => match base {
