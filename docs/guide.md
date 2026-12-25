@@ -180,6 +180,12 @@ motor fn set_pump(power: Power)
   allow it. A lock on a spinning machine is safe when it is shut, not when it is
   open. If you want to leave it open after a normal end, write
   `off true on crash`: the end of `main` then leaves the motor as it is.
+- Every signal that ends a program turns the motors off first: Ctrl+C, `kill`,
+  a terminal that was closed, a pipe that broke, and the rest. At Ctrl+Z the
+  motors get their `off` values, the program stops, and it goes on when it is
+  continued. `kill -9`, `kill -STOP` and a power cut can't be caught by any
+  program. So a driver or a chip has to turn its motor off by itself when no
+  command has come for a while.
 - A joint that is told where to go, as most servos are, has no value that is
   safe at any time: `off 0rad` would swing it to zero whenever it is stopped.
   Declare it by its speed, `motor fn turn(v: Speed) ... off 0rad/s`, with a
@@ -226,7 +232,15 @@ motor fn set_speed(v: Speed) when v == 0m/s || !sent(set_brake) off 0m/s
 If a program is stuck for a tenth of a second while a motor is on, for example in
 a C function that doesn't return, Dyno turns the motors off and ends it. So a
 function from C has to come back quickly: read a slow camera before you start the
-motors, or in a thread of its own.
+motors, or in a thread of its own. That holds too when the function keeps signals
+away from its thread while it works.
+
+C code may set a handler of its own for Ctrl+C or `kill` after the program has
+started. Dyno's goes first all the same: the motors get their `off` values, then
+that handler runs, and then the program ends. If C code keeps these signals away
+from the thread of the program and never lets them in again, Dyno lets them in
+at its next look at the rules while a motor is on. What C code does with any
+other signal after the start, such as a handler for a timer, stays as it is.
 Motors and sensors can't be used in a `parallel for`.
 
 `extern fn` declares any other function from C, without these rules. It has to
@@ -345,8 +359,11 @@ void squeeze(double force /* N */);
   answers `false`. `dyno_failed()` is for a program that failed and has things
   to do before it leaves: the motors are off as after a crash.
 - At Ctrl+C the motors get their `off` values first. If your program has a
-  handler of its own for the signal, set before its first call into the
-  library, that handler runs right after.
+  handler of its own for the signal, that handler runs right after, also one
+  that it sets after the first call into the library. The thread that calls the
+  library may keep signals away from itself: then another thread turns the
+  motors off, about 20 ms later. Of the other signals that end a program, the
+  library takes those that your program has done nothing with.
 - A program can have two Dyno libraries. Each has its own motors and wants
   its own calls, so say which one: `gripper_dyno_look()`, `gripper_dyno_stop()`.
   When one of them is stopped as stuck, the motors of the other go off too.
@@ -851,6 +868,7 @@ can't know what.
   way, what the driver answered is.
 - A loop at 100 Hz with a motor on writes about 15 KB a second. A program that is
   killed outright loses the last twentieth of a second.
+- A run that is paused with Ctrl+Z is on the recording up to the pause.
 - The clock of a recorded run starts at zero and counts whole nanoseconds.
 - Calls to C from a `parallel for` aren't on a recording, and a replay stops at
   one. `now()` in there isn't either.
