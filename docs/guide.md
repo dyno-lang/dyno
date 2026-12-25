@@ -120,8 +120,25 @@ fn target() -> point in Base? {
   order, about the axes of the frame it sits on. With x forward and z up, a
   camera with a pitch of `20deg` looks down.
 - Leave the angles out for a frame that isn't turned: `Camera.on(Base, 10cm, 0cm, 30cm)`.
+- A turn can also be the four numbers x, y, z and w, without units:
+  `Camera.on(Base, 10cm, 0cm, 30cm, 0.0, 0.174, 0.0, 0.985)`. Together they have
+  to be 1 long. Four fixed numbers that are not don't build, and others panic.
 - A joint is a way that changes. Make it from the reading each time:
   `Arm.on(Base, 0cm, 0cm, 40cm, 0deg, 0deg, shoulder_angle)`.
+- A way that somebody else works out is a sensor like any other, and it gets
+  old like any other:
+
+  ```
+  sensor fn mount() -> Camera to Base? fresh 50ms
+
+  fn target() -> point in Base? {
+      let way = mount() else { return none }      // nobody said where the camera is, or not lately
+      some(way.apply(seen() else { return none }))
+  }
+  ```
+
+  After 50 ms without a new one `mount()` is `none`, so a place that was worked
+  out with an old way is never used: there is no way to `apply`.
 
 `reach.dy` in the examples is a hand that comes down on what a camera sees.
 
@@ -233,13 +250,18 @@ name. Put the C file after the program: `dyno run tank.dy tank.c`.
 | `bool` | `bool` |
 | `-> T?` | `bool name(..., T *out)`, and `false` means no reading |
 | a point, and a vector | `const double p[3]`, and `double out[3]` when it comes back |
+| the way from one frame to another | `const double way[7]`, and `double out[7]` when it comes back |
 
 A measurement reaches C as a plain number in metres, kilograms, seconds, amperes,
 kelvin and radians: `25cm` is `0.25`, `30deg` is `0.5236`, `60rpm` is `6.283`
 radians a second. If the driver wants degrees or millimetres, change it in C.
 A point or a vector is three of these, x, y and z: `bool seen(double out[3])`
-for `sensor fn seen() -> point in Camera?`. A motor takes one number, and a
-`Camera to Base` stays in the program.
+for `sensor fn seen() -> point in Camera?`. A `Camera to Base` is seven: where the
+camera is on the base, x, y and z, and then how it is turned, as the four numbers
+x, y, z and w that ROS and most libraries use. Four numbers that are not 1 long
+together are no turn. From a sensor that is no reading, which is what a message
+that nobody filled in comes to, and from an `extern fn` it is a panic. A motor
+takes one number.
 
 ```
 #include <stdbool.h>
@@ -364,6 +386,7 @@ name.
 |---|---|---|
 | `sensor fn range_ahead() -> m? fresh 300ms` | in | std_msgs/Float64 |
 | `sensor fn seen() -> point in Camera? fresh 200ms` | in | geometry_msgs/Point, a vector is a Vector3 |
+| `sensor fn mount() -> Camera to Base? fresh 200ms` | in | geometry_msgs/Transform |
 | `motor fn drive(v: Speed)` | out | std_msgs/Float64 |
 | `export fn go(v: m/s) -> bool` | in, each message is a call | std_msgs/Float64 |
 | `export fn stop()` | in | std_msgs/Empty |
