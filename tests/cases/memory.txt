@@ -557,3 +557,76 @@ fn main() {
 }
 --- out
 19999 19999 true
+
+=== an item to change can't go into a call with its list
+fn bump(mut x: int, xs: [int]) -> int {
+    let before = xs[0]
+    x += 10
+    xs[0] - before
+}
+fn main() {
+    var xs = [1, 2, 3]
+    var seen = 0
+    for mut x in xs { seen += bump(mut x, xs) }
+    print(seen)
+}
+--- error D042 this call changes `xs` while also using it
+
+=== nor a field of an item, nor with another item of the list
+struct P { x: int, y: int }
+fn f(mut x: int, ps: [P]) -> int { x += ps[0].x; x }
+fn main() {
+    var ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    for mut p in ps { f(mut p.x, ps) }
+}
+--- error D042 this call changes `ps` while also using it
+
+=== an item and another item of the same list
+struct P { x: int, y: int }
+fn f(mut p: P, q: P) -> int { p.x += q.x; p.x }
+fn main() {
+    var ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    for mut p in ps { f(mut p, ps[0]) }
+}
+--- error D042 this call changes `ps` while also using it
+
+=== an item of a row and the row
+fn f(mut x: int, row: [int]) -> int { x += row[0]; x }
+fn main() {
+    var grid = [[1, 2], [3, 4]]
+    for mut row in grid {
+        for mut x in row { f(mut x, row) }
+    }
+}
+--- error D042 this call changes `row` while also using it
+
+=== a method that changes an item can't have the list either
+struct P { x: int }
+fn P.add(mut self, all: [P]) -> int { self.x += all[0].x; self.x }
+fn main() {
+    var ps = [P { x: 1 }, P { x: 3 }]
+    for mut p in ps { p.add(ps) }
+}
+--- error D042 this call changes `ps` while also using it
+
+=== an item goes into a call with a number, a copy or another list
+struct P { x: int, y: int }
+fn add(mut x: int, by: int, other: [int]) { x += by + other[0] }
+fn swap(mut a: int, mut b: int) {
+    let t = a
+    a = b
+    b = t
+}
+fn main() {
+    var xs = [1, 2, 3]
+    let ys = [10, 20]
+    for mut x in xs { add(mut x, xs[0], ys) }
+    for mut x in xs { add(mut x, xs.len, xs.copy()) }
+    print(xs)
+    var ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    for mut p in ps { swap(mut p.x, mut p.y) }
+    print(ps)
+}
+--- out
+[27, 54, 55]
+[P { x: 2, y: 1 }, P { x: 4, y: 3 }]
