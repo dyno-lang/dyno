@@ -837,6 +837,9 @@ static void dy_print_str(dy_str s) {
     flockfile(stdout); // lines from two threads must not mix
     if (s.len) fwrite(s.p, 1, (size_t)s.len, stdout);
     putchar('\n');
+#ifdef DY_MOTORS
+    fflush(stdout); // a program that is stopped as stuck right after can't do it any more
+#endif
     funlockfile(stdout);
 }
 #endif

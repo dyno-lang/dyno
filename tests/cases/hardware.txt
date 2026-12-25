@@ -286,6 +286,18 @@ fn main() {
     hw_stuck()
 }
 --- panic stopped: a motor was on
+=== motor: what it printed before it got stuck is not lost
+type Power = 0..=100
+extern fn hw_stuck()
+motor fn hw_power(p: Power) when true off 0
+fn main() {
+    hw_power(7)
+    print("the last line")
+    hw_stuck()
+}
+--- panic stopped: a motor was on
+power 7
+the last line
 === motor: C code that ends the program
 type Power = 0..=100
 extern fn hw_exit()
