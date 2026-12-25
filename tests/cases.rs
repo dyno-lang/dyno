@@ -197,8 +197,9 @@ fn direct(c: &Case, i: usize, dir: &Path, built: &(i32, String, String)) -> Resu
         return Ok(Some(why.to_string()));
     }
     // how many calls fit on the stack is up to the C compiler, so a program
-    // that fills it ends somewhere else here, or not at all
-    if got != *built && built.2.contains("the stack is full") {
+    // that fills it ends somewhere else here, or not at all. It still ends by
+    // itself: well, or the way the built one did
+    if got != *built && built.2.contains("the stack is full") && (got.0 == 0 || got.0 == built.0) {
         return Ok(Some("the stack is full at another depth".into()));
     }
     if got != *built {
