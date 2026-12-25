@@ -213,9 +213,9 @@ fn main() { print("a\tb\\c\"d") }
 --- out
 a	b\c"d
 === letters beyond ascii
-fn main() { print("çay ☕ {"ğ".len}") }
+fn main() { print("café ☕ {"é".len}") }
 --- out
-çay ☕ 2
+café ☕ 2
 === empty text
 fn main() { print("" == "" + "") }
 --- out
