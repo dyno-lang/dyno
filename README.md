@@ -315,7 +315,31 @@ test "one step" {
 }
 ```
 
-Tests have their own clock, so testing a one hour timeout takes no time.
+Tests have their own clock, so testing a one hour timeout takes no time. And
+`dyno test` runs them inside `dyno`, without a C compiler, as long as nothing
+in the file needs C code: a few milliseconds, where building first takes half
+a second.
+
+A map keeps a value for each key, in the order the keys came in. A function
+can be a value, and lists have `map`, `filter`, `any`, `all`, `find` and
+`sort_by` for them:
+
+```
+fn main() {
+    var seen = ["left": 2, "right": 0]
+    seen["up"] = 1
+    for side, count in seen { print("{side}: {count}") }
+
+    let limit = 1
+    let often = seen.keys().filter(fn(k) { seen[k] >= limit })
+    print(often)                    // ["left", "up"]
+}
+```
+
+A function made this way holds its own copy of what it uses from around it, so
+nothing changes behind its back. One that reaches a motor, waits, or asks for
+memory is still found when it is called through a value: the rules of a motor
+and a `steady` round look at every function that could be behind it.
 
 More in [examples](examples), and the whole language is on one page in
 [docs/guide.md](docs/guide.md).
@@ -334,7 +358,7 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 
 ## Not there yet
 
-No files, no network, no maps, no closures.
+No files and no network.
 
 It has moved one real robot so far: one joint of an arm, slowly, on one day.
 [examples/pincer1](examples/pincer1) has what was measured. More joints, faster
