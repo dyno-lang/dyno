@@ -66,6 +66,10 @@ options
 ";
 
 fn load(path: &Path, src: &mut Sources, units: &mut parser::Units, out: &mut Program, seen: &mut HashSet<PathBuf>) -> Result<(), String> {
+    // WASI can't say what the full name of a file is
+    #[cfg(target_family = "wasm")]
+    let key = path.to_path_buf();
+    #[cfg(not(target_family = "wasm"))]
     let key = path.canonicalize().map_err(|e| format!("can't read {}: {e}", path.display()))?;
     if !seen.insert(key) {
         return Ok(());
@@ -184,6 +188,7 @@ const TESTS_RUN_DIRECTLY: bool = true;
 
 fn main() {
     // A program that runs in here and calls itself deeply needs a deep stack.
+    #[cfg(not(target_family = "wasm"))]
     if std::env::args().any(|a| a == "test" || a == "--direct") {
         for mb in [1024, 256, 64] {
             run::STACK.store(mb << 20, std::sync::atomic::Ordering::Relaxed);
@@ -192,6 +197,13 @@ fn main() {
             }
         }
         run::STACK.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    // WebAssembly has no threads. Its one stack starts at the address it was
+    // linked with and ends at zero, so a place on it says how much there is.
+    #[cfg(target_family = "wasm")]
+    {
+        let here = 0u8;
+        run::STACK.store(&here as *const u8 as usize, std::sync::atomic::Ordering::Relaxed);
     }
     start()
 }
@@ -355,7 +367,9 @@ fn start() {
     }
     // Tests run right here when nothing in them needs C. `--built` builds them
     // as a program, and `--direct` says why when a file has to be built.
-    let direct = flags.contains("--direct");
+    // As WebAssembly `dyno` has no C compiler to call, so `run` and `test` are
+    // always the direct way there.
+    let direct = flags.contains("--direct") || (cfg!(target_family = "wasm") && matches!(cmd.as_str(), "run" | "test") && !flags.contains("--built"));
     if (direct && cmd != "test" && cmd != "run") || (flags.contains("--built") && cmd != "test") {
         fail("`--built` and `--direct` go with `test`");
     }
@@ -405,6 +419,9 @@ fn start() {
             std::fs::write(&at, text).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", at.display())));
         }
         return;
+    }
+    if cfg!(target_family = "wasm") {
+        fail(&format!("`dyno {cmd}` gives the program to a C compiler, and as WebAssembly `dyno` can't start one. `dyno run` and `dyno test` run a program without it here, and `dyno emit` prints the C code"));
     }
     let dir = scratch();
     let c = dir.join("main.c");
