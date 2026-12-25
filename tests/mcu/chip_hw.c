@@ -26,3 +26,10 @@ void hw_down(double out[3]) { out[0] = 0; out[1] = 0; out[2] = -9.81; }
 double hw_sum(const double v[3]) { return v[0] + v[1] + v[2]; }
 void hw_middle(const double a[3], const double b[3], double out[3]) { for (int i = 0; i < 3; i++) out[i] = (a[i] + b[i]) / 2; }
 bool hw_scaled(const double v[3], double k, double out[3]) { for (int i = 0; i < 3; i++) out[i] = v[i] * k; return k > 0; }
+// the way from one frame to another is seven: where it is, then its turn as x, y, z, w
+void hw_mount(double out[7]) { double v[7] = {0, 0, 0.5, 0, 0, 0.7071067811865476, 0.7071067811865476}; for (int i = 0; i < 7; i++) out[i] = v[i]; }
+bool hw_where(double out[7]) { static int n; for (int i = 0; i < 7; i++) out[i] = i == 0 || i == 6; return n++ == 0; } // one reading, then none
+void hw_no_turn(double out[7]) { for (int i = 0; i < 7; i++) out[i] = 0; }
+bool hw_unfilled(double out[7]) { for (int i = 0; i < 7; i++) out[i] = 0; return true; }
+double hw_turn_w(const double way[7]) { return way[5] < 0 ? -way[6] : way[6]; }
+double hw_far(const double way[7]) { return way[0] + way[1] + way[2]; }

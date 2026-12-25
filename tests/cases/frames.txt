@@ -439,12 +439,137 @@ frame Base
 sensor fn free(at: point in Base) -> bool
 fn main() {}
 --- error D054 a sensor can't be asked with a `point in Base`
-=== a way stays in the program
+=== a way from C
 frame Base
 frame Camera
-extern fn mount() -> Camera to Base
+extern fn hw_mount() -> Camera to Base
+extern fn hw_turn_w(way: Camera to Base) -> float
+extern fn hw_far(way: Camera to Base) -> m
+fn show(p: point in Base) { print("{round(p.x to mm)} {round(p.y to mm)} {round(p.z to mm)}") }
+fn main() {
+    // a quarter turn to the left, half a metre up
+    show(hw_mount().apply(Camera.point(1m, 2m, 3m)))
+    let tilted = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg, 90deg)
+    print("{round(hw_turn_w(tilted) * 1000.0)} {round(hw_far(tilted) to cm)}")
+    print(round(hw_turn_w(hw_mount().back().back()) * 1000.0))
+}
+--- out
+-2000.0 1000.0 3500.0
+696.0 40.0
+707.0
+=== a way from a sensor is used while it is fresh
+frame Base
+frame Camera
+sensor fn hw_where() -> Camera to Base? fresh 100ms
+fn main() {
+    for i in 0..3 {
+        if let way = hw_where() {
+            print(round(way.apply(Camera.point(1m, 2m, 3m)).x to m))
+        } else {
+            print("no way to the base")
+        }
+        sleep(70ms)
+    }
+}
+--- out
+2.0
+2.0
+no way to the base
+=== a way that went stale can't move a robot
+frame Base
+frame Camera
+type Speed = -10cm/s..=10cm/s
+sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn mount() -> Camera to Base? fresh 50ms
+fn target() -> point in Base? {
+    let way = mount() else { return none }
+    some(way.apply(seen() else { return none }))
+}
+motor fn lower(v: Speed) when v <= 0cm/s || (target() else Base.point(0m, 0m, 0m)).z > 2cm off 0cm/s
+test "stops when the way is old" {
+    given seen() = Camera.point(40cm, 0cm, 10cm)
+    given mount() = Camera.on(Base, 0cm, 0cm, 0cm, 0.0, 0.0, 0.0, 1.0)
+    assert lower(5cm/s)
+    sleep(30ms)
+    assert sent(lower) == 5cm/s
+    given mount() = none
+    sleep(20ms)
+    assert sent(lower) == 5cm/s
+    sleep(40ms)
+    assert sent(lower) == 0cm/s
+}
 fn main() {}
---- error D054 can't come back from C
+--- tests
+=== the way has to be there
+frame Base
+frame Camera
+sensor fn mount() -> Camera to Base? fresh 50ms
+fn main() {
+    let p = mount().apply(Camera.point(1m, 0m, 0m))
+}
+--- error D017 take the value out first with `else` or `match`
+=== four zeros from a sensor are no reading
+frame Base
+frame Camera
+sensor fn hw_unfilled() -> Camera to Base? fresh 100ms
+fn main() {
+    if let way = hw_unfilled() { print("a way") } else { print("nothing") }
+}
+--- out
+nothing
+=== four zeros where a way has to come are a panic
+frame Base
+frame Camera
+extern fn hw_no_turn() -> Camera to Base
+fn main() {
+    print("asking")
+    let way = hw_no_turn()
+    print("got it")
+}
+--- panic `hw_no_turn` gave four numbers that are no turn: together they have to be 1 long
+asking
+=== a turn as x, y, z and w
+frame Base
+frame Camera
+const A = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg, 90deg)
+const B = Camera.on(Base, 10cm, 0cm, 30cm, -0.12278780396897288, 0.12278780396897288, 0.6963642403200189, 0.6963642403200189)
+fn show(p: point in Base) { print("{round(p.x to mm)} {round(p.y to mm)} {round(p.z to mm)}") }
+fn main() {
+    let p = Camera.point(1m, 2m, 3m)
+    show(A.apply(p))
+    show(B.apply(p))
+    // not known when it is built, and twice as long as a turn: still the same turn
+    let q = [0.0, 0.0, 0.71, 0.71]
+    show(Camera.on(Base, 0m, 0m, 0m, q[0], q[1], q[2], q[3]).apply(p))
+    show(Camera.on(Base, 0m, 0m, 0m, 0.0, 0.0, 0.0, 1.0).apply(p))
+}
+--- out
+-1900.0 1966.0 2777.0
+-1900.0 1966.0 2777.0
+-2000.0 1000.0 3000.0
+1000.0 2000.0 3000.0
+=== four numbers that are no turn
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0.0, 0.0, 0.5, 0.5)
+fn main() {}
+--- error D062 these four numbers are no turn: together they are 0.707 long, and a turn is 1 long
+=== four numbers that are no turn, found out late
+frame Base
+frame Camera
+fn main() {
+    let q = [0.0, 0.0, 0.0, 0.0]
+    print("making it")
+    let way = Camera.on(Base, 0m, 0m, 0m, q[0], q[1], q[2], q[3])
+}
+--- panic these four numbers are no turn: together they have to be 1 long
+making it
+=== a turn is angles or four numbers
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg)
+fn main() {}
+--- error D018 `on` takes the place, or the place and the turn, found 5
 === an export takes numbers
 frame Base
 export fn reach(p: point in Base) -> bool { p.z > 0m }
