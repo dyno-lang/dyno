@@ -1302,7 +1302,9 @@ impl Checker {
     }
 
     /// The items of a parallel loop are changing, so its body can't look at the list.
-    fn check_shared(&self, b: &HB, list: usize, path: &[Step]) -> Res<()> {
+    /// The same holds for `for mut` over items that own memory: an item that grows
+    /// moves, and a look through the list would find the old place.
+    fn check_shared(&self, b: &HB, list: usize, path: &[Step], parallel: bool) -> Res<()> {
         let mut bad = None;
         visit(b, &mut |e| {
             let Some((v, p)) = root(e) else { return true };
@@ -1315,7 +1317,7 @@ impl Checker {
                 match &e.kind {
                     E::Field(b, _) => e = b,
                     E::Index(b, i) => {
-                        if let Err(d) = self.check_shared(&HB { stmts: vec![HS::Expr((**i).clone())], tail: None }, list, path) {
+                        if let Err(d) = self.check_shared(&HB { stmts: vec![HS::Expr((**i).clone())], tail: None }, list, path, parallel) {
                             bad = bad.or(Some(d.span));
                         }
                         e = b;
@@ -1325,7 +1327,11 @@ impl Checker {
             }
         });
         match bad {
-            Some(s) => err_hint("D053", s, "other threads are changing this list right now", "copy what you need before the loop"),
+            Some(s) if parallel => err_hint("D053", s, "other threads are changing this list right now", "copy what you need before the loop"),
+            Some(s) => {
+                let n = &self.cx.vars[list].name;
+                err_hint("D042", s, format!("`{n}` can't be used here: the loop is changing its items"), "copy what you need before the loop, or go through the list without `mut` and change it afterwards")
+            }
             None => Ok(()),
         }
     }
@@ -1490,6 +1496,7 @@ impl Checker {
                         self.cx.par = Some((self.cx.vars.len(), self.cx.loops.len() + 1));
                     }
                     let ptr = *mutable || !self.is_scalar(&t);
+                    let owns = *mutable && self.needs_drop(&t);
                     let mut v = 0;
                     let (body, _) = self.loop_body(body, |s| {
                         if let Some((r, p)) = r {
@@ -1500,8 +1507,8 @@ impl Checker {
                         Ok(())
                     })?;
                     self.cx.par = par;
-                    if let (true, Some((r, p))) = (*parallel, list) {
-                        self.check_shared(&body, r, &p)?;
+                    if let (true, Some((r, p))) = (*parallel || owns, list) {
+                        self.check_shared(&body, r, &p, *parallel)?;
                     }
                     Ok(HS::ForItems(v, e, body, *parallel))
                 }
