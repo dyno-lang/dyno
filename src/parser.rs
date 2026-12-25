@@ -791,6 +791,11 @@ impl<'a> Parser<'a> {
             let call = self.postfix()?;
             let EK::Call(f, mut args) = call.kind else { return err_hint("D003", call.span, "expected a sensor with `()`", shape) };
             let EK::Ident(n) = f.kind else { return err_hint("D003", f.span, "expected the name of a sensor", shape) };
+            // `given recorded("run.rec")`: the sensors read what they read in that run
+            if n == "recorded" && !self.is("=") {
+                let to = Expr { kind: EK::Ident("recorded'given".into()), span: f.span };
+                return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), args))));
+            }
             if !self.eat("=") {
                 return err_hint("D003", self.span(), format!("expected `=`, found {}", self.show()), shape);
             }

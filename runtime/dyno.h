@@ -125,6 +125,310 @@ static _Atomic bool dy_failed;
 #define DY_FIRST() true
 #endif
 
+// ---- a recording of a run ----
+
+// `--record` writes down everything that reaches the program from outside, in
+// the order it came: every look at the clock, every reading, every answer of a C
+// function, and when the rules of the motors were looked at. What the motors got
+// is there too. `dyno replay` gives the program all of it again, without the
+// robot, and the run is the same one.
+#if defined(DY_RECORD) || defined(DY_REPLAY)
+DY_LOCAL bool dy_tape_mine; // only the thread that runs the program is on the recording
+static int64_t dy_looks;    // how often the program has come round to its motors
+static void dy_shut_down(bool crash);
+#ifdef DY_MOTORS
+static void dy_check(void);
+static volatile bool dy_ended;
+#endif
+#endif
+
+#ifdef DY_RECORD
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
+static int dy_rec_fd = -1;
+static char dy_rec_buf[1 << 16];
+// A signal can come in the middle of a line. What it writes starts after the
+// last whole one.
+static volatile size_t dy_rec_whole, dy_rec_at;
+static double dy_rec_start, dy_rec_saved;
+
+static void dy_rec_save(void) {
+    size_t done = 0, n = dy_rec_whole;
+    while (done < n) {
+        long k = (long)write(dy_rec_fd, dy_rec_buf + done, (unsigned)(n - done));
+        if (k <= 0) break;
+        done += (size_t)k;
+    }
+    memmove(dy_rec_buf, dy_rec_buf + n, dy_rec_at - n);
+    dy_rec_at -= n;
+    dy_rec_whole = 0;
+}
+static void dy_rec_text(const char *s) {
+    size_t n = strlen(s);
+    if (dy_rec_at + n > sizeof dy_rec_buf) dy_rec_save();
+    if (dy_rec_fd < 0 || dy_rec_at + n > sizeof dy_rec_buf) return;
+    memcpy(dy_rec_buf + dy_rec_at, s, n);
+    dy_rec_at += n;
+}
+static void dy_rec_int(long long v) {
+    char b[32];
+    snprintf(b, sizeof b, " %lld", v);
+    dy_rec_text(b);
+}
+// as short as it can be and still the same number when it is read again
+static void dy_rec_num(double v) {
+    char b[40];
+    snprintf(b, sizeof b, " %.15g", v);
+    if (strtod(b, NULL) != v) snprintf(b, sizeof b, " %.17g", v);
+    dy_rec_text(b);
+}
+static void dy_rec_end(void) {
+    dy_rec_text("\n");
+    dy_rec_whole = dy_rec_at;
+}
+// The clock of a recorded run counts whole nanoseconds from its start, so that
+// the same times can be given again.
+static double dy_rec_clock(void) {
+    int64_t ns = (int64_t)((dy_clock() - dy_rec_start) * 1e9);
+    double t = (double)ns * 1e-9;
+    if (dy_tape_mine) {
+        dy_rec_text("t");
+        dy_rec_int(ns);
+        dy_rec_end();
+        // a program that is killed loses a twentieth of a second at most
+        if (t - dy_rec_saved > 0.05) {
+            dy_rec_saved = t;
+            dy_rec_save();
+        }
+    }
+    return t;
+}
+static void dy_rec_look(void) {
+    dy_rec_text("c");
+    dy_rec_int(dy_looks);
+    dy_rec_end();
+}
+// The run is stopped from outside, or it crashed. What the motors get now comes
+// after this line.
+static void dy_rec_stop(const char *why) {
+    if (!dy_tape_mine) return;
+    dy_rec_at = dy_rec_whole;
+    dy_rec_text("stop ");
+    dy_rec_text(why);
+    dy_rec_int(dy_looks);
+    dy_rec_end();
+}
+static const char *dy_rec_how = "end";
+static void dy_rec_exit(void) {
+    static bool done;
+    if (!dy_tape_mine || done) return;
+    done = true;
+    dy_rec_at = dy_rec_whole;
+    dy_rec_text(dy_rec_how);
+    dy_rec_end();
+    dy_rec_save();
+}
+static void dy_tape_begin(void) {
+    const char *to = getenv("DYNO_RECORD");
+    char name[64];
+    if (!to || !*to) {
+        time_t now = time(NULL);
+        strftime(name, sizeof name, "run-%Y%m%d-%H%M%S.rec", localtime(&now));
+        to = name;
+    }
+    dy_rec_fd = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0644);
+    if (dy_rec_fd < 0) {
+        fprintf(stderr, "can't write the recording %s, so the program doesn't start\n", to);
+        exit(1);
+    }
+    fprintf(stderr, "recording to %s\n", to);
+    dy_tape_mine = true;
+    dy_rec_text(DY_TAPE_HEAD);
+    dy_rec_whole = dy_rec_at;
+    dy_rec_save();
+    dy_rec_start = dy_clock();
+    atexit(dy_rec_exit);
+}
+#endif
+
+#ifdef DY_REPLAY
+static FILE *dy_tape;
+static char dy_tape_line[1024], *dy_tape_at;
+static char dy_tape_kind; // of the next line: t s x m c, S for `stop`, E for `end`, 0 when there is none
+static char dy_tape_name[128];
+static int64_t dy_tape_n, dy_tape_steps;
+static double dy_tape_time;
+static const char *dy_tape_how = "It ended as it did then: the program came to its end";
+
+static char *dy_tape_word(void) {
+    char *p = dy_tape_at;
+    while (*p == ' ') p++;
+    if (!*p || *p == '\n' || *p == '\r') return NULL;
+    char *w = p;
+    while (*p && *p != ' ' && *p != '\n' && *p != '\r') p++;
+    if (*p) *p++ = 0;
+    dy_tape_at = p;
+    return w;
+}
+static void dy_tape_next(void) {
+    dy_tape_kind = 0;
+    while (fgets(dy_tape_line, sizeof dy_tape_line, dy_tape)) {
+        dy_tape_at = dy_tape_line;
+        char *w = dy_tape_word(), *v;
+        if (!w) continue;
+        if (strcmp(w, "end") == 0) {
+            dy_tape_kind = 'E';
+            if (dy_tape_word()) dy_tape_how = "It ended as it did then: with a panic";
+            return;
+        }
+        bool stop = strcmp(w, "stop") == 0;
+        if (w[1] && !stop) continue; // the lines at the top say what the program has
+        dy_tape_kind = stop ? 'S' : w[0];
+        v = dy_tape_word();
+        if (stop || (w[0] != 't' && w[0] != 'c')) {
+            snprintf(dy_tape_name, sizeof dy_tape_name, "%s", v ? v : "");
+            if (!stop) return;
+            v = dy_tape_word();
+        }
+        dy_tape_n = v ? strtoll(v, NULL, 10) : 0;
+        return;
+    }
+}
+static DY_COLD void dy_tape_report(bool same, const char *other) {
+    fflush(stdout);
+    if (same) fprintf(stderr, "the same run again: %lld steps of the recording, %.3f s. %s\n", (long long)dy_tape_steps, dy_tape_time, dy_tape_how);
+    else fprintf(stderr, "not the same run: %.3f s in, %s\n", dy_tape_time, other);
+    _Exit(same ? 0 : 1);
+}
+// What a line of the recording did, and what the program does now.
+static void dy_tape_say(char *b, size_t n, char kind, const char *name, bool then) {
+    switch (kind) {
+    case 't': snprintf(b, n, then ? "looked at the clock" : "looks at the clock"); break;
+    case 'c': snprintf(b, n, then ? "looked at the rules of its motors" : "looks at the rules of its motors"); break;
+    case 's': snprintf(b, n, "%s `%s`", then ? "read" : "reads", name); break;
+    case 'x': snprintf(b, n, "%s `%s`", then ? "called" : "calls", name); break;
+    case 'm': snprintf(b, n, "%s `%s` a value", then ? "gave" : "gives", name); break;
+    case 'S': snprintf(b, n, "was stopped"); break;
+    default: snprintf(b, n, then ? "came to its end" : "comes to its end");
+    }
+}
+static DY_COLD void dy_tape_apart(char kind, const char *name) {
+    char a[200], b[200], all[480];
+    dy_tape_say(a, sizeof a, dy_tape_kind, dy_tape_name, true);
+#ifdef DY_MOTORS
+    if (dy_ended) kind = 'E'; // the value is the motor's `off`
+#endif
+    dy_tape_say(b, sizeof b, kind, name, false);
+    snprintf(all, sizeof all, "the recorded run %s, and this program %s", a, b);
+    dy_tape_report(false, all);
+}
+// The recorded run was stopped here. The motors got their `off` values then, and
+// get them now.
+static DY_COLD void dy_tape_over(char kind, const char *name) {
+    static bool again;
+    static char how[300];
+    if (dy_tape_kind == 0) {
+        dy_tape_how = "The recording was cut off there";
+        dy_tape_report(true, "");
+    }
+    if (again) dy_tape_apart(kind, name);
+    again = true;
+    bool stuck = strcmp(dy_tape_name, "stuck") == 0, crash = strcmp(dy_tape_name, "crash") == 0;
+    const char *why = stuck ? "it was stuck for a tenth of a second with a motor on" : crash ? "it crashed" : "it was stopped from outside";
+    // an answer from C is written down when it has come
+    if ((kind == 's' || kind == 'x') && (stuck || crash)) snprintf(how, sizeof how, "It ended as it did then: %s, and `%s` had not come back", why, name);
+    else snprintf(how, sizeof how, "It ended as it did then: %s", why);
+    dy_tape_how = how;
+    dy_tape_next();
+    dy_shut_down(true);
+    if (dy_tape_kind != 'E' && dy_tape_kind != 0) dy_tape_apart('E', "");
+    dy_tape_report(true, "");
+}
+// The program is at something that the recording has an answer for.
+static void dy_tape_want(char kind, const char *name) {
+    if (dy_tape_kind == kind && (kind == 't' || strcmp(name, dy_tape_name) == 0)) return;
+    if (dy_tape_kind == 'S' || dy_tape_kind == 0) dy_tape_over(kind, name);
+    dy_tape_apart(kind, name);
+}
+static DY_COLD void dy_tape_damaged(void) {
+    fflush(stdout);
+    fprintf(stderr, "the recording is damaged after %lld steps\n", (long long)dy_tape_steps);
+    _Exit(2);
+}
+static long long dy_tape_int(void) {
+    char *w = dy_tape_word();
+    if (!w) dy_tape_damaged();
+    return strtoll(w, NULL, 10);
+}
+static double dy_tape_num(void) {
+    char *w = dy_tape_word();
+    if (!w) dy_tape_damaged();
+    return strtod(w, NULL);
+}
+static DY_COLD void dy_tape_other(const char *then, bool whole, long long i, double d) {
+    char now[40], all[480];
+    if (whole) snprintf(now, sizeof now, "%lld", i);
+    else snprintf(now, sizeof now, "%.15g", d);
+    if (dy_tape_kind == 'm') snprintf(all, sizeof all, "the recorded run gave `%s` %s, and this program gives it %s", dy_tape_name, then, now);
+    else snprintf(all, sizeof all, "the recorded run asked `%s` with %s, and this program asks it with %s", dy_tape_name, then, now);
+    dy_tape_report(false, all);
+}
+// A value that goes out: it has to be the one that went out then.
+static void dy_tape_same_int(long long v) {
+    char *w = dy_tape_word();
+    if (!w) dy_tape_damaged();
+    if (strtoll(w, NULL, 10) != v) dy_tape_other(w, true, v, 0);
+}
+static void dy_tape_same_num(double v) {
+    char *w = dy_tape_word();
+    if (!w) dy_tape_damaged();
+    double r = strtod(w, NULL);
+    if (!(r == v || (r != r && v != v))) dy_tape_other(w, false, 0, v);
+}
+static void dy_tape_done(void) {
+    dy_tape_steps++;
+    dy_tape_next();
+}
+static double dy_tape_clock(void) {
+    dy_tape_want('t', "");
+    dy_tape_time = (double)dy_tape_n * 1e-9;
+    dy_tape_done();
+    return dy_tape_time;
+}
+#ifdef DY_MOTORS
+static void dy_tape_look(void) {
+    if (!dy_tape_mine) return;
+    dy_looks++;
+    if (dy_tape_kind == 'c' && dy_tape_n == dy_looks) {
+        dy_tape_done();
+        dy_check();
+    } else if (dy_tape_kind == 'S' && dy_looks > dy_tape_n) {
+        dy_tape_over('c', "");
+    }
+}
+#endif
+static void dy_tape_exit(void) {
+    if (dy_tape_kind == 'E' || dy_tape_kind == 0) dy_tape_report(true, "");
+    dy_tape_apart('E', "");
+}
+static void dy_tape_begin(void) {
+    const char *from = getenv("DYNO_REPLAY");
+    dy_tape = from ? fopen(from, "rb") : NULL;
+    if (!dy_tape) {
+        fprintf(stderr, "can't read the recording. `dyno replay program.dy run.rec` plays one\n");
+        exit(2);
+    }
+    dy_tape_mine = true;
+    dy_tape_next();
+    atexit(dy_tape_exit);
+}
+#endif
+
 #ifdef DY_MOTORS
 static void dy_motors_off(bool crash); // the generated code has these five
 static bool dy_motors_busy(void);
@@ -205,6 +509,9 @@ static void dy_stuck(void);
 // it is stuck, maybe in C code, and is stopped from here.
 static void *dy_watcher(void *arg) {
     double last = dy_clock(), waited = 0;
+#ifdef DY_REPLAY
+    return arg; // a replay isn't stuck, however long it takes
+#endif
     for (;;) {
         dy_nap(0.005);
         // the computer may have been asleep, so a long nap counts only in part
@@ -245,6 +552,13 @@ static void dy_watch(void) {
 #endif
 #ifdef DY_PARALLEL
 DY_LOCAL bool dy_helper; // only the main thread looks at the rules
+#endif
+#if defined(DY_REPLAY)
+#define DY_LOOK() dy_tape_look()
+#elif defined(DY_RECORD)
+// the watcher asks for a look whenever it likes, so the recording says at which round it came
+#define DY_LOOK() do { if (dy_tape_mine) { dy_looks++; if (dy_due) { dy_rec_look(); dy_check(); } } } while (0)
+#elif defined(DY_PARALLEL)
 #define DY_LOOK() do { if (dy_due && !dy_helper) dy_check(); } while (0)
 #else
 #define DY_LOOK() do { if (dy_due) dy_check(); } while (0)
@@ -371,7 +685,13 @@ static void dy_killed(int s) {
         if (write(2, dy_stuck_text, sizeof dy_stuck_text - 1) < 0) told = true;
     }
 #endif
+#ifdef DY_RECORD
+    dy_rec_stop(s == SIGXCPU ? "stuck" : s == SIGINT || s == SIGTERM || s == SIGHUP ? "outside" : "crash");
+#endif
     dy_shut_down(true);
+#ifdef DY_RECORD
+    dy_rec_exit();
+#endif
     if (s == SIGXCPU) {
 #ifdef DY_LIB
         // A second Dyno library in this process took the signal over from the
@@ -439,6 +759,9 @@ static DY_COLD void dy_panic(const char *loc, const char *msg) {
 #else
 static DY_COLD void dy_stop(void) {
     if (dy_catch) longjmp(*dy_catch, 1);
+#ifdef DY_RECORD
+    dy_rec_how = "end panic";
+#endif
     dy_shut_down(true);
     if (dy_testing) longjmp(dy_test_exit, 1);
     exit(101);
@@ -1088,6 +1411,9 @@ extern void dyno_sleep(double seconds);
 #endif
 
 static double dy_now(void) {
+#ifdef DY_REPLAY
+    return dy_tape_mine ? dy_tape_clock() : dy_tape_time;
+#endif
     if (dy_virtual) {
 #if defined(DY_MOTORS) && !defined(DY_HOST_CLOCK)
         DY_LOCAL double looked;
@@ -1097,6 +1423,8 @@ static double dy_now(void) {
     }
 #ifdef DY_HOST_CLOCK
     return dyno_now();
+#elif defined(DY_RECORD)
+    return dy_rec_clock();
 #else
     return dy_clock();
 #endif
@@ -1108,6 +1436,9 @@ static void dy_wait(double d) {
         dy_virtual_now += d;
         return;
     }
+#ifdef DY_REPLAY
+    return; // the recording has the time, and nothing to wait for
+#endif
 #ifndef DY_BARE
     fflush(stdout);
 #endif

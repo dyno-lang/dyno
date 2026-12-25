@@ -76,6 +76,12 @@ pub struct Gen<'a> {
     /// A test program has no robot: motors only remember what they got, and
     /// sensors read what the test gave them.
     tests: bool,
+    tape: Tape,
+    tape_head: Vec<String>,
+    /// For each recording that a test names: the sensors it has readings of, and how many.
+    recs: Vec<Vec<(String, usize)>>,
+    /// What a recording has differently from the program.
+    wrong: Vec<String>,
 }
 
 macro_rules! ln {
@@ -180,7 +186,19 @@ pub enum For {
     Ros2,
 }
 
+/// A program that writes its run down, or one that gets a run back.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tape {
+    No,
+    Record,
+    Replay,
+}
+
 pub struct Made {
+    /// What the program has from C, as a recording of it says at its top.
+    pub tape: Vec<String>,
+    /// Recordings that tests name and that are of another program.
+    pub wrong: Vec<String>,
     pub settings: String,
     pub body: String,
     pub header: String,
@@ -188,7 +206,7 @@ pub struct Made {
     pub node: Option<Result<Node, Vec<String>>>,
 }
 
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, use_: For) -> Made {
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, use_: For, tape: Tape) -> Made {
     let mcu = use_ == For::Mcu;
     let mut g = Gen {
         ck,
@@ -214,6 +232,10 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         motors: false,
         costs: vec![],
         tests,
+        tape,
+        tape_head: vec![],
+        recs: vec![],
+        wrong: vec![],
     };
     let insts = std::mem::take(&mut g.ck.insts);
     g.motors = insts.iter().any(|f| matches!(f.role, Role::Motor(..)));
@@ -244,6 +266,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let mut protos = String::new();
     let mut code = String::new();
     let mut deep = false;
+    // the sensors that a test can give a recording to: the ones that are asked without values
+    let bare: Vec<&FnInst> = insts.iter().filter(|f| tests && matches!(f.role, Role::Sensor(_)) && f.params.is_empty() && f.ret != Ty::Unit).collect();
+    for (k, r) in std::mem::take(&mut g.ck.tapes).iter().enumerate().filter(|_| tests) {
+        protos.push_str(&g.recorded(k, r, &bare));
+    }
+    let bare: Vec<String> = bare.iter().map(|f| f.name.clone()).collect();
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
         if f.ext {
@@ -314,16 +342,17 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             end.push_str("dy_shut_down(false);\n}\n");
         }
     } else if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| f.name == "main" && !f.test) {
+        let tape_on = if tape == Tape::No { "" } else { "dy_tape_begin();\n    " };
         if let Some((_, e)) = f.ret.as_result() {
             let show = g.show(e, "&b", "r.u.v1.a0", false);
             write!(
                 end,
-                "int main(void) {{\n    dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down(true);\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
+                "int main(void) {{\n    {tape_on}dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down(true);\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
                 g.cty(&f.ret)
             )
             .unwrap();
         } else {
-            write!(end, "int main(void) {{\n    dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
+            write!(end, "int main(void) {{\n    {tape_on}dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
         }
     }
     let helpers = g.helpers();
@@ -392,10 +421,21 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     if !motors.is_empty() {
         settings.push_str("#define DY_MOTORS\n");
     }
+    if tape == Tape::Record {
+        let from = std::path::Path::new(&src.files[0].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+        let head: String = g.tape_head.iter().map(|l| format!("{l}\n")).collect();
+        writeln!(settings, "#define DY_RECORD\n#define DY_TAPE_HEAD {}", c_text(&format!("dyno recording 1\nprogram {from}\n{head}"))).unwrap();
+    }
+    if tape == Tape::Replay {
+        settings.push_str("#define DY_REPLAY\n");
+    }
     if tests && !sensors.is_empty() {
         // every test starts without readings
         settings.push_str("#define DY_GIVEN\n");
         code.push_str("static void dy_given_reset(void) {\n");
+        for n in &bare {
+            writeln!(code, "r_{n}.t = 0;").unwrap();
+        }
         for (n, kept) in &sensors {
             writeln!(code, "t_{n}.n = 0;").unwrap();
             if !kept.is_empty() {
@@ -424,7 +464,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             node = Some(g.ros2(name));
         }
     }
-    Made { settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node }
+    Made { tape: std::mem::take(&mut g.tape_head), wrong: std::mem::take(&mut g.wrong), settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node }
 }
 
 /// The name of a library as the first part of the names of its functions.
@@ -1314,6 +1354,7 @@ impl Gen<'_> {
         } else {
             (self.cty(&f.ret), format!("return x_{name}({});", args.join(", ")))
         };
+        let each = tys.clone();
         let tys = if tys.is_empty() { "void".into() } else { tys.join(", ") };
         let mut proto = match (self.tests, f.role) {
             // a test has no motor. What it would have got is kept for `all_sent`
@@ -1322,6 +1363,9 @@ impl Gen<'_> {
             (true, Role::Sensor(_)) if f.ret != Ty::Unit => self.reading(name, f, &plain),
             _ => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});")),
         };
+        if self.tape != Tape::No && !self.tests {
+            proto = self.taped(name, f, &ret, &each, proto);
+        }
         let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
         let body = match f.role {
             Role::Motor(..) => {
@@ -1357,6 +1401,85 @@ impl Gen<'_> {
         };
         let _ = i;
         (proto, body)
+    }
+
+    /// The numbers that a value from C is on a recording: one, or three for a
+    /// point. Each is the C expression, its C type, and whether it is whole.
+    fn tape_parts(&mut self, t: &Ty, at: &str) -> Vec<(String, String, bool)> {
+        if three(t) {
+            return ["x", "y", "z"].iter().map(|c| (format!("{at}.f_{c}"), "double".to_string(), false)).collect();
+        }
+        let base = match t {
+            Ty::Range(n) => self.ck.ranges[&**n].base.clone(),
+            _ => t.clone(),
+        };
+        vec![(at.to_string(), self.cty(t), matches!(base, Ty::Int(_) | Ty::Bool))]
+    }
+
+    /// With `--record` every function from C writes what it was asked and what it
+    /// said. In a replay nothing from C is there, and the recording answers.
+    fn taped(&mut self, name: &str, f: &FnInst, ret: &str, tys: &[String], real: String) -> String {
+        let (kind, word) = match f.role {
+            Role::Motor(..) | Role::Stop => ('m', "motor"),
+            Role::Sensor(_) => ('s', "sensor"),
+            _ => ('x', "extern"),
+        };
+        let sig: Vec<String> = tys.iter().enumerate().map(|(k, t)| format!("{t} p{k}")).collect();
+        let sig = if sig.is_empty() { "void".to_string() } else { sig.join(", ") };
+        if f.role == Role::Stop {
+            return format!("static void x_{name}({sig});"); // the motor itself has it
+        }
+        let said: Vec<String> = f.params.iter().map(|(v, _)| f.vars[*v].ty.to_string()).collect();
+        let back = if f.ret == Ty::Unit || kind == 'm' { String::new() } else { format!(" -> {}", f.ret) };
+        self.tape_head.push(format!("{word} {name}({}){back}", said.join(", ")));
+        let mut given = vec![];
+        for (k, (v, _)) in f.params.iter().enumerate() {
+            let t = f.vars[*v].ty.clone();
+            given.extend(self.tape_parts(&t, &format!("p{k}")));
+        }
+        let maybe = f.ret.as_option().cloned();
+        let out = match (&maybe, kind) {
+            (_, 'm') => vec![],
+            (Some(t), _) => self.tape_parts(t, &format!("(*p{})", tys.len() - 1)),
+            (None, _) if f.ret == Ty::Unit => vec![],
+            (None, _) => {
+                let t = f.ret.clone();
+                self.tape_parts(&t, "r")
+            }
+        };
+        let pass: Vec<String> = (0..tys.len()).map(|k| format!("p{k}")).collect();
+        let pass = pass.join(", ");
+        let write = |parts: &[(String, String, bool)]| -> String { parts.iter().map(|(e, _, whole)| if *whole { format!("dy_rec_int((long long)({e}));\n") } else { format!("dy_rec_num((double)({e}));\n") }).collect() };
+        let same = |parts: &[(String, String, bool)]| -> String { parts.iter().map(|(e, _, whole)| if *whole { format!("dy_tape_same_int((long long)({e}));\n") } else { format!("dy_tape_same_num((double)({e}));\n") }).collect() };
+        let read = |parts: &[(String, String, bool)]| -> String { parts.iter().map(|(e, c, whole)| if *whole { format!("{e} = ({c})dy_tape_int();\n") } else { format!("{e} = ({c})dy_tape_num();\n") }).collect() };
+        let label = c_text(&format!("{kind} {name}"));
+        if self.tape == Tape::Record {
+            let real = real.replace(&format!("x_{name}("), &format!("q_{name}("));
+            let body = if kind == 'm' {
+                format!("if (dy_tape_mine) {{\ndy_rec_text({label});\n{}dy_rec_end();\n}}\nq_{name}({pass});", write(&given))
+            } else {
+                let (call, give) = match (&maybe, f.ret == Ty::Unit) {
+                    (Some(_), _) => (format!("bool ok = q_{name}({pass});"), "return ok;"),
+                    (None, true) => (format!("q_{name}({pass});"), ""),
+                    (None, false) => (format!("{ret} r = q_{name}({pass});"), "return r;"),
+                };
+                let answer = if maybe.is_some() { format!("dy_rec_int(ok);\nif (ok) {{\n{}}}\n", write(&out)) } else { write(&out) };
+                format!("{call}\nif (dy_tape_mine) {{\ndy_rec_text({label});\n{}dy_rec_text(\" =\");\n{answer}dy_rec_end();\n}}\n{give}", write(&given))
+            };
+            return format!("{real}\nstatic {ret} x_{name}({sig}) {{\n{body}\n}}");
+        }
+        let lost = format!("if (!dy_tape_mine) dy_panic({}, \"a recording has no answer for a call from a parallel loop, where the order isn't the same twice\");\n", c_text(name));
+        let body = if kind == 'm' {
+            format!("dy_tape_want('m', {});\n{}dy_tape_done();", c_text(name), same(&given))
+        } else {
+            let (first, give) = match (&maybe, f.ret == Ty::Unit) {
+                (Some(_), _) => (format!("bool ok = dy_tape_int() != 0;\nif (ok) {{\n{}}}\n", read(&out)), "return ok;".to_string()),
+                (None, true) => (String::new(), String::new()),
+                (None, false) => (format!("{ret} r;\n{}", read(&out)), "return r;".to_string()),
+            };
+            format!("dy_tape_want('{kind}', {});\n{}dy_tape_word();\n{first}dy_tape_done();\n{give}", c_text(name), same(&given))
+        };
+        format!("static {ret} x_{name}({sig}) {{\n{lost}{body}\n}}")
     }
 
     /// A point or a vector crosses to C as three numbers: `const double p[3]` on
@@ -1420,13 +1543,68 @@ impl Gen<'_> {
             "int at = -1;\nfor (int i = 0; i < t_{name}.n; i++) if ({same} && t_{name}.from[i] <= dy_virtual_now && (at < 0 || t_{name}.from[i] >= t_{name}.from[at])) at = i;\nif (at < 0) dy_panic({}, \"this test gave it no reading. Write `given {name}({dots}) = ...` first\");",
             c_text(name)
         );
-        let table = format!("static struct {{ int n; double key[{GIVEN}][{}]; double from[{GIVEN}]; {value} v[{GIVEN}]; }} t_{name};", tys.len().max(1));
+        let mut table = format!("static struct {{ int n; double key[{GIVEN}][{}]; double from[{GIVEN}]; {value} v[{GIVEN}]; }} t_{name};", tys.len().max(1));
+        // After `given recorded(...)` the readings of a run are behind `r_`, with
+        // the time each came. One that can be missing is given once, as the
+        // driver gave it, and the newest one if several have come since.
+        let mut taped = String::new();
+        if tys.is_empty() {
+            let one = self.cty(f.ret.as_option().unwrap_or(&f.ret));
+            write!(table, "\nstatic struct {{ const double *t; const bool *ok; const {one} *v; int n, next; double from; }} r_{name};").unwrap();
+            taped = if f.ret.as_option().is_some() {
+                format!("if (r_{name}.t) {{\nint got = -1;\nfor (; r_{name}.next < r_{name}.n && r_{name}.t[r_{name}.next] <= dy_virtual_now - r_{name}.from; r_{name}.next++) if (r_{name}.ok[r_{name}.next]) got = r_{name}.next;\nif (got < 0) return false;\n*out = r_{name}.v[got];\nreturn true;\n}}\n")
+            } else {
+                format!("if (r_{name}.t) {{\nwhile (r_{name}.next + 1 < r_{name}.n && r_{name}.t[r_{name}.next + 1] <= dy_virtual_now - r_{name}.from) r_{name}.next++;\nreturn r_{name}.v[r_{name}.next];\n}}\n")
+            };
+        }
         if let Some(t) = f.ret.as_option() {
             let ps = ps.iter().cloned().chain([format!("{} *out", self.cty(t))]).collect::<Vec<_>>().join(", ");
-            return format!("{table}\nstatic bool x_{name}({ps}) {{\n{find}\nif (t_{name}.v[at].tag) return false;\n*out = t_{name}.v[at].u.v0.a0;\nreturn true;\n}}");
+            return format!("{table}\nstatic bool x_{name}({ps}) {{\n{taped}{find}\nif (t_{name}.v[at].tag) return false;\n*out = t_{name}.v[at].u.v0.a0;\nreturn true;\n}}");
         }
         let ps = if ps.is_empty() { "void".into() } else { ps.join(", ") };
-        format!("{table}\nstatic {value} x_{name}({ps}) {{\n{find}\nreturn t_{name}.v[at];\n}}")
+        format!("{table}\nstatic {value} x_{name}({ps}) {{\n{taped}{find}\nreturn t_{name}.v[at];\n}}")
+    }
+
+    /// The readings of one recording as tables, for the tests that name it.
+    fn recorded(&mut self, k: usize, r: &crate::tape::Recording, bare: &[&FnInst]) -> String {
+        let number = |w: &str, whole: bool| -> String {
+            if whole {
+                return format!("{}LL", w.parse::<i64>().unwrap_or(0));
+            }
+            match w.parse::<f64>() {
+                Ok(v) if v.is_nan() => "(0.0/0.0)".into(),
+                Ok(v) if v.is_infinite() => format!("({}1.0/0.0)", if v < 0.0 { "-" } else { "" }),
+                Ok(v) => format!("{v:?}"),
+                Err(_) => "0.0".into(),
+            }
+        };
+        let (mut out, mut has) = (String::new(), vec![]);
+        let mut now = vec![];
+        for f in bare {
+            let name = f.name.as_str();
+            now.push(format!("sensor {name}() -> {}", f.ret));
+            let Some(all) = r.readings.get(name).filter(|a| !a.is_empty()) else { continue };
+            let t = f.ret.as_option().unwrap_or(&f.ret).clone();
+            let parts = self.tape_parts(&t, "");
+            let one = self.cty(&t);
+            let (mut times, mut oks, mut values) = (vec![], vec![], vec![]);
+            for (at, reading) in all {
+                times.push(format!("{at:?}"));
+                oks.push(if reading.is_some() { "1" } else { "0" });
+                let numbers: Vec<String> = match reading {
+                    Some(words) if words.len() == parts.len() => parts.iter().zip(words).map(|((field, _, whole), w)| format!("{}{}", if field.is_empty() { String::new() } else { format!("{field} = ") }, number(w, *whole))).collect(),
+                    _ => vec!["0".into()],
+                };
+                values.push(if three(&t) { format!("{{{}}}", numbers.join(", ")) } else { numbers.join(", ") });
+            }
+            writeln!(out, "static const double rt_{k}_{name}[] = {{{}}};\nstatic const bool ro_{k}_{name}[] = {{{}}};\nstatic const {one} rv_{k}_{name}[] = {{{}}};", times.join(", "), oks.join(", "), values.join(", ")).unwrap();
+            has.push((name.to_string(), all.len()));
+        }
+        if let Some((then, now)) = crate::tape::clash(&r.head, &now) {
+            self.wrong.push(format!("{} was made with another program: there it is `{then}`, and here it is `{now}`", r.path));
+        }
+        self.recs.push(has);
+        out
     }
 
     /// And this is the test's side: `given name(...) = reading after 2s`.
@@ -1438,6 +1616,9 @@ impl Gen<'_> {
         let (v, _) = f.params[f.params.len() - 2];
         let reading = if f.vars[v].ptr { format!("*{}", rest[0]) } else { rest[0].clone() };
         let mut out = format!("if (t_{name}.n == {GIVEN}) dy_panic({}, \"a test can give one sensor {GIVEN} readings at most\");\nint i = t_{name}.n++;\n", c_text(name));
+        if keys.is_empty() {
+            writeln!(out, "r_{name}.t = 0;").unwrap();
+        }
         for (k, a) in keys.iter().enumerate() {
             writeln!(out, "t_{name}.key[i][{k}] = (double)({a});").unwrap();
         }
@@ -2536,6 +2717,14 @@ impl Gen<'_> {
             "now" => self.temp(&Ty::F64, "dy_now()"),
             "program_ends" | "program_crashes" => {
                 ln!(self, "dy_program_over({});", p == "program_crashes");
+                "0".into()
+            }
+            "recorded" => {
+                // from here on the sensors of that run read what they read then
+                let E::Int(k) = args[0].kind else { unreachable!() };
+                for (name, n) in self.recs.get(k as usize).cloned().unwrap_or_default() {
+                    ln!(self, "r_{name}.t = rt_{k}_{name};\nr_{name}.ok = ro_{k}_{name};\nr_{name}.v = rv_{k}_{name};\nr_{name}.n = {n};\nr_{name}.next = 0;\nr_{name}.from = dy_virtual_now;");
+                }
                 "0".into()
             }
             "sleep" => {

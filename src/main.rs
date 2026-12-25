@@ -6,6 +6,7 @@ mod hir;
 mod lexer;
 mod machine;
 mod parser;
+mod tape;
 mod units;
 
 use ast::Program;
@@ -25,6 +26,7 @@ dyno 0.2.0
   dyno build file.dy          build a program
   dyno test file.dy           run the tests in a file
   dyno check file.dy          look for mistakes without building
+  dyno replay file.dy run.rec play a recorded run again, without the robot
   dyno emit file.dy           print the C code
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
@@ -40,6 +42,8 @@ options
   --release    optimise, and stop checking whole numbers for overflow
   --native     use every instruction this computer has
   --sanitize   build with the address and undefined behaviour sanitizers
+  --record     let `run` and `build` make a program that writes its run to a
+               file: the one that DYNO_RECORD names, or run-DATE-TIME.rec
   --host-clock take the time from `double dyno_now(void)` and
                `void dyno_sleep(double seconds)` in the linked C code
   --tests      let `emit` print the test program
@@ -173,7 +177,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" | "--record" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -191,8 +195,26 @@ fn main() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2", "replay"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
+    }
+    // a replay has the recording where the C code would be, and needs none
+    let replay = cmd == "replay";
+    let (recording, linked) = match (replay, linked) {
+        (true, [r]) => (Some(r.clone()), &[][..]),
+        (true, _) => fail("`dyno replay` takes the program and one recording: `dyno replay file.dy run.rec`"),
+        _ => (None, linked),
+    };
+    let tape = match (replay, flags.contains("--record")) {
+        (true, _) => gen::Tape::Replay,
+        (_, true) => gen::Tape::Record,
+        _ => gen::Tape::No,
+    };
+    if tape != gen::Tape::No && flags.contains("--host-clock") {
+        fail("a recording has the time of the computer's own clock in it, so it can't be made or played with `--host-clock`");
+    }
+    if tape == gen::Tape::Record && !matches!(cmd.as_str(), "run" | "build") {
+        fail("`--record` goes with `run` and `build`");
     }
     JSON.set(flags.contains("--json")).unwrap();
     let path = Path::new(file);
@@ -203,10 +225,20 @@ fn main() {
     }
     let mut ck = check::Checker::new();
     let testing = cmd == "test" || (cmd == "emit" && flags.contains("--tests"));
+    ck.files = src.files.iter().map(|f| f.0.clone()).collect();
     ck.program(&program);
+    if testing && ck.errors.is_empty() {
+        // the recordings that tests give to the sensors
+        for (at, span) in ck.recordings.clone() {
+            match tape::read(&at) {
+                Ok(r) => ck.tapes.push(r),
+                Err(e) => ck.errors.push(*diag("D064", span, e)),
+            }
+        }
+    }
     let mcu = cmd == "mcu" || (cmd == "emit" && flags.contains("--mcu"));
     let ros = cmd == "ros2";
-    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build" | "ros2")) {
+    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build" | "ros2" | "replay")) {
         match program.funcs.iter().find(|f| f.name == "main") {
             None if mcu || ros => {}
             None => fail(&format!("{file} has no `fn main()`")),
@@ -294,7 +326,13 @@ fn main() {
     }
     let release = flags.contains("--release");
     let use_ = if mcu { gen::For::Mcu } else if ros { gen::For::Ros2 } else { gen::For::C };
-    let gen::Made { settings, body, header, python, node } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_);
+    let gen::Made { tape: has, wrong, settings, body, header, python, node } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_, tape);
+    if let Some(r) = &recording {
+        same_program(r, file, &has);
+    }
+    if !wrong.is_empty() {
+        fail(&wrong.join("\n"));
+    }
     let settings = format!("{settings}{}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" }, if mcu { "#define DY_BARE\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
@@ -453,7 +491,11 @@ fn main() {
     if cmd == "build" {
         clean(0)
     }
-    match Command::new(&exe).status() {
+    let mut run = Command::new(&exe);
+    if let Some(r) = &recording {
+        run.env("DYNO_REPLAY", r);
+    }
+    match run.status() {
         Ok(s) => clean(s.code().unwrap_or_else(|| {
             eprintln!("the program was stopped by the system ({s})");
             134
@@ -462,6 +504,15 @@ fn main() {
             eprintln!("can't start the program: {e}");
             clean(2)
         }
+    }
+}
+
+/// Played with a program that has a function from C differently, the numbers
+/// of a recording would mean something else.
+fn same_program(recording: &str, file: &str, has: &[String]) {
+    let r = tape::read(recording).unwrap_or_else(|e| fail(&e));
+    if let Some((then, now)) = tape::clash(&r.head, has) {
+        fail(&format!("{recording} was made with another program: there it is `{then}`, and in {file} it is `{now}`"));
     }
 }
 

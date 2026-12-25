@@ -117,6 +117,12 @@ pub struct Checker {
     /// where a `to` took the unit off a measurement
     plain: HashSet<Span>,
     pub errors: Vec<Diag>,
+    /// The source files. A recording that a test names is looked for next to its file.
+    pub files: Vec<String>,
+    /// The recordings that tests name, and where the first one does.
+    pub recordings: Vec<(String, Span)>,
+    /// What is in them, once they are read.
+    pub tapes: Vec<crate::tape::Recording>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -255,6 +261,9 @@ impl Checker {
             finite: HashSet::new(),
             plain: HashSet::new(),
             errors: vec![],
+            files: vec![],
+            recordings: vec![],
+            tapes: vec![],
         }
     }
 
@@ -2239,6 +2248,27 @@ impl Checker {
                         return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`");
                     };
                     return self.call_fn(&d, None, &[], h, span);
+                }
+                if n == "recorded'given" {
+                    let path = match args {
+                        [(false, Expr { kind: EK::Str(parts), .. })] => match &parts[..] {
+                            [Part::Text(t)] => Some(t.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let Some(path) = path else {
+                        return err_hint("D064", span, "`given recorded` takes the file of one recording", "write `given recorded(\"run.rec\")`. A recording is made with `dyno run file.dy hw.c --record`");
+                    };
+                    let at = match self.files.get(span.file as usize) {
+                        Some(f) => std::path::Path::new(f).with_file_name(&path).to_string_lossy().into_owned(),
+                        None => path,
+                    };
+                    let i = self.recordings.iter().position(|r| r.0 == at).unwrap_or_else(|| {
+                        self.recordings.push((at, span));
+                        self.recordings.len() - 1
+                    });
+                    return Ok(te(E::Prim("recorded", vec![te(E::Int(i as i128), Ty::Int(INT), span)]), Ty::Unit, span));
                 }
                 if let (Some(s), Some(d)) = (n.strip_suffix("'given"), self.funcs.get(n)) {
                     // the last two are the reading and its delay, the others are what the sensor is asked with
