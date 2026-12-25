@@ -959,8 +959,9 @@ tests run as that program:
 file from this list it says what stands in the way, and ends with 4.
 
 One thing differs: how deep a function can call itself, or a value can be
-nested, before the stack is full. The panic is the same, the depth is not. A
-test that is there to fill the stack wants `--built`.
+nested, before the stack is full. The panic is the same, the depth is not, so
+one of the two can get through where the other stops. A test that is there to
+fill the stack wants `--built`.
 
 ## A recording of a run
 
