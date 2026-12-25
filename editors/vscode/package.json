@@ -1,7 +1,7 @@
 {
   "name": "dyno",
   "displayName": "Dyno",
-  "description": "Colours for the Dyno language, and the compiler's mistakes each time you save",
+  "description": "Colours for the Dyno language, the compiler's mistakes while you type, types and declarations",
   "version": "0.1.0",
   "publisher": "dyno-lang",
   "license": "MIT",

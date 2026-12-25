@@ -137,8 +137,10 @@ assert.deepStrictEqual(mistakes('{"code":"D1","message":"x","file":"a.dy","line"
 
 // ---- the extension, with the editor stood in for ----
 
+const url = require('url');
 const shown = new Map();
-const calls = { open: [], save: [], close: [], commands: {}, warned: [] };
+let calls;
+const uri = (f) => ({ fsPath: f, scheme: 'file', toString: () => url.pathToFileURL(f).href });
 const vscode = {
     Range: class {
         constructor(a, b, c, d) {
@@ -150,16 +152,34 @@ const vscode = {
             Object.assign(this, { range, message, severity });
         }
     },
+    Hover: class {
+        constructor(contents, range) {
+            Object.assign(this, { contents, range });
+        }
+    },
+    MarkdownString: class {
+        constructor(value) {
+            this.value = value;
+        }
+    },
+    Location: class {
+        constructor(uri, range) {
+            Object.assign(this, { uri, range });
+        }
+    },
     DiagnosticSeverity: { Error: 0 },
-    Uri: { file: (f) => ({ fsPath: f, scheme: 'file' }) },
+    Uri: { file: uri, parse: (text) => uri(url.fileURLToPath(text)) },
     languages: {
-        createDiagnosticCollection: () => ({ set: (uri, list) => shown.set(uri.fsPath, list), delete: (uri) => shown.delete(uri.fsPath), dispose() {} }),
+        createDiagnosticCollection: () => ({ set: (uri, list) => shown.set(uri.fsPath, list), delete: (uri) => shown.delete(uri.fsPath), clear: () => shown.clear(), dispose() {} }),
+        registerHoverProvider: (language, provider) => (calls.hover = provider.provideHover),
+        registerDefinitionProvider: (language, provider) => (calls.definition = provider.provideDefinition),
     },
     workspace: {
         getConfiguration: () => ({ get: () => vscode.path }),
-        onDidOpenTextDocument: (f) => calls.open.push(f),
-        onDidSaveTextDocument: (f) => calls.save.push(f),
-        onDidCloseTextDocument: (f) => calls.close.push(f),
+        onDidOpenTextDocument: (f) => (calls.open = f),
+        onDidChangeTextDocument: (f) => (calls.change = f),
+        onDidSaveTextDocument: (f) => (calls.save = f),
+        onDidCloseTextDocument: (f) => (calls.close = f),
         textDocuments: [],
     },
     window: { showWarningMessage: (text) => calls.warned.push(text), terminals: [] },
@@ -169,54 +189,172 @@ const vscode = {
 const load = Module._load;
 Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...rest));
 const extension = require('./extension');
-const doc = (f) => ({ languageId: 'dyno', uri: vscode.Uri.file(f) });
-const soon = (test) =>
-    new Promise((done, failed) => {
+// a file in the editor: what is on the disk until it is typed in
+const doc = (f) => ({ languageId: 'dyno', uri: uri(f), version: 1, text: fs.readFileSync(f, 'utf8'), getText() {
+    return this.text;
+} });
+const type = (d, text) => {
+    d.text = text;
+    d.version += 1;
+    calls.change({ document: d });
+};
+// the place of `word` in a file in the editor, `skip` characters into it
+const at = (d, word, skip = 0) => {
+    const before = d.text.slice(0, d.text.indexOf(word) + skip).split('\n');
+    return { line: before.length - 1, character: before[before.length - 1].length };
+};
+const soon = (test) => {
+    // made here, so that it says which line waited
+    const late = new Error('nothing came');
+    return new Promise((done, failed) => {
         const start = Date.now();
         const look = () => {
             if (test()) return done();
-            if (Date.now() - start > 20000) return failed(new Error('nothing came'));
+            if (Date.now() - start > 20000) return failed(late);
             setTimeout(look, 20);
         };
         look();
     });
+};
+const start = (program) => {
+    vscode.path = program;
+    calls = { commands: {}, warned: [] };
+    shown.clear();
+    extension.activate({ subscriptions: [] });
+};
+const hw = path.join(dir, 'hw.dy');
 
 (async () => {
-    extension.activate({ subscriptions: [] });
+    // ---- with `dyno lsp` ----
+    start(dyno);
     assert.ok(calls.commands['dyno.test'] && calls.commands['dyno.guide']);
 
-    calls.open[0](doc(bad));
+    let b = doc(bad);
+    calls.open(b);
     await soon(() => shown.has(bad));
     assert.strictEqual(shown.get(bad).length, 1);
     assert.deepStrictEqual({ ...shown.get(bad)[0].range }, { a: 1, b: 12, c: 1, d: 19 });
     assert.strictEqual(shown.get(bad)[0].code, 'D011');
+    assert.strictEqual(shown.get(bad)[0].source, 'dyno');
+    assert.ok(shown.get(bad)[0].message.includes('left is in `m`, right is in `s`'));
+
+    // mended in the editor and not saved: it is gone while the file on the disk is as it was
+    type(b, 'fn main() {\n    let d = 5m + 3m // ağ 🙂\n    print(d)\n}\n');
+    await soon(() => shown.get(bad).length === 0);
+    assert.ok(fs.readFileSync(bad, 'utf8').includes('5m + 3s'));
+    // and back, behind text that is longer in bytes than in characters
+    type(b, 'fn main() {\n    let d = 5m\n    print("ağ 🙂 {d + 3s}")\n}\n');
+    await soon(() => shown.get(bad).length === 1);
+    assert.deepStrictEqual({ ...shown.get(bad)[0].range }, { a: 2, b: 18, c: 2, d: 24 });
+    type(b, 'fn main() {\n    let d = 5m\n    print("ağ 🙂 {d + 3m}")\n}\n');
+    await soon(() => shown.get(bad).length === 0);
+
+    // what is under the mouse, and where it is declared
+    let h = await calls.hover(b, at(b, '{d + 3m}', 1));
+    assert.ok(h.contents.value.includes('d: m'), h.contents.value);
+    assert.deepStrictEqual({ ...h.range }, { a: 2, b: 18, c: 2, d: 19 });
+    assert.strictEqual(await calls.hover(b, at(b, 'ağ')), null);
+    let where = await calls.definition(b, at(b, '{d + 3m}', 1));
+    assert.strictEqual(where.uri.fsPath, bad);
+    assert.deepStrictEqual({ ...where.range }, { a: 1, b: 8, c: 1, d: 9 });
 
     // the mistake is in the file that this one uses, and goes away when that is mended
-    calls.open[0](doc(uses));
-    await soon(() => shown.has(path.join(dir, 'hw.dy')));
-    assert.strictEqual(shown.get(path.join(dir, 'hw.dy')).length, 1);
+    const u = doc(uses);
+    calls.open(u);
+    await soon(() => shown.has(hw));
+    assert.strictEqual(shown.get(hw).length, 1);
+    assert.deepStrictEqual(shown.get(uses), []);
+    // a name from that file
+    h = await calls.hover(u, at(u, 'far()'));
+    assert.ok(h.contents.value.includes('fn far() -> m'), h.contents.value);
+    where = await calls.definition(u, at(u, 'far()'));
+    assert.strictEqual(where.uri.fsPath, hw);
+    assert.deepStrictEqual({ ...where.range }, { a: 0, b: 3, c: 0, d: 6 });
+    file('hw.dy', 'fn far() -> m {\n    2m\n}\n');
+    calls.save(u);
+    await soon(() => shown.get(hw).length === 0);
+
+    // other files are left alone, and a closed file shows nothing
+    calls.open({ languageId: 'c', uri: uri(path.join(dir, 'x.c')) });
+    type(b, 'fn main() {\n    let d = 5m + 3s\n}\n');
+    await soon(() => shown.get(bad).length === 1);
+    calls.close(b);
+    await soon(() => shown.get(bad).length === 0);
+    assert.deepStrictEqual(calls.warned, []);
+    // the server is told to stop, and does
+    assert.strictEqual(await extension.deactivate(), 0);
+
+    // ---- a server that stops in the middle: the old way from then on ----
+    // this one ends its server when the file `stops.now` is there
+    const stops = file('stops', `#!/bin/sh\nif [ "$1" != lsp ]; then exec "${dyno}" "$@"; fi\n"${dyno}" lsp <&0 &\nwhile [ ! -e "$0.now" ]; do sleep 0.05; done\nkill $!\n`);
+    fs.chmodSync(stops, 0o755);
+    start(stops);
+    b = doc(bad);
+    vscode.workspace.textDocuments = [b, { languageId: 'c', uri: uri(path.join(dir, 'x.c')) }];
+    calls.open(b);
+    await soon(() => shown.has(bad) && shown.get(bad).length === 1);
+    type(b, 'fn main() {\n    let d = 5m + 3m\n}\n');
+    await soon(() => shown.get(bad).length === 0);
+    file('stops.now', '');
+    await soon(() => calls.warned.length === 1);
+    assert.ok(calls.warned[0].includes('`dyno lsp` has stopped'));
+    // what is shown now is what `dyno check` says about the file on the disk
+    await soon(() => shown.has(bad) && shown.get(bad).length === 1);
+    assert.strictEqual(await calls.hover(b, at(b, 'let d', 4)), null);
+    fs.writeFileSync(bad, 'fn main() {\n    let d = 5m + 3m\n    print(d)\n}\n');
+    calls.save(b);
+    await soon(() => shown.get(bad).length === 0);
+    await extension.deactivate();
+    vscode.workspace.textDocuments = [];
+    fs.writeFileSync(bad, 'fn main() {\n    let d = 5m + 3s\n}\n');
+
+    // ---- an older dyno, which has no `lsp`: `dyno check` on open and save ----
+    const older = file('older', `#!/bin/sh\nif [ "$1" = lsp ]; then echo "unknown command lsp" >&2; exit 1; fi\nexec "${dyno}" "$@"\n`);
+    fs.chmodSync(older, 0o755);
+    start(older);
+    b = doc(bad);
+    calls.open(b);
+    await soon(() => shown.has(bad));
+    assert.strictEqual(shown.get(bad).length, 1);
+    assert.deepStrictEqual({ ...shown.get(bad)[0].range }, { a: 1, b: 12, c: 1, d: 19 });
+    assert.strictEqual(shown.get(bad)[0].code, 'D011');
+    assert.strictEqual(await calls.hover(b, at(b, 'let d', 4)), null);
+    assert.strictEqual(await calls.definition(b, at(b, 'let d', 4)), null);
+
+    // the mistake is in the file that this one uses, and goes away when that is mended
+    file('hw.dy', 'fn far() -> m {\n    2s\n}\n');
+    calls.open(doc(uses));
+    await soon(() => shown.has(hw));
+    assert.strictEqual(shown.get(hw).length, 1);
     assert.deepStrictEqual(shown.get(uses), []);
     file('hw.dy', 'fn far() -> m {\n    2m\n}\n');
-    calls.save[0](doc(uses));
-    await soon(() => !shown.has(path.join(dir, 'hw.dy')));
+    calls.save(doc(uses));
+    await soon(() => !shown.has(hw));
 
-    // mended and saved
-    fs.writeFileSync(bad, 'fn main() {\n    let d = 5m + 3m\n    print(d)\n}\n');
-    calls.save[0](doc(bad));
+    // typing changes nothing, saving does
+    type(b, 'fn main() {\n    let d = 5m + 3m\n    print(d)\n}\n');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.strictEqual(shown.get(bad).length, 1);
+    fs.writeFileSync(bad, b.text);
+    calls.save(b);
     await soon(() => shown.get(bad).length === 0);
 
     // other files are left alone
-    calls.open[0]({ languageId: 'c', uri: vscode.Uri.file(path.join(dir, 'x.c')) });
-    calls.close[0](doc(bad));
-    assert.ok(!shown.has(bad));
+    calls.open({ languageId: 'c', uri: uri(path.join(dir, 'x.c')) });
+    calls.close(b);
+    await soon(() => !shown.has(bad));
+    assert.deepStrictEqual(calls.warned, []);
+    await extension.deactivate();
 
-    // no dyno on this computer: say so once, and show nothing
-    vscode.path = path.join(dir, 'no-such-dyno');
-    calls.open[0](doc(bad));
-    calls.open[0](doc(good));
+    // ---- no dyno on this computer: say so once, and show nothing ----
+    start(path.join(dir, 'no-such-dyno'));
+    calls.open(doc(bad));
+    calls.open(doc(good));
     await soon(() => calls.warned.length > 0);
     await new Promise((r) => setTimeout(r, 300));
     assert.strictEqual(calls.warned.length, 1);
+    assert.strictEqual(shown.size, 0);
+    await extension.deactivate();
 
     fs.rmSync(dir, { recursive: true });
     console.log('the extension does what it should');

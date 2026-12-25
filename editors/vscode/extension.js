@@ -1,12 +1,18 @@
-// Shows what `dyno check` says about a file, each time it is opened or saved.
+// Shows what dyno says about a file. With `dyno lsp` that is while you type,
+// with the type of what the mouse is on and the way to where a name is
+// declared. An older dyno has no `lsp`: then `dyno check` runs each time a file
+// is opened or saved, and that is all.
 const vscode = require('vscode');
 const path = require('path');
 const { execFile } = require('child_process');
 const { mistakes } = require('./mistakes');
+const { Client } = require('./client');
 
 function dyno() {
     return vscode.workspace.getConfiguration('dyno').get('path') || 'dyno';
 }
+
+let client = null;
 
 function activate(context) {
     const shown = vscode.languages.createDiagnosticCollection('dyno');
@@ -15,7 +21,6 @@ function activate(context) {
     let told = false;
 
     function check(doc) {
-        if (doc.languageId !== 'dyno' || doc.uri.scheme !== 'file') return;
         const file = doc.uri.fsPath;
         execFile(dyno(), ['check', '--json', file], { cwd: path.dirname(file), timeout: 30000 }, (error, stdout, stderr) => {
             if (error && error.code === 'ENOENT') {
@@ -42,13 +47,66 @@ function activate(context) {
         });
     }
 
+    function forget(doc) {
+        for (const f of places.get(doc.uri.fsPath) || []) shown.delete(vscode.Uri.file(f));
+        places.delete(doc.uri.fsPath);
+    }
+
+    const mine = (doc) => doc.languageId === 'dyno' && doc.uri.scheme === 'file';
+    const range = (r) => new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+
+    let serving = false;
+    const server = new Client(
+        dyno(),
+        (method, params) => {
+            if (method !== 'textDocument/publishDiagnostics') return;
+            const list = params.diagnostics.map((m) => {
+                const d = new vscode.Diagnostic(range(m.range), m.message, vscode.DiagnosticSeverity.Error);
+                d.source = 'dyno';
+                d.code = m.code;
+                return d;
+            });
+            shown.set(vscode.Uri.parse(params.uri), list);
+        },
+        () => {
+            // it was there and is gone: the old way, with what is on the disk
+            if (!serving) return;
+            serving = false;
+            shown.clear();
+            vscode.window.showWarningMessage('Dyno: `dyno lsp` has stopped. Until the window is loaded again, mistakes are shown each time a file is saved.');
+            vscode.workspace.textDocuments.filter(mine).forEach(check);
+        }
+    );
+    client = server;
+    const ready = server.ask('initialize', { processId: process.pid, rootUri: null, capabilities: {} }).then((answer) => {
+        serving = !!answer;
+        if (serving) server.tell('initialized', {});
+    });
+
+    // What happens to a file goes to the server if there is one, in the order
+    // it happened, and else the old way.
+    const either = (withServer, without) => (doc) => {
+        if (mine(doc)) ready.then(() => (serving ? withServer(doc) : without && without(doc)));
+    };
+    const name = (doc) => ({ uri: doc.uri.toString() });
+    const opened = either((doc) => server.tell('textDocument/didOpen', { textDocument: { ...name(doc), languageId: 'dyno', version: doc.version, text: doc.getText() } }), check);
+    // the whole text each time: these files are small
+    const changed = either((doc) => server.tell('textDocument/didChange', { textDocument: { ...name(doc), version: doc.version }, contentChanges: [{ text: doc.getText() }] }));
+    const saved = either((doc) => server.tell('textDocument/didSave', { textDocument: name(doc) }), check);
+    const closed = either((doc) => server.tell('textDocument/didClose', { textDocument: name(doc) }), forget);
+    const asks = (method, doc, at) => ready.then(() => (serving ? server.ask(method, { textDocument: name(doc), position: { line: at.line, character: at.character } }) : null));
+
     context.subscriptions.push(
         shown,
-        vscode.workspace.onDidOpenTextDocument(check),
-        vscode.workspace.onDidSaveTextDocument(check),
-        vscode.workspace.onDidCloseTextDocument((doc) => {
-            for (const f of places.get(doc.uri.fsPath) || []) shown.delete(vscode.Uri.file(f));
-            places.delete(doc.uri.fsPath);
+        vscode.workspace.onDidOpenTextDocument(opened),
+        vscode.workspace.onDidChangeTextDocument((change) => changed(change.document)),
+        vscode.workspace.onDidSaveTextDocument(saved),
+        vscode.workspace.onDidCloseTextDocument(closed),
+        vscode.languages.registerHoverProvider('dyno', {
+            provideHover: (doc, at) => asks('textDocument/hover', doc, at).then((r) => (r ? new vscode.Hover(new vscode.MarkdownString(r.contents.value), r.range && range(r.range)) : null)),
+        }),
+        vscode.languages.registerDefinitionProvider('dyno', {
+            provideDefinition: (doc, at) => asks('textDocument/definition', doc, at).then((r) => (r ? new vscode.Location(vscode.Uri.parse(r.uri), range(r.range)) : null)),
         }),
         vscode.commands.registerCommand('dyno.test', () => {
             const doc = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
@@ -66,9 +124,14 @@ function activate(context) {
             });
         })
     );
-    vscode.workspace.textDocuments.forEach(check);
+    vscode.workspace.textDocuments.forEach(opened);
 }
 
-function deactivate() {}
+// The server's exit code, when it has ended.
+function deactivate() {
+    const server = client;
+    client = null;
+    return server ? server.stop() : undefined;
+}
 
 module.exports = { activate, deactivate };
