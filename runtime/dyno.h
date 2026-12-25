@@ -1503,7 +1503,7 @@ static inline void dy_map_link(dy_map *m, uint32_t h, int64_t i) {
 }
 
 // Writes the row anew, without the pairs that were taken out, with room for
-// `least` pairs and for as many more as it has. So a map that only grows
+// `least` pairs and for twice as many as it holds. So a map that only grows
 // doubles, and one that loses as many keys as it gets stays the size it is.
 static __attribute__((noinline)) void dy_map_room(dy_map *m, int64_t size, int64_t least) {
     int64_t cap = 1;
