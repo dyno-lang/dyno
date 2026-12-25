@@ -870,6 +870,30 @@ no test made these rules stop their motor:
 That happens when the program looks at the same thing first and never asks the
 motor. Ask the motor itself in the test: `assert !drive(10deg/s)`.
 
+`dyno test` runs the tests inside `dyno`, from the program it has just checked.
+Nothing is built and no C compiler is asked, so a run takes about as long as
+`dyno check`. The tests give what the built program gives: the same text, the
+same panics at the same lines, the same numbers to the last digit.
+
+A file that needs what only a built program has is built first, and then its
+tests run as that program:
+
+- C code: a C file, an object or a library after the program, or an `extern fn`
+- a test that plays a recording with `given recorded(...)`
+- `--release`, `--sanitize` or `--native`
+- `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp` or `ln`, with the
+  `dyno` for Windows and the one that is downloaded for Linux. These come from
+  the C library, a built program has another one there, and the last digit of
+  an answer can differ. A frame that is turned by an angle from a reading
+  uses `sin` and `cos` too
+
+`dyno test arm.dy --built` builds in any case. `--direct` never builds: for a
+file from this list it says what stands in the way, and ends with 4.
+
+One thing differs: how deep a function can call itself, or a value can be
+nested, before the stack is full. The panic is the same, the depth is not. A
+test that is there to fill the stack wants `--built`.
+
 ## A recording of a run
 
 ```
@@ -1044,6 +1068,10 @@ dyno fmt file.dy              put a file into the layout of this page
 dyno lsp                      a language server, for an editor
 dyno guide                    print this page
 ```
+
+`dyno test file.dy --built` builds the tests into a program before it runs
+them, and `--direct` runs them without building or says why it can't. "Tests"
+has the rest.
 
 `--json` prints every mistake as one line with `code`, `message`, `file`, `line`,
 `col`, where it ends (`end_line`, `end_col`) and `fix`. `--release` optimises,
