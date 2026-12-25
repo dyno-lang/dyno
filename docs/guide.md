@@ -529,8 +529,11 @@ for mut x in list { x += 1 }        // changes the items
 ```
 
 `&&`, `||` and `!` work on `bool`. `break` and `continue` do what you expect.
-A block gives back its last line. Inside `for mut x in list` the list itself
-can't be used: the loop has it.
+A block gives back its last line. Inside a loop its list can be read but not
+changed. In `for mut x in list` an item can't go into a call together with the
+list it is in, as in `f(mut x, list)`: pass `list.copy()`. And where the items
+own memory, as a `str` or a list does, the list can't be used at all in there:
+the loop has it.
 
 ## Time
 
