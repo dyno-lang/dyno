@@ -279,6 +279,22 @@ fn turns(f: &Family, standin: &[&str]) {
     });
 }
 
+/// A servo that stands a little past the first step of its turn reads as
+/// that, and is never sent to a step that there is not.
+fn past_the_end(f: &Family) {
+    let Some(python) = python() else { return };
+    twice("past the end", || {
+        let s = StandIn::start(f, python, &["--at=-5"]);
+        let p = probe(f, &s.port, &["turn", "-0.5", "0.2"]);
+        let log = s.end();
+        let want = (-5.0 - f.middle) / f.per_rad;
+        check!(p.first && (p.angles[0].1 - want).abs() < 1e-4, "not {want} rad at first:\n{}", p.text);
+        check!(log.refused == 0 && log.power && !log.goals.is_empty(), "the stand-in saw\n{}", log.text);
+        check!(log.goals.iter().all(|g| g.goal == 0.0) && log.ended_at.abs() < 1.5, "it was sent past the first step:\n{}", log.text);
+        Ok(())
+    });
+}
+
 /// A servo that stops answering, or answers with a wrong checksum: no reading
 /// from then on, and it is sent no further than the lead.
 fn goes_quiet(f: &Family, how: &str) {
@@ -549,6 +565,10 @@ macro_rules! family {
             #[test]
             fn held() {
                 super::held(&$family)
+            }
+            #[test]
+            fn past_the_end() {
+                super::past_the_end(&$family)
             }
             #[test]
             fn other_mode() {

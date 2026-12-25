@@ -114,6 +114,9 @@ static void bus_put(struct bus *b, const uint8_t *p, int n) {
 
 static bool bus_hurry(struct bus *b) { return atomic_load(&b->stops) != b->seen; }
 
+// A servo can stand a little past the ends of its turn. It is not sent there.
+static double bus_inside(const struct kind *k, double step) { return fmin(fmax(step, k->low), k->high); }
+
 // Sends a question and waits for its answer, which goes to `a`. The answer may
 // come in pieces, behind the question itself on a bus that echoes, and behind
 // bytes that are no packet. Whatever is no whole packet with a right checksum
@@ -167,8 +170,8 @@ static void *bus_run(void *arg) {
             if (v == 0 && asked[i] != atomic_load(&s->told)) stopping = true;
             if (v != 0 && fresh) {
                 if (!s->on) {
-                    s->goal = at;
-                    k->hold(b, s->id, (int)at);
+                    s->goal = bus_inside(k, at);
+                    k->hold(b, s->id, (int)s->goal);
                     s->on = true;
                 }
                 // The speed becomes the next place by the clock. The place
@@ -177,13 +180,13 @@ static void *bus_run(void *arg) {
                 double next = s->goal + v * dt, far = at + (v > 0 ? lead : -lead);
                 s->behind = v > 0 ? next > far : next < far;
                 if (s->behind) next = v > 0 ? fmax(s->goal, far) : fmin(s->goal, far);
-                s->goal = fmin(fmax(next, k->low), k->high);
+                s->goal = bus_inside(k, next);
                 s->moving = true;
             } else if (v == 0 && s->moving) {
                 // Stopped: the place stays, and the servo comes to rest there, a
                 // little ahead of where it is now. One that was a whole lead
                 // behind would go on pushing, so it stays where it got to.
-                if (fresh && s->behind) s->goal = at;
+                if (fresh && s->behind) s->goal = bus_inside(k, at);
                 s->moving = false;
             }
             if (s->on) {
