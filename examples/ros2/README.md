@@ -9,17 +9,17 @@ its motor and the function it exports are the topics of the node:
 - `go` (std_msgs/Float64, m/s), in: the speed somebody wants
 - `drive` (std_msgs/Float64, m/s), out: what the motor gets
 
-The tests below run in the `ros:jazzy` container on GitHub after every push.
-This base is made up. A node of the same shape, written by hand, turns a joint
-of a real robot in [`../pincer1`](../pincer1), and what the written node does
-about threads comes from there.
+The tests below run in the `ros:humble` and `ros:jazzy` containers on GitHub
+after every push. This base is made up. A node of the same shape, written by
+hand, turns a joint of a real robot in [`../pincer1`](../pincer1), and what the
+written node does about threads comes from there.
 
 ## Build and run
 
-You need ROS 2 (this is tried with Jazzy) and `dyno`.
+You need ROS 2 (this is tried with Humble and Jazzy) and `dyno`.
 
 ```sh
-source /opt/ros/jazzy/setup.bash
+source /opt/ros/jazzy/setup.bash    # or humble
 mkdir -p ws/src
 dyno ros2 base.dy -o ws/src/base
 cd ws
@@ -81,6 +81,7 @@ fails unless it sees all of this on `drive`:
   not before the last reading is 300 ms old
 - after Ctrl+C the motor gets its `off` value, and the node ends
 
-`.github/workflows/ros2.yml` does all of this in the `ros:jazzy` container,
-and the same for three more programs in `tests/ros2`: one with a `main`, one
-that ends by itself, and one that gets stuck, panics and crashes.
+`.github/workflows/ros2.yml` does all of this in the `ros:humble` and
+`ros:jazzy` containers, and the same for three more programs in `tests/ros2`:
+one with a `main`, one that ends by itself, and one that gets stuck, panics and
+crashes.
