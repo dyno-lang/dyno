@@ -1,0 +1,50 @@
+# Builds the programs to download for a tag such as v0.1.0. Started by hand it
+# only builds and tries them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl, so that the program runs on any Linux, old ones too
+          - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, name: macos-arm64, target: aarch64-apple-darwin }
+          - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # nothing to install next to dyno.exe
+      RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      CC: ${{ runner.os == 'Windows' && 'gcc' || 'cc' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+      - name: pack
+        run: |
+          dir=dyno-${{ matrix.name }}
+          mkdir $dir
+          cp target/${{ matrix.target }}/release/dyno${{ runner.os == 'Windows' && '.exe' || '' }} README.md LICENSE $dir/
+          if [ "$RUNNER_OS" = Windows ]; then 7z a $dir.zip $dir; else tar czf $dir.tar.gz $dir; fi
+      - name: try it
+        run: |
+          ./dyno-${{ matrix.name }}/dyno run examples/shapes.dy
+          ./dyno-${{ matrix.name }}/dyno test examples/tank.dy
+      - name: publish
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # the first job to get here makes the release
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" || true
+          gh release upload "$GITHUB_REF_NAME" dyno-${{ matrix.name }}.* --clobber
