@@ -870,6 +870,7 @@ dyno lib file.dy              build a library for C and C++
 dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno mcu file.dy              write C code for a microcontroller
 dyno ros2 file.dy             write a ROS 2 package with the program as a node
+dyno fmt file.dy              put a file into the layout of this page
 dyno guide                    print this page
 ```
 
@@ -877,3 +878,17 @@ dyno guide                    print this page
 `col`, where it ends (`end_line`, `end_col`) and `fix`. `--release` optimises, and no longer checks whole numbers for
 overflow. `--host-clock` takes the time from two C functions, `dyno_now` and
 `dyno_sleep`.
+
+`dyno fmt arm.dy hand.dy` rewrites each file in one layout, the one on this
+page: four spaces for every bracket that is open, the `when`, `off` and `fresh`
+lines one step under their `motor fn` or `sensor fn`, one space around `=`,
+`->`, `==` and the other operators, one after a comma and a colon, nothing at
+the end of a line and never two blank lines in a row. Your line breaks, your
+comments and your texts stay as you wrote them. It never changes what a program
+means: `5m/s` stays a speed and `5m / s` stays a division, and before a file is
+written its tokens are compared with the ones it had. A file with a text that
+is never closed is left alone, with the mistake.
+
+`dyno fmt --check arm.dy` changes nothing. It prints the files that are not in
+the layout and exits with 1 if there are any, for a check before a commit.
+`dyno fmt -` reads a program on stdin and prints it, for an editor.
