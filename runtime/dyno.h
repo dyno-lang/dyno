@@ -1459,6 +1459,92 @@ static int dy_str_cmp(dy_str a, dy_str b) {
     return c ? c : (a.len > b.len) - (a.len < b.len);
 }
 
+// ---- maps ----
+
+// The pairs of a map stand in a row, in the order in which their keys came in.
+// In front of the row is a table that says where each key is: a slot holds the
+// place of a pair plus one, or 0 for nothing. Every pair starts with what its
+// key hashes to, which always has its top bit set. A pair that was taken out
+// keeps its place with a 0 there, until the row is written anew.
+typedef struct { char *p; uint32_t *ix; int64_t len, used, cap; } dy_map;
+
+static inline uint32_t dy_hash_int(uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return (uint32_t)x | 0x80000000u;
+}
+
+static uint32_t dy_hash_str(dy_str s) {
+    uint64_t h = 0x9e3779b97f4a7c15ULL ^ (uint64_t)s.len, w;
+    const char *p = s.p;
+    int64_t n = s.len;
+    for (; n >= 8; n -= 8, p += 8) {
+        memcpy(&w, p, 8);
+        h = (h ^ w) * 0xff51afd7ed558ccdULL;
+        h ^= h >> 32;
+    }
+    if (n) {
+        w = 0;
+        memcpy(&w, p, (size_t)n);
+        h = (h ^ w) * 0xff51afd7ed558ccdULL;
+    }
+    return dy_hash_int(h);
+}
+
+// Notes in the table where pair `i` is. There is always a free slot: the table
+// has two for every pair the row can hold.
+static inline void dy_map_link(dy_map *m, uint32_t h, int64_t i) {
+    uint64_t mask = (uint64_t)m->cap * 2 - 1, s = h & mask;
+    while (m->ix[s]) s = (s + 1) & mask;
+    m->ix[s] = (uint32_t)i + 1;
+}
+
+// Writes the row anew, without the pairs that were taken out, with room for
+// `least` pairs and for as many more as it has. So a map that only grows
+// doubles, and one that loses as many keys as it gets stays the size it is.
+static __attribute__((noinline)) void dy_map_room(dy_map *m, int64_t size, int64_t least) {
+    int64_t cap = 1;
+    while (cap < least || cap < m->len * 2) {
+        DY_IF_NOT(cap < (1 << 30)) dy_panic("memory", "the map is too large");
+        cap *= 2;
+    }
+    DY_IF_NOT((uint64_t)cap <= (SIZE_MAX / 2) / (uint64_t)(size + 8)) dy_panic("memory", "out of memory");
+    char *q = dy_alloc(cap * (size + 8), 1);
+    memset(q, 0, (size_t)cap * 8);
+    dy_map now = {q + cap * 8, (uint32_t *)q, m->len, 0, cap};
+    for (int64_t i = 0; i < m->used; i++) {
+        uint32_t h;
+        memcpy(&h, m->p + i * size, sizeof h);
+        if (!h) continue;
+        memcpy(now.p + now.used * size, m->p + i * size, (size_t)size);
+        dy_map_link(&now, h, now.used++);
+    }
+    dy_free(m->ix);
+    *m = now;
+}
+
+// Forgets every pair and keeps the room. What the pairs own is dropped before.
+static void dy_map_reset(dy_map *m) {
+    if (m->cap) memset(m->ix, 0, (size_t)m->cap * 8);
+    m->len = m->used = 0;
+}
+
+static DY_COLD void dy_map_missing(const char *loc, dy_str key) {
+    dy_str b = {0};
+    int64_t n = key.len;
+    if (n > 80) {
+        n = 80;
+        while (n > 0 && ((unsigned char)key.p[n] & 0xC0) == 0x80) n--; // not in the middle of a character
+    }
+    dy_str_put(&b, "this map has no key ", 20);
+    dy_str_put(&b, key.p, n);
+    if (n < key.len) dy_str_put(&b, "...", 3);
+    dy_panic_str(loc, b);
+}
+
 #ifdef DY_BARE
 static void dy_print_str(dy_str s) {
     dy_put(s.p, s.len);
