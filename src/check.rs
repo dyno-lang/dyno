@@ -167,6 +167,21 @@ fn te(kind: E, ty: Ty, span: Span) -> TE {
     TE { kind, ty, span }
 }
 
+/// Is a plain number, such as `2` or `-(1 + 0.5)`, one of the things this gives?
+fn gives_number(e: &Expr) -> bool {
+    let last = |b: &Block| matches!(b.stmts.last(), Some(Stmt::Expr(e)) if gives_number(e));
+    match &e.kind {
+        EK::Int(_) | EK::Float(_) => true,
+        EK::Un("-", x) => gives_number(x),
+        EK::Bin("+" | "-" | "*" | "/" | "%", a, b) => gives_number(a) && gives_number(b),
+        EK::If(_, a, b) => last(a) || b.as_ref().is_some_and(last),
+        EK::IfLet(_, _, a, b) => last(a) || b.as_ref().is_some_and(last),
+        EK::Match(_, arms) => arms.iter().any(|(_, b)| last(b)),
+        EK::Block(b) => last(b),
+        _ => false,
+    }
+}
+
 pub fn is_place(e: &TE) -> bool {
     matches!(e.kind, E::Var(_) | E::Field(..) | E::Index(..))
 }
@@ -2467,12 +2482,18 @@ impl Checker {
 
     fn arith(&mut self, op: &'static str, l: TE, b: &Expr, span: Span) -> Res<TE> {
         let t = self.base(&l.ty);
-        let t = if matches!((op, &t), ("*" | "/", Ty::Qty(_))) || (matches!(op, "*" | "/") && framed(&t).is_some()) { Ty::F64 } else { t };
+        // a plain number next to a measurement is a `float`
+        let plain = matches!((op, &t), ("*" | "/", Ty::Qty(_))) || (matches!(op, "*" | "/") && framed(&t).is_some());
+        let t = if plain { Ty::F64 } else { t };
         let mark = self.cx.frozen.len();
         if let (Some((r, p)), true) = (root(&l), !self.is_scalar(&l.ty)) {
             self.cx.frozen.push((r, p, "it is being read in the same expression"));
         }
-        let r = self.check(b, H::Ty(&t));
+        // An `if`, a `match` or a block would hold what it gives to that
+        // `float`. One that gives no plain number has a type of its own:
+        // `a / (if far { 2m } else { 50cm })`
+        let own = plain && matches!(b.kind, EK::If(..) | EK::IfLet(..) | EK::Match(..) | EK::Block(_)) && !gives_number(b);
+        let r = self.check(b, if own { H::None } else { H::Ty(&t) });
         self.cx.frozen.truncate(mark);
         self.apply(op, l, r?, span)
     }
