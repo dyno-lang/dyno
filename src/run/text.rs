@@ -2,13 +2,148 @@
 
 use super::{Run, V};
 use crate::hir::Ty;
+use std::cmp::Ordering;
 
-/// The shortest digits that read back as the same number, and the power of
-/// ten of the first one.
-fn digits(a: f64, single: bool) -> (Vec<u8>, i32) {
-    let s = if single { format!("{:e}", a as f32) } else { format!("{a:e}") };
-    let (m, e) = s.split_once('e').unwrap();
-    (m.bytes().filter(|b| b.is_ascii_digit()).collect(), e.parse().unwrap())
+/// A whole number of any size, lowest part first: `dy_big` in the runtime.
+#[derive(Clone)]
+struct Big(Vec<u32>);
+
+impl Big {
+    fn of(mut v: u64) -> Big {
+        let mut w = vec![];
+        while v != 0 {
+            w.push(v as u32);
+            v >>= 32;
+        }
+        Big(w)
+    }
+
+    fn mul(&mut self, m: u32) {
+        let mut c = 0u64;
+        for w in &mut self.0 {
+            c += *w as u64 * m as u64;
+            *w = c as u32;
+            c >>= 32;
+        }
+        if c != 0 {
+            self.0.push(c as u32);
+        }
+    }
+
+    fn pow10(&mut self, mut k: i32) {
+        while k >= 9 {
+            self.mul(1_000_000_000);
+            k -= 9;
+        }
+        (0..k).for_each(|_| self.mul(10));
+    }
+
+    fn shl(&mut self, bits: i32) {
+        let (words, r) = (bits as usize / 32, bits as usize % 32);
+        if self.0.is_empty() {
+            return;
+        }
+        if r != 0 {
+            let top = self.0[self.0.len() - 1] >> (32 - r);
+            for i in (1..self.0.len()).rev() {
+                self.0[i] = self.0[i] << r | self.0[i - 1] >> (32 - r);
+            }
+            self.0[0] <<= r;
+            if top != 0 {
+                self.0.push(top);
+            }
+        }
+        self.0.splice(0..0, std::iter::repeat(0).take(words));
+    }
+
+    fn cmp(&self, b: &Big) -> Ordering {
+        self.0.len().cmp(&b.0.len()).then_with(|| self.0.iter().rev().cmp(b.0.iter().rev()))
+    }
+
+    fn add(&mut self, b: &Big) {
+        let n = self.0.len().max(b.0.len());
+        self.0.resize(n, 0);
+        let mut c = 0u64;
+        for i in 0..n {
+            c += self.0[i] as u64 + b.0.get(i).copied().unwrap_or(0) as u64;
+            self.0[i] = c as u32;
+            c >>= 32;
+        }
+        if c != 0 {
+            self.0.push(c as u32);
+        }
+    }
+
+    /// `b` is not larger.
+    fn sub(&mut self, b: &Big) {
+        let mut c = 0i64;
+        for i in 0..self.0.len() {
+            c += self.0[i] as i64 - b.0.get(i).copied().unwrap_or(0) as i64;
+            self.0[i] = c as u32;
+            c >>= 32;
+        }
+        while self.0.last() == Some(&0) {
+            self.0.pop();
+        }
+    }
+}
+
+/// `dy_digits`: the shortest digits that read back as `f * 2^e`, and the power
+/// of ten of the first one. Rust's own are the same but for one case: of two
+/// that are as near, the runtime takes the even one.
+fn digits(f: u64, e: i32, edge: bool) -> (Vec<u8>, i32) {
+    let even = f & 1 == 0;
+    let bits = 64 - f.leading_zeros() as i32;
+    let (mut r, mut s, mut up, mut down) = (Big::of(f), Big::of(1), Big::of(1), Big::of(1));
+    // r / s is the number, and up / s and down / s are half the way to its neighbours
+    r.shl(e.max(0) + 1 + edge as i32);
+    s.shl((-e).max(0) + 1 + edge as i32);
+    up.shl(e.max(0) + edge as i32);
+    down.shl(e.max(0));
+    let mut k = ((e + bits - 1) as f64 * 0.30102999566398114 - 1e-10).ceil() as i32;
+    if k >= 0 {
+        s.pow10(k);
+    } else {
+        r.pow10(-k);
+        up.pow10(-k);
+        down.pow10(-k);
+    }
+    let reaches = |r: &Big, up: &Big, s: &Big| {
+        let mut sum = r.clone();
+        sum.add(up);
+        if even { sum.cmp(s) != Ordering::Less } else { sum.cmp(s) == Ordering::Greater }
+    };
+    if reaches(&r, &up, &s) {
+        k += 1;
+    } else {
+        r.mul(10);
+        up.mul(10);
+        down.mul(10);
+    }
+    let mut d = vec![];
+    loop {
+        let mut digit = 0;
+        while r.cmp(&s) != Ordering::Less {
+            r.sub(&s);
+            digit += 1;
+        }
+        let low = if even { r.cmp(&down) != Ordering::Greater } else { r.cmp(&down) == Ordering::Less };
+        let mut high = reaches(&r, &up, &s);
+        if !low && !high {
+            d.push(b'0' + digit);
+            r.mul(10);
+            up.mul(10);
+            down.mul(10);
+            continue;
+        }
+        if low && high {
+            r.shl(1);
+            let c = r.cmp(&s);
+            high = c == Ordering::Greater || (c == Ordering::Equal && digit & 1 == 1);
+        }
+        d.push(b'0' + digit + high as u8);
+        return (d, k - 1);
+    }
 }
 
 /// `dy_float_text`: as `%g` does it, but without a power of ten for the sizes
@@ -29,7 +164,16 @@ pub fn float_text(v: f64, single: bool) -> String {
         return t + "0";
     }
     let a = v.abs();
-    let (d, power) = digits(a, single);
+    let (f, e, edge) = if single {
+        let b = (a as f32).to_bits();
+        let (f, e) = ((b & 0x7fffff) as u64, (b >> 23 & 0xff) as i32);
+        (if e != 0 { f | 0x800000 } else { f }, e.max(1) - 150, f == 0 && e > 1)
+    } else {
+        let b = a.to_bits();
+        let (f, e) = (b & 0xfffffffffffff, (b >> 52 & 0x7ff) as i32);
+        (if e != 0 { f | 1 << 52 } else { f }, e.max(1) - 1075, f == 0 && e > 1)
+    };
+    let (d, power) = digits(f, e, edge);
     let n = d.len() as i32;
     let ch = |i: usize| d[i] as char;
     if (power < -4 || power >= n) && !(a >= 1e-5 && a < 1e16) {
