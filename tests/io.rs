@@ -1004,3 +1004,16 @@ fn no_serial_port_there() {
     assert!(!dir.join("chip.c").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A handle that is used after it was closed has no copy to offer.
+#[test]
+fn closed_and_used() {
+    let dir = room("closed");
+    let p = program(&dir, "late.dy", "fn main() ! str {\n    let sock = udp_open(0)?\n    sock.close()\n    print(sock.port)\n}\n");
+    let (code, _, said) = run(dyno().arg("check").arg(&p));
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("error[D040]: `sock` was given away earlier") && said.contains("= fix: a `Udp` can't be copied") && !said.contains(".copy()"), "{said}");
+    let p = program(&dir, "list.dy", "fn main() {\n    let xs = [1, 2]\n    let ys = xs\n    print(xs)\n}\n");
+    let (_, _, said) = run(dyno().arg("check").arg(&p));
+    assert!(said.contains("= fix: use `xs.copy()` where it is given away"), "{said}");
+}

@@ -260,9 +260,10 @@ impl Checker {
             }
         }
         let Some((k, mut v)) = found else { return Ok(None) };
-        if let Some(s) = self.outer[k].cx.flow.moved.get(&v) {
+        if let Some(s) = self.outer[k].cx.flow.moved.get(&v).copied() {
             let mut d = diag("D040", span, format!("`{n}` was given away earlier"));
-            d.hint = Some(format!("use `{n}.copy()` where it is given away"));
+            let ty = self.outer[k].cx.vars[v].ty.clone();
+            d.hint = Some(self.gone_hint(n, &ty));
             d.notes.push(format!("given away at @{}@", s.lo));
             return Err(d);
         }

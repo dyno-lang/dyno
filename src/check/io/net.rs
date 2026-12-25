@@ -116,6 +116,16 @@ impl Checker {
         go(self, t, &mut HashSet::new())
     }
 
+    /// What to do about a value that was given away: take a copy, unless
+    /// there is a handle in it.
+    pub fn gone_hint(&mut self, n: &str, t: &Ty) -> String {
+        if self.holds_handle(t) {
+            format!("a `{}` can't be copied. Use it before it is closed or given away, or lend it to a function as it is", self.handle_in(t))
+        } else {
+            format!("use `{n}.copy()` where it is given away")
+        }
+    }
+
     /// The handle in it, for a message.
     fn handle_in(&mut self, t: &Ty) -> &'static str {
         HANDLES.iter().find(|h| *t == named(h)).copied().unwrap_or_else(|| HANDLES.iter().find(|h| self.holds_one(t, h)).copied().unwrap_or("Tcp"))
