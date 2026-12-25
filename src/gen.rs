@@ -2678,7 +2678,10 @@ impl Gen<'_> {
             return;
         };
         let v = self.val(e);
-        let v = if pure(p) || constant(e) { v } else { self.steady(e, &v) };
+        // The value comes first, as in a plain `=`: where it and the place can both
+        // stop the program, it is the value that does.
+        let plain = matches!(p.kind, E::Var(_)) || (pure(p) && matches!(e.kind, E::Var(_)));
+        let v = if plain || constant(e) { v } else { self.steady(e, &v) };
         let c = self.val(p);
         if p.ty == Ty::Str {
             let q = self.name();
@@ -2698,13 +2701,45 @@ impl Gen<'_> {
 
     // ---- expressions ----
 
+    /// The place `c` that `b` gives, held by its address when the index `i` that
+    /// follows could otherwise be worked out before it.
+    fn first(&mut self, b: &TE, i: &TE, c: String) -> String {
+        if self.stays(b, &[i]) {
+            return c;
+        }
+        let (n, t) = (self.name(), self.cty(&b.ty));
+        ln!(self, "{t} *{n} = ({t} *)&{c};");
+        format!("(*{n})")
+    }
+
+    /// Working this out can't stop the program and changes nothing.
+    fn calm(&self, e: &TE) -> bool {
+        let float = |t: &Ty| matches!(t, Ty::F64 | Ty::F32 | Ty::Qty(_));
+        match &e.kind {
+            E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) => true,
+            E::Field(a, _) | E::Not(a) | E::Retag(a) => self.calm(a),
+            E::Neg(a) => float(&a.ty) && self.calm(a),
+            E::Bin("==" | "!=" | "<" | ">" | "<=" | ">=", a, b) => matches!(a.ty, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) && self.calm(a) && self.calm(b),
+            E::Bin("+" | "-" | "*" | "/", a, b) => float(&e.ty) && float(&a.ty) && float(&b.ty) && self.calm(a) && self.calm(b),
+            _ => false,
+        }
+    }
+
+    /// Can `e` stay where it is written, in one C expression with `rest` after
+    /// it? C doesn't say which of them it works out first. So nothing after `e`
+    /// may change what it gives, and only one side may be able to stop the
+    /// program: of two that can, the left one has to be the one that does.
+    fn stays(&self, e: &TE, rest: &[&TE]) -> bool {
+        rest.iter().all(|x| pure(x)) && (self.calm(e) || rest.iter().all(|x| self.calm(x)))
+    }
+
     /// Evaluates values from left to right. C doesn't promise that order, so
-    /// a value is stored first if a later one could change it.
+    /// a value is stored first if a later one could change it, or come before it.
     fn vals(&mut self, es: &[&TE]) -> Vec<String> {
         let mut out = vec![];
         for (i, e) in es.iter().enumerate() {
             let c = self.val(e);
-            let quiet = es[i + 1..].iter().all(|e| pure(e));
+            let quiet = self.stays(e, &es[i + 1..]);
             if quiet || constant(e) || self.drops(&e.ty) {
                 out.push(c);
             } else {
@@ -2811,11 +2846,14 @@ impl Gen<'_> {
                     return self.gather(&c, None);
                 }
                 if let Ty::Map(..) = &b.ty {
-                    let (c, key, loc) = (self.val(b), self.val(i), self.loc(i.span));
+                    let (c, loc) = (self.val(b), self.loc(i.span));
+                    let c = self.first(b, i, c);
+                    let key = self.val(i);
                     let key = if pure(i) { key } else { self.steady(i, &key) };
                     return format!("(*{}(&{c}, {key}, {loc}))", self.ask("at", &b.ty));
                 }
                 let c = self.val(b);
+                let c = self.first(b, i, c);
                 let i2 = self.val(i);
                 let loc = self.loc(i.span);
                 match &b.ty {
@@ -2958,7 +2996,7 @@ impl Gen<'_> {
                 for (k, v) in pairs {
                     let key = self.val(k);
                     // a text key has a name already, and can't change while its value is worked out
-                    let key = if pure(v) || self.drops(&k.ty) { key } else { self.steady(k, &key) };
+                    let key = if self.stays(k, &[v]) || self.drops(&k.ty) { key } else { self.steady(k, &key) };
                     let val = self.own(v);
                     let own = self.own_key(k, &key);
                     ln!(self, "{put}(&{t}, {key}, {own}, {val});");
@@ -3173,16 +3211,17 @@ impl Gen<'_> {
                 continue;
             }
             let c = self.val(a);
+            let rest: Vec<&TE> = args[k + 1..].iter().map(|x| &x.1).collect();
             if by_ref {
                 // hold on to the place, later arguments can't move it
-                if pure(a) && args[k + 1..].iter().all(|x| pure(&x.1)) {
+                if pure(a) && self.stays(a, &rest) {
                     v.push(format!("&{c}"));
                 } else {
                     let (n, t) = (self.name(), self.cty(&a.ty));
                     ln!(self, "{t} *{n} = ({t} *)&{c};");
                     v.push(n);
                 }
-            } else if constant(a) || self.drops(&a.ty) || args[k + 1..].iter().all(|x| pure(&x.1)) {
+            } else if constant(a) || self.drops(&a.ty) || self.stays(a, &rest) {
                 v.push(c);
             } else {
                 v.push(self.temp(&a.ty, &c));
