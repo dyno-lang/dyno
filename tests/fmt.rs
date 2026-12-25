@@ -274,6 +274,57 @@ fn main() {
 "#,
     ),
     (
+        "function values",
+        r#"
+struct Task{name:str,done:fn (int)->bool,each:[fn(m,s)->m/s],maybe:(fn(int)->int)?}
+fn pick(up:bool)->fn(int)->int{
+    if up{fn(x){x+1}}else{fn (x){x-1}}
+}
+fn run(f:fn(int)->int!Bad,g:fn())->int!Bad{f(1)?}
+fn main(){
+    let f:fn(int)->int=fn(x){x*3}
+    let g=fn(x:int,y : float)->float{float(x)+y}
+    let far=xs.filter(fn(p){p.at>1m}).map(fn(p){p.name.copy()})
+    ys.sort_by(fn(a,b){a<b})
+  let fs = [
+      fn(x: int) -> int { x },   // the same
+    fn(x: int) -> int {
+            x + n
+    },
+  ]
+    print(twice(fn(x){
+      let y=x+4
+            y*2
+    },1))
+    print(pick(true)(2))
+}
+"#,
+        r#"
+struct Task { name: str, done: fn(int) -> bool, each: [fn(m, s) -> m/s], maybe: (fn(int) -> int)? }
+fn pick(up: bool) -> fn(int) -> int {
+    if up { fn(x) { x + 1 } } else { fn(x) { x - 1 } }
+}
+fn run(f: fn(int) -> int ! Bad, g: fn()) -> int ! Bad { f(1)? }
+fn main() {
+    let f: fn(int) -> int = fn(x) { x * 3 }
+    let g = fn(x: int, y: float) -> float { float(x) + y }
+    let far = xs.filter(fn(p) { p.at > 1m }).map(fn(p) { p.name.copy() })
+    ys.sort_by(fn(a, b) { a < b })
+    let fs = [
+        fn(x: int) -> int { x },   // the same
+        fn(x: int) -> int {
+            x + n
+        },
+    ]
+    print(twice(fn(x) {
+        let y = x + 4
+        y * 2
+    }, 1))
+    print(pick(true)(2))
+}
+"#,
+    ),
+    (
         "the ends of lines",
         "\n\n<CR>\nfn a() {}<SP><SP>\n\n\n<TAB>\nfn b() {<CR>\n\n\n    a()<TAB><CR>\n\n}\n\n\n",
         "fn a() {}\n\nfn b() {\n\n    a()\n\n}\n",

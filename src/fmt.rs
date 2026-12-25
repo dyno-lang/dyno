@@ -254,7 +254,10 @@ fn space(p: &T, pr: Role, c: &T, cr: Role) -> bool {
         (Soft, _) | (_, Soft) => written,
         (Word, Open) => {
             let w = word(p.tok);
-            if BEFORE_VALUE.contains(&w) {
+            if w == "fn" {
+                // a function type or an anonymous function: `fn(int) -> int`, `fn(x) { x }`
+                false
+            } else if BEFORE_VALUE.contains(&w) {
                 true
             } else if w.is_empty() || KEYWORDS.contains(&w) || WORDS.contains(&w) {
                 written
