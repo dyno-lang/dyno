@@ -333,6 +333,9 @@ fn start() {
     }
     let mcu = cmd == "mcu" || (cmd == "emit" && flags.contains("--mcu"));
     let ros = cmd == "ros2";
+    if mcu && ck.errors.is_empty() {
+        ck.errors = ck.needs_system();
+    }
     if ck.errors.is_empty() && (mcu || sim || matches!(cmd.as_str(), "run" | "build" | "ros2" | "replay")) {
         match program.funcs.iter().find(|f| f.name == "main") {
             None if mcu || ros || sim => {}
