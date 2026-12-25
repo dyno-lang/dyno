@@ -1135,7 +1135,7 @@ impl Gen<'_> {
         let from = std::path::Path::new(&file.0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
         let mut h = format!("// Made by `dyno lib {from}`. Change {from}, not this file.\n//\n// Call the library from one thread.");
         if mcu {
-            h = format!("// Made by `dyno mcu {from}`. Change {from}, not this file.\n//\n// Build {lib}.c with your firmware. It needs no operating system: only the\n// functions below, and `malloc`, `snprintf` and `strtod` from the C library.");
+            h = format!("// Made by `dyno mcu {from}`. Change {from}, not this file.\n//\n// Build {lib}.c with your firmware. It needs no operating system: only the\n// functions below, and `malloc`, `memcpy` and `math.h` from the C library.");
         } else if motors {
             h.push_str(" While a motor is on, call it at least every\n// 50 ms: `dyno_look()` if there is nothing else to ask. The rules of the motors\n// are looked at with every call. If no call comes for a tenth of a second, or the\n// process crashes or ends, every motor gets its `off` value. A process that\n// stopped calling is ended.");
         }

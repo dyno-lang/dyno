@@ -28,12 +28,12 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef DY_BARE
 #include <setjmp.h>
 #include <signal.h>
+#include <stdio.h>
 #include <time.h>
 #endif
 
@@ -836,21 +836,197 @@ static void dy_show_u(dy_str *b, uint64_t v) {
 }
 static void dy_show_bool(dy_str *b, bool v) { dy_str_put(b, v ? "true" : "false", v ? 4 : 5); }
 
-// The shortest text that reads back as the same number.
-static int dy_float_text(char *t, size_t n, double v, bool single) {
-    int k = 0;
-    for (int d = 1; d <= 17; d++) {
-        k = snprintf(t, n, "%.*g", d, v);
-        if (single ? strtof(t, NULL) == (float)v : strtod(t, NULL) == v) break;
+// The shortest text that reads back as the same number, worked out with whole
+// numbers of up to 1280 bits (Burger and Dybvig, 1996), so that it needs
+// nothing from the C library and gives the same text everywhere.
+typedef struct { uint32_t w[40]; int n; } dy_big;
+
+static void dy_big_set(dy_big *b, uint64_t v) {
+    for (b->n = 0; v; v >>= 32) b->w[b->n++] = (uint32_t)v;
+}
+static void dy_big_mul(dy_big *b, uint32_t m) {
+    uint64_t c = 0;
+    for (int i = 0; i < b->n; i++) {
+        c += (uint64_t)b->w[i] * m;
+        b->w[i] = (uint32_t)c;
+        c >>= 32;
     }
-    double a = fabs(v);
-    if (strchr(t, 'e') && a >= 1e-5 && a < 1e16) {
-        for (int d = 0; d <= 22; d++) {
-            k = snprintf(t, n, "%.*f", d, v);
-            if (single ? strtof(t, NULL) == (float)v : strtod(t, NULL) == v) break;
+    if (c) b->w[b->n++] = (uint32_t)c;
+}
+static void dy_big_pow10(dy_big *b, int k) {
+    for (; k >= 9; k -= 9) dy_big_mul(b, 1000000000u);
+    for (; k > 0; k--) dy_big_mul(b, 10);
+}
+static void dy_big_shl(dy_big *b, int bits) {
+    int words = bits / 32, r = bits % 32;
+    if (!b->n) return;
+    if (r) {
+        uint32_t top = b->w[b->n - 1] >> (32 - r);
+        for (int i = b->n - 1; i > 0; i--) b->w[i] = b->w[i] << r | b->w[i - 1] >> (32 - r);
+        b->w[0] <<= r;
+        if (top) b->w[b->n++] = top;
+    }
+    if (words) {
+        memmove(b->w + words, b->w, (size_t)b->n * sizeof b->w[0]);
+        memset(b->w, 0, (size_t)words * sizeof b->w[0]);
+        b->n += words;
+    }
+}
+static int dy_big_cmp(const dy_big *a, const dy_big *b) {
+    if (a->n != b->n) return a->n < b->n ? -1 : 1;
+    for (int i = a->n - 1; i >= 0; i--) {
+        if (a->w[i] != b->w[i]) return a->w[i] < b->w[i] ? -1 : 1;
+    }
+    return 0;
+}
+static void dy_big_add(dy_big *a, const dy_big *b) {
+    uint64_t c = 0;
+    int n = a->n > b->n ? a->n : b->n;
+    for (int i = 0; i < n; i++) {
+        c += (uint64_t)(i < a->n ? a->w[i] : 0) + (i < b->n ? b->w[i] : 0);
+        a->w[i] = (uint32_t)c;
+        c >>= 32;
+    }
+    a->n = n;
+    if (c) a->w[a->n++] = (uint32_t)c;
+}
+static void dy_big_sub(dy_big *a, const dy_big *b) { // a is not smaller than b
+    int64_t c = 0;
+    for (int i = 0; i < a->n; i++) {
+        c += (int64_t)a->w[i] - (i < b->n ? b->w[i] : 0);
+        a->w[i] = (uint32_t)c;
+        c >>= 32;
+    }
+    while (a->n && !a->w[a->n - 1]) a->n--;
+}
+
+/// The digits of a number that is above zero, and the power of ten of the first one.
+static int dy_digits(char *d, int *power, uint64_t f, int e, bool edge) {
+    DY_LOCAL dy_big r, s, up, down, sum; // not on the stack: a small chip has little
+    bool even = !(f & 1);
+    int bits = 64 - __builtin_clzll(f);
+    dy_big_set(&r, f);
+    dy_big_set(&s, 1);
+    dy_big_set(&up, 1);
+    dy_big_set(&down, 1);
+    // r / s is the number, and up / s and down / s are half the way to its neighbours
+    dy_big_shl(&r, (e > 0 ? e : 0) + 1 + edge);
+    dy_big_shl(&s, (e < 0 ? -e : 0) + 1 + edge);
+    dy_big_shl(&up, (e > 0 ? e : 0) + edge);
+    dy_big_shl(&down, e > 0 ? e : 0);
+    int k = (int)ceil((e + bits - 1) * 0.30102999566398114 - 1e-10);
+    if (k >= 0) {
+        dy_big_pow10(&s, k);
+    } else {
+        dy_big_pow10(&r, -k);
+        dy_big_pow10(&up, -k);
+        dy_big_pow10(&down, -k);
+    }
+    sum = r;
+    dy_big_add(&sum, &up);
+    if (dy_big_cmp(&sum, &s) >= (even ? 0 : 1)) {
+        k++;
+    } else {
+        dy_big_mul(&r, 10);
+        dy_big_mul(&up, 10);
+        dy_big_mul(&down, 10);
+    }
+    *power = k - 1;
+    int n = 0;
+    for (;;) {
+        int digit = 0;
+        while (dy_big_cmp(&r, &s) >= 0) {
+            dy_big_sub(&r, &s);
+            digit++;
+        }
+        sum = r;
+        dy_big_add(&sum, &up);
+        bool low = dy_big_cmp(&r, &down) < (even ? 1 : 0);
+        bool high = dy_big_cmp(&sum, &s) >= (even ? 0 : 1);
+        if (!low && !high) {
+            d[n++] = (char)('0' + digit);
+            dy_big_mul(&r, 10);
+            dy_big_mul(&up, 10);
+            dy_big_mul(&down, 10);
+            continue;
+        }
+        if (low && high) { // both would read back: the nearer one, and the even one of two
+            dy_big_shl(&r, 1);
+            int c = dy_big_cmp(&r, &s);
+            high = c > 0 || (c == 0 && (digit & 1));
+        }
+        d[n++] = (char)('0' + digit + high);
+        return n;
+    }
+}
+
+static int dy_float_text(char *t, size_t size, double v, bool single) {
+    (void)size;
+    int n = 0;
+    uint64_t f;
+    int e;
+    bool edge;
+    if (single) {
+        float x = (float)v;
+        uint32_t b;
+        memcpy(&b, &x, sizeof b);
+        if (b >> 31) t[n++] = '-';
+        f = b & 0x7fffff;
+        e = (int)(b >> 23 & 0xff);
+        if (e == 0xff) {
+            memcpy(t + (f ? 0 : n), f ? "nan" : "inf", 4);
+            return f ? 3 : n + 3;
+        }
+        edge = !f && e > 1;
+        if (e) f |= 0x800000;
+        e = (e ? e : 1) - 150;
+    } else {
+        uint64_t b;
+        memcpy(&b, &v, sizeof b);
+        if (b >> 63) t[n++] = '-';
+        f = b & 0xfffffffffffffull;
+        e = (int)(b >> 52 & 0x7ff);
+        if (e == 0x7ff) {
+            memcpy(t + (f ? 0 : n), f ? "nan" : "inf", 4);
+            return f ? 3 : n + 3;
+        }
+        edge = !f && e > 1;
+        if (e) f |= 1ull << 52;
+        e = (e ? e : 1) - 1075;
+    }
+    if (!f) {
+        t[n++] = '0';
+        t[n] = 0;
+        return n;
+    }
+    char d[20];
+    int power, digits = dy_digits(d, &power, f, e, edge);
+    double a = fabs(single ? (double)(float)v : v);
+    // as `%g` does it, but without a power of ten for the sizes that people read
+    if ((power < -4 || power >= digits) && !(a >= 1e-5 && a < 1e16)) {
+        t[n++] = d[0];
+        if (digits > 1) t[n++] = '.';
+        for (int i = 1; i < digits; i++) t[n++] = d[i];
+        t[n++] = 'e';
+        t[n++] = power < 0 ? '-' : '+';
+        if (power < 0) power = -power;
+        if (power < 10) t[n++] = '0';
+        n += dy_int_text(t + n, (uint64_t)power, false);
+    } else if (power >= digits) { // a whole number that is written out in full
+        n += dy_int_text(t + n, (uint64_t)a, false);
+    } else if (power < 0) {
+        t[n++] = '0';
+        t[n++] = '.';
+        for (int i = -1; i > power; i--) t[n++] = '0';
+        for (int i = 0; i < digits; i++) t[n++] = d[i];
+    } else {
+        for (int i = 0; i <= power || i < digits; i++) {
+            if (i == power + 1) t[n++] = '.';
+            t[n++] = i < digits ? d[i] : '0';
         }
     }
-    return k;
+    t[n] = 0;
+    return n;
 }
 static void dy_show_float(dy_str *b, double v, bool single) {
     char t[64];
