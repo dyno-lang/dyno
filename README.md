@@ -282,6 +282,11 @@ On an M4 Pro, one core, compared with C and Rust programs doing the same work:
 in C or Rust, it just takes more than one word. Rust is faster in `spectral` and
 `fannkuch`. The programs are in [bench](bench), run them with `bench/run.py`.
 
+That is with clang. With GCC on Linux, on the ARM and x86 machines GitHub
+lends, Dyno stays within a few percent of C in six of the eight. The hand-tuned
+C is about four times faster there in `trees`, and on x86 C is also ahead in
+`spectral` and `matrix`, by a half and a quarter.
+
 ## A bit more code
 
 ```
