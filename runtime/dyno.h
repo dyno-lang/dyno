@@ -1069,6 +1069,13 @@ static inline uint64_t dy_fit_u(uint64_t v, uint64_t hi, const char *loc) {
     DY_IF_NOT(v <= hi) dy_panic(loc, "this number doesn't fit in the new type");
     return v;
 }
+// `x to unit`. A measurement is kept in the unit it is built on, so the way back
+// is a division, and `30deg` came back as 29.999999999999996. A result that is a
+// whole number apart from that last digit is the whole number.
+static inline double dy_to(double v, double k) {
+    double q = v / k, r = round(q);
+    return fabs(q - r) <= fabs(r) * 4.440892098500626e-16 ? r : q;
+}
 static inline double dy_fit_f(double v, double lo, double hi, const char *loc) {
     DY_IF_NOT((v >= lo || v > lo - 1.0) && v < hi + 1.0) dy_panic(loc, "this number doesn't fit in the new type");
     return v;

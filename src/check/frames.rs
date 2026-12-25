@@ -101,6 +101,7 @@ fn worth(e: &TE, known: &mut HashMap<usize, Worth>) -> Option<Worth> {
                 "-" => a - b,
                 "*" => a * b,
                 "/" => a / b,
+                "to" => crate::units::to(a, b),
                 _ => return None,
             })
         }

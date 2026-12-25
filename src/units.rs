@@ -82,6 +82,20 @@ impl Dim {
     }
 }
 
+/// `x to unit`. A measurement is kept in the unit it is built on, so the way
+/// back is a division, and `30deg` came back as 29.999999999999996. A result
+/// that is a whole number apart from that last digit is the whole number.
+/// The runtime does the same in `dy_to`.
+pub fn to(v: f64, k: f64) -> f64 {
+    let q = v / k;
+    let r = q.round();
+    if (q - r).abs() <= r.abs() * 2.0 * f64::EPSILON {
+        r
+    } else {
+        q
+    }
+}
+
 pub fn builtin() -> Vec<(&'static str, Dim, f64)> {
     use std::f64::consts::PI;
     let m = Dim([1, 0, 0, 0, 0, 0]);

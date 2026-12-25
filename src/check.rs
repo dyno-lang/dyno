@@ -243,6 +243,7 @@ pub fn fold(e: &TE) -> Option<Const> {
             ("-", F(a), F(b)) => F(a - b),
             ("*", F(a), F(b)) => F(a * b),
             ("/", F(a), F(b)) => F(a / b),
+            ("to", F(a), F(b)) => F(crate::units::to(a, b)),
             _ => return None,
         },
         _ => return None,
@@ -1747,7 +1748,7 @@ impl Checker {
                 match v.ty {
                     Ty::Qty(x) if x == *d => {
                         self.plain.insert(span);
-                        ok(E::Bin("/", Box::new(v), Box::new(te(E::Float(*k), Ty::F64, span))), Ty::F64)
+                        ok(E::Bin("to", Box::new(v), Box::new(te(E::Float(*k), Ty::F64, span))), Ty::F64)
                     }
                     _ => {
                         let mut e = diag("D011", span, format!("`{}` can't be shown in `{}`", v.ty, d.name()));

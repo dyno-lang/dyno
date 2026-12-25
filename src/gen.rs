@@ -2462,6 +2462,9 @@ impl Gen<'_> {
                 if e.ty == Ty::Str {
                     return self.temp(&Ty::Str, &format!("dy_str_join({}, {})", v[0], v[1]));
                 }
+                if *op == "to" {
+                    return format!("dy_to({}, {})", v[0], v[1]);
+                }
                 if self.fits(op, &e.ty, a, b) {
                     let t = self.cty(&e.ty);
                     return format!("(({t})({} {op} {}))", v[0], v[1]);
