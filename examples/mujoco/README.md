@@ -49,7 +49,8 @@ MuJoCo 4.2.0
   written on: 10 ms for the steps of MuJoCo alone, and the rest for the 29,000
   calls that the program made into Python.
 
-This ran with MuJoCo 4.2.0 and Python 3.12 on a Mac with Apple silicon, and it
-runs on Linux on GitHub after every push, with the MuJoCo that pip installs
-there. The platform is made up: no real lift was driven by this program.
+This ran with MuJoCo 4.2.0 and Python 3.12 on a Mac with Apple silicon. It
+runs on Linux and on Windows on GitHub after every push, with the MuJoCo that
+pip installs there, and gave the same numbers with 4.2.0. The platform is made
+up: no real lift was driven by this program.
 The guide has the rest under "Against a simulator": `dyno guide`.
