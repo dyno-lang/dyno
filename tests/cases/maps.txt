@@ -1,0 +1,1094 @@
+=== a map: put, read, replace
+fn main() {
+    var m = ["left": 1, "right": 2]
+    m["up"] = 3
+    m["left"] = 10
+    m["right"] += 5
+    print(m)
+    print("{m.len} {m["up"]} {m["left"] + m["right"]}")
+}
+--- out
+["left": 10, "right": 7, "up": 3]
+3 3 17
+=== the empty map gets its type from where it is used
+struct Shelf { boxes: [int: str] }
+fn count(m: [str: bool]) -> int { m.len }
+fn main() {
+    var m: [str: int] = [:]
+    let s = Shelf { boxes: [:] }
+    print("{m} {m.len} {s.boxes.len} {count([:])}")
+    m["a"] = 1
+    m = [:]
+    print(m == [:])
+}
+--- out
+[:] 0 0 0
+true
+=== keys: whole numbers, text, bool and an enum
+enum Side { Left, Right }
+type Slot = 0..=7
+fn main() {
+    let a: [u8: str] = [255: "top", 0: "zero"]
+    var b: [Slot: int] = [:]
+    let s: Slot = 5
+    b[s] = 50
+    b[3] = 30
+    let c = [true: "yes", false: "no"]
+    var d = [Side.Right: 2]
+    d[Side.Left] = 1
+    let e = [-1: "minus", 9223372036854775807: "most"]
+    print("{a[255]} {b[5] + b[3]} {c[1 < 2]} {d[Side.Left]} {e[-1]} {e[9223372036854775807]}")
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+}
+--- out
+top 80 yes 1 minus most
+[255: "top", 0: "zero"]
+[5: 50, 3: 30]
+[true: "yes", false: "no"]
+[Right: 2, Left: 1]
+=== keys far apart and below zero
+fn main() {
+    var m: [int: int] = [:]
+    for i in 0..64 {
+        m[i * 4294967296] = i
+        m[-i - 1] = -i
+    }
+    var same = true
+    for i in 0..64 {
+        if m[i * 4294967296] != i || m[-i - 1] != -i { same = false }
+    }
+    print("{m.len} {same} {m.has(-65)} {m.has(64 * 4294967296)}")
+    let lowest = -9223372036854775807 - 1
+    m[lowest] = 1
+    print(m[lowest])
+}
+--- out
+128 true false false
+1
+=== text keys: empty, long and not ASCII
+fn main() {
+    let nothing = ""
+    var m = [nothing: 0]
+    m["café ☕"] = 1
+    var big = ""
+    for i in 0..50 { big += "abcdefgh" }
+    m[big] = 2
+    m[big + "!"] = 3
+    let more = big + "!"
+    print("{m[nothing]} {m["café ☕"]} {m[big]} {m[more]} {m.has("cafe")} {m.len}")
+}
+--- out
+0 1 2 3 false 4
+=== get, has and remove
+fn main() {
+    var m = ["a": 1, "b": 2]
+    print("{m.has("a")} {m.has("z")}")
+    let x = m.get("b") else 0
+    let y = m.get("z") else -1
+    print("{x} {y}")
+    if let v = m.get("a") { print(v) }
+    for _ in 0..2 {
+        match m.remove("a") {
+            some(v) => print("took {v}")
+            none => print("nothing")
+        }
+    }
+    print("{m} {m.len}")
+}
+--- out
+true false
+2 -1
+1
+took 1
+nothing
+["b": 2] 1
+=== order: the order in which the keys first came
+fn main() {
+    var m: [str: int] = [:]
+    m["c"] = 1
+    m["a"] = 2
+    m["b"] = 3
+    // a key that is there keeps its place
+    m["c"] = 4
+    print(m)
+    // one that was taken out comes back at the end
+    m.remove("a")
+    m["a"] = 5
+    print(m)
+    print(m.keys())
+    var n: [int: int] = [:]
+    for i in 0..1000 { n[999 - i] = i }
+    for i in 0..995 { n.remove(999 - i) }
+    n[7] = 7
+    for i in 0..3 { n[100 + i] = i }
+    print(n)
+}
+--- out
+["c": 4, "a": 2, "b": 3]
+["c": 4, "b": 3, "a": 5]
+["c", "b", "a"]
+[4: 995, 3: 996, 2: 997, 1: 998, 0: 999, 7: 7, 100: 0, 101: 1, 102: 2]
+=== order: a copy and a loop keep it
+fn main() {
+    var m = [3: "c", 1: "a", 2: "b"]
+    m.remove(1)
+    m[1] = "again"
+    let c = m.copy()
+    for k, v in c { print("{k} {v}") }
+    print(c.keys())
+}
+--- out
+3 c
+2 b
+1 again
+[3, 2, 1]
+=== equal: the same pairs in any order
+fn main() {
+    let a = ["x": 1, "y": 2]
+    var b = ["y": 2]
+    b["x"] = 1
+    print("{a == b} {a != b}")
+    b["x"] = 3
+    print("{a == b} {a != b}")
+    b.remove("x")
+    print(a == b)
+    let deep = ["k": [1: [1, 2]], "l": [:]]
+    let same: [str: [int: [int]]] = ["l": [:], "k": [1: [1, 2]]]
+    print(deep == same)
+    let e: [str: int] = [:]
+    var f = ["z": 0]
+    f.remove("z")
+    print(e == f)
+}
+--- out
+true false
+false true
+false
+true
+true
+=== print: like the literal, text in quotes
+struct Arm { name: str, at: [str: m] }
+fn main() {
+    let p = Arm { name: "arm", at: ["x": 1m, "y": 50cm] }
+    print(p)
+    let k = ["k": [1, 2]]
+    let f = [1: 1.5]
+    print("{k} {f}")
+    let e: [bool: int] = [:]
+    print([e, [true: 1]])
+    print(["café ☕": "très vite"])
+    let maybe: [int: int?] = [1: some(2), 3: none]
+    print(maybe)
+}
+--- out
+Arm { name: "arm", at: ["x": 1 m, "y": 0.5 m] }
+["k": [1, 2]] [1: 1.5]
+[[:], [true: 1]]
+["café ☕": "très vite"]
+[1: some(2), 3: none]
+=== for: the key and the value
+fn main() {
+    let m = ["a": 1, "b": 2, "c": 3, "d": 4]
+    var sum = 0
+    for k, v in m {
+        if k == "b" { continue }
+        if k == "d" { break }
+        sum += v
+        print("{k} {v}")
+    }
+    print(sum)
+    var n = 0
+    for _, v in m { n += v }
+    for k, _ in m { n += k.len }
+    print(n)
+    for k, v in ["x": [1, 2]] { print("{k} {v.len}") }
+}
+--- out
+a 1
+c 3
+4
+14
+x 2
+=== for: a function ends from inside
+fn find(m: [str: [int]], n: int) -> str? {
+    for k, v in m {
+        for x in v {
+            if x == n { return some(k.copy()) }
+        }
+    }
+    none
+}
+fn main() {
+    let m = ["odd": [1, 3], "even": [2, 4]]
+    print(find(m, 4) else "none")
+    print(find(m, 5) else "none")
+}
+--- out
+even
+none
+=== keys: a list of its own
+fn main() {
+    var m = ["b": 1, "a": 2]
+    var ks = m.keys()
+    ks.push("c")
+    for k in m.keys() { m.remove(k) }
+    print("{ks} {m} {m.len}")
+}
+--- out
+["b", "a", "c"] [:] 0
+=== a copy is its own map
+fn main() {
+    var a = ["k": [1]]
+    var b = a.copy()
+    b["k"].push(2)
+    b["l"] = []
+    a["k"][0] = 9
+    print("{a} {b}")
+}
+--- out
+["k": [9]] ["k": [1, 2], "l": []]
+=== clear: empty, and used again
+fn main() {
+    var m = ["a": "x" + "y"]
+    for i in 0..100 { m["k{i}"] = "v{i}" }
+    m.clear()
+    print("{m} {m.len} {m.has("a")}")
+    m["b"] = "again"
+    print(m)
+}
+--- out
+[:] 0 false
+["b": "again"]
+=== a value changes where it is
+struct Gear { teeth: int, marks: [str] }
+fn main() {
+    var m = ["big": Gear { teeth: 40, marks: [] }]
+    m["big"].teeth += 2
+    m["big"].marks.push("worn")
+    var counts: [str: int] = [:]
+    for w in ["a", "b", "a", "c", "a"] {
+        if counts.has(w) { counts[w] += 1 } else { counts[w] = 1 }
+    }
+    var name = ["x": "a"]
+    name["x"] += "b"
+    print("{m} {counts} {name}")
+}
+--- out
+["big": Gear { teeth: 42, marks: ["worn"] }] ["a": 3, "b": 1, "c": 1] ["x": "ab"]
+=== maps in structs, lists and maps
+struct Robot { joints: [str: deg], tags: [int: [str]] }
+fn main() {
+    var r = Robot { joints: ["elbow": 90deg], tags: [:] }
+    r.joints["wrist"] = 45deg
+    r.tags[1] = ["a"]
+    r.tags[1].push("b")
+    var all = [r.joints.copy()]
+    all.push([:])
+    all[1]["neck"] = 10deg
+    var nested: [str: [int: bool]] = [:]
+    nested["on"] = [1: true]
+    nested["on"][2] = false
+    print("{r.joints.len} {r.tags} {all.len} {all[1].has("neck")} {nested}")
+}
+--- out
+2 [1: ["a", "b"]] 2 true ["on": [1: true, 2: false]]
+=== a function for any map
+fn size<K, V>(m: [K: V]) -> int { m.len }
+fn pick<V>(m: [str: V], k: str) -> V? { m.get(k) }
+fn main() {
+    let a = ["a": 1.5]
+    let b = [1: [true]]
+    print("{size(a)} {size(b)}")
+    print(pick(a, "a") else 0.0)
+}
+--- out
+1 1
+1.5
+=== a struct for any key
+struct Table<K, V> { rows: [K: V] }
+fn main() {
+    var t = Table<int, str> { rows: [:] }
+    t.rows[1] = "one"
+    var u = Table<str, bool> { rows: ["on": true] }
+    u.rows["off"] = false
+    print("{t} {u}")
+}
+--- out
+Table { rows: [1: "one"] } Table { rows: ["on": true, "off": false] }
+=== values: places, arrays and results
+frame Base
+fn made() -> [bool: [int]] { [true: [1, 2], false: []] }
+fn main() {
+    var places: [str: point in Base] = [:]
+    places["door"] = Base.point(1m, 2m, 0m)
+    var grid: [str: [int; 3]] = ["a": [0; 3]]
+    grid["a"][1] = 5
+    var res: [str: int ! str] = [:]
+    res["a"] = ok(1)
+    res["b"] = err("bad")
+    print("{places["door"].y to m} {grid} {made()[true].len} {res}")
+}
+--- out
+2.0 ["a": [0, 5, 0]] 2 ["a": ok(1), "b": err("bad")]
+=== a map in a struct that lists keep in columns
+columns struct Bot { x: m, name: str, tags: [str: int] }
+fn main() {
+    var bots: [Bot] = []
+    for i in 0..5 {
+        bots.push(Bot { x: float(i) * 1m, name: "bot {i}", tags: ["n": i] })
+    }
+    bots[2].tags["extra"] = 7
+    for mut b in bots { b.tags["n"] += 1 }
+    var n = 0
+    for b in bots { n += b.tags["n"] + b.tags.len }
+    let last = bots.pop() else Bot { x: 0m, name: "", tags: [:] }
+    let c = bots.copy()
+    print("{n} {last.tags} {c[2].tags} {c == bots} {bots.len}")
+}
+--- out
+21 ["n": 5] ["n": 3, "extra": 7] true 4
+=== lent, changed and given away
+fn total(m: [str: int]) -> int {
+    var n = 0
+    for _, v in m { n += v }
+    n
+}
+fn fill(mut m: [str: int], n: int) {
+    for i in 0..n { m["k{i}"] = i }
+}
+fn eat(own m: [str: int]) -> int { m.len }
+fn main() {
+    var m: [str: int] = [:]
+    fill(mut m, 4)
+    print("{total(m)} {m.len}")
+    print(eat(m.copy()) + eat(m))
+}
+--- out
+6 4
+8
+=== remove gives the value to the caller
+fn main() {
+    var m = [1: ["a" + "b"]]
+    var xs = m.remove(1) else []
+    xs.push("c")
+    print("{xs} {m}")
+}
+--- out
+["ab", "c"] [:]
+=== get gives a copy
+fn main() {
+    var m = ["k": ["a" + "b"]]
+    var xs = m.get("k") else []
+    xs.push("c")
+    print("{xs} {m}")
+}
+--- out
+["ab", "c"] ["k": ["ab"]]
+=== a key that is a variable stays yours
+fn main() {
+    var m: [str: int] = [:]
+    let k = "left" + " arm"
+    m[k] = 1
+    m[k] += 1
+    print("{k} {m[k]} {m.has(k)}")
+    var names = ["a" + "b"]
+    m[names[0]] = 3
+    names[0] = "changed"
+    print(m)
+}
+--- out
+left arm 2 true
+["left arm": 2, "ab": 3]
+=== literal: keys and values in the order they are written
+fn pick(b: bool) -> str { if b { "yes {1}" } else { "no {0}" } }
+fn count(mut n: int) -> int {
+    n += 1
+    n
+}
+fn main() {
+    var n = 0
+    let k = pick(false)
+    let l = [pick(true): count(mut n), k: count(mut n), "lit": count(mut n), k + "!": count(mut n)]
+    let i = [n: count(mut n), n: count(mut n)]
+    print("{l} {i} {k}")
+}
+--- out
+["yes 1": 1, "no 0": 2, "lit": 3, "no 0!": 4] [4: 5, 5: 6] no 0
+=== keys out of a list, a map and a call
+fn names() -> [str] { ["one {1}", "two {2}"] }
+fn table() -> [int: str] { [1: "one {1}", 2: "two {2}"] }
+fn pick(b: bool) -> str { if b { "yes {1}" } else { "no {0}" } }
+fn main() {
+    var m: [str: int] = [:]
+    m[names()[1]] = 2
+    m[table()[1]] = 1
+    m[pick(true)] = 3
+    m[if m.len > 2 { "big {m.len}" } else { "small" }] = 4
+    let l = [names()[0]: 6, pick(false): 7, table()[2]: 8]
+    print("{m} {l}")
+    print("{m.has(names()[1])} {m[names()[1]]} {m.get(pick(true)) else 0} {m.has(table()[1])}")
+    let gone = m.remove(names()[1]) else 0
+    m[names()[1]] = 8
+    m[names()[1]] += 1
+    print("{gone} {m}")
+}
+--- out
+["two 2": 2, "one 1": 1, "yes 1": 3, "big 3": 4] ["one 1": 6, "no 0": 7, "two 2": 8]
+true 2 3 true
+2 ["one 1": 1, "yes 1": 3, "big 3": 4, "two 2": 9]
+=== one map filled from another
+fn main() {
+    var from = ["a" + "b": 1, "c": 2]
+    var into: [str: int] = [:]
+    for name, v in from { into[name] = v * 2 }
+    from.clear()
+    print("{from} {into}")
+}
+--- out
+[:] ["ab": 2, "c": 4]
+=== the value is worked out before the key
+fn key() -> int {
+    print("key")
+    0
+}
+fn value() -> int {
+    print("value")
+    5
+}
+fn main() {
+    var m = [0: 1]
+    m[key()] = value()
+    m[key()] += value()
+    let l = [key(): value(), 1: value()]
+    print("{m} {l}")
+}
+--- out
+value
+key
+value
+key
+key
+value
+value
+[0: 10] [0: 5, 1: 5]
+=== many keys in and out
+fn main() {
+    var m: [int: int] = [:]
+    var sum = 0
+    for round in 0..20 {
+        for i in 0..2000 { m[i * 7919 + round] = i }
+        for i in 0..2000 {
+            if i % 3 != 0 { sum += m.remove(i * 7919 + round) else 0 }
+        }
+    }
+    var left = 0
+    for _, v in m { left += v }
+    print("{m.len} {sum} {left}")
+    var t: [str: int] = [:]
+    for i in 0..3000 { t["key {i}"] = i }
+    for i in 0..3000 {
+        if i % 2 == 0 { t.remove("key {i}") }
+    }
+    var n = 0
+    for i in 0..3000 { n += t.get("key {i}") else 0 }
+    print("{t.len} {n}")
+}
+--- out
+13340 26653340 13326660
+1500 2250000
+=== a map that is filled and emptied in turn
+fn main() {
+    var m: [int: int] = [:]
+    var most = 0
+    for i in 0..200000 {
+        m[i] = i
+        most = max(most, m.len)
+        if i >= 8 { m.remove(i - 8) }
+    }
+    print("{m.len} {most} {m.keys()}")
+}
+--- out
+8 9 [199992, 199993, 199994, 199995, 199996, 199997, 199998, 199999]
+=== a map made in an arena
+fn main() {
+    var n = 0
+    for round in 0..3 {
+        arena {
+            var m: [str: [int]] = [:]
+            for i in 0..200 { m["k{i}"] = [i, round] }
+            m.remove("k5")
+            let c = m.copy()
+            n += c.len + m["k7"][1]
+        }
+    }
+    print(n)
+}
+--- out
+600
+=== a struct that holds a map of itself
+struct Dir { size: int, sub: [str: Dir] }
+fn weight(d: Dir) -> int {
+    var n = d.size
+    for _, s in d.sub { n += weight(s) }
+    n
+}
+fn main() {
+    var root = Dir { size: 1, sub: [:] }
+    root.sub["a"] = Dir { size: 2, sub: [:] }
+    root.sub["a"].sub["b"] = Dir { size: 3, sub: [:] }
+    root.sub["c"] = Dir { size: 4, sub: [:] }
+    let twin = root.copy()
+    print("{weight(root)} {twin == root} {root.sub["a"].sub.keys()}")
+}
+--- out
+10 true ["b"]
+=== a chain of maps too deep to let go of
+struct Node { id: int, next: [int: Node] }
+fn main() {
+    var n = Node { id: 0, next: [:] }
+    for i in 1..1000000 {
+        n = Node { id: i, next: [0: n] }
+    }
+    print(n.id)
+}
+--- panic this value is nested too deeply, the stack is full
+999999
+=== a chain of maps that fits is copied, compared and let go of
+struct Node { id: int, next: [int: Node] }
+fn main() {
+    var n = Node { id: 0, next: [:] }
+    for i in 1..10000 {
+        n = Node { id: i, next: [0: n] }
+    }
+    let m = n.copy()
+    print("{n.id} {m.id} {n == m} {m.next[0].next[0].id}")
+}
+--- out
+9999 9999 true 9997
+=== steady: a round reads a map and changes a value in place
+fn main() {
+    var seen = ["left": 0, "right": 0]
+    var n = 0
+    every 1ms steady {
+        seen["left"] += 1
+        if seen.has("right") { seen["right"] += seen["left"] }
+        for _, v in seen { n += v }
+        let gone = seen.get("up") else 0
+        if seen.len == 2 && seen["left"] == 3 + gone { break }
+    }
+    print("{seen} {n}")
+}
+--- out
+["left": 3, "right": 6] 16
+=== a rule reads a map
+type Power = 0..=100
+fn allowed(p: Power) -> bool {
+    let most = ["pump": 50]
+    p <= most["pump"]
+}
+motor fn hw_power(p: Power) when p == 0 || allowed(p) off 0
+fn main() { print("{hw_power(40)} {hw_power(60)}") }
+--- out
+power 40
+power 0
+true false
+power 0
+=== a parallel loop reads a map
+fn main() {
+    let scale = [1: 10, 2: 20, 3: 30]
+    var xs = [1, 2, 3, 2, 1]
+    parallel for mut x in xs { x = scale[x] + scale.len }
+    print(xs)
+}
+--- out
+[13, 23, 33, 23, 13]
+=== a value with a limit keeps it
+type Level = 0..=3
+fn main() {
+    var m: [str: Level] = ["a": 3]
+    m["a"] = Level.clamp(m["a"] + 5)
+    m["b"] = Level.clamp(-1)
+    print(m)
+}
+--- out
+["a": 3, "b": 0]
+=== no such key
+fn main() {
+    let m = ["left": 1]
+    print(m["left"])
+    print(m["right"])
+}
+--- panic this map has no key "right"
+1
+=== no such key: a number
+fn main() {
+    var m = [1: 2]
+    m.remove(1)
+    print(m.len)
+    print(m[-7] + m[1])
+}
+--- panic this map has no key -7
+0
+=== no such key: an enum
+enum Side { Left, Right }
+fn main() {
+    let m = [Side.Left: 1]
+    print(m[Side.Right])
+}
+--- panic this map has no key Right
+=== no such key: `+=` needs the key
+fn main() {
+    var m: [str: int] = [:]
+    m["hits"] += 1
+}
+--- panic this map has no key "hits"
+=== no such key: inside another map
+fn main() {
+    var m = ["a": [1: "x"]]
+    m["a"][2] = "y"
+    print(m["a"][2])
+    m["b"][1] = "z"
+}
+--- panic this map has no key "b"
+y
+=== no such key: a long key is cut
+fn main() {
+    var k = ""
+    for i in 0..30 { k += "abcdefghij" }
+    let m = ["a": 1]
+    print(m[k])
+}
+--- panic this map has no key "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi...
+=== no such key: taken out before
+fn main() {
+    var m = ["a": 1, "b": 2]
+    m.remove("a")
+    print(m["b"])
+    print(m["a"])
+}
+--- panic this map has no key "a"
+2
+=== key: a float
+fn main() { var m: [float: int] = [:] }
+--- error D072 a key of a map is a whole number, a text or a `bool`, found `float`. A number with a fraction seldom comes out the same twice
+=== key: a measurement
+fn main() {
+    let m = [1.5m: "near"]
+    print(m.len)
+}
+--- error D072 A measurement seldom comes out the same twice
+=== key: a measurement, and the way out
+fn main() {
+    var m: [int: str] = [:]
+    let d = 2.5m
+    m[int(round(d / 1mm))] = "near"
+    m[int(round(1.6))] = "two"
+    print(m)
+}
+--- out
+[2500: "near", 2: "two"]
+=== key: a list
+fn main() { var m: [[int]: int] = [:] }
+--- error D072 found `[int]`
+=== key: a struct
+struct Pos { x: int, y: int }
+fn count(m: [Pos: int]) -> int { m.len }
+--- error D072 use a whole number or a text that stands for it
+=== key: an enum that holds values
+enum Command { Stop, Turn(int) }
+fn main() { var m: [Command: int] = [:] }
+--- error D072 an enum is a key when none of its cases holds a value
+=== key: a type parameter that turns out to be a float
+struct Table<K, V> { rows: [K: V] }
+fn main() {
+    let t = Table<float, str> { rows: [:] }
+    print(t.rows.len)
+}
+--- error D072 found `float`
+=== key: nothing
+fn nothing() {}
+fn main() { let m = [nothing(): 1] }
+--- error D014 this key gives no value
+=== key: outside its type
+type Slot = 0..=7
+fn main() {
+    var m: [Slot: int] = [:]
+    m[9] = 1
+}
+--- error D020 9 is outside `Slot`
+=== key: one that may be missing
+fn main() { var m: [int?: int] = [:] }
+--- error D072 found `int?`
+=== key: the wrong type
+fn main() {
+    let m = ["a": 1]
+    print(m[3])
+}
+--- error D010 the keys of this map are `str`, found `int`
+=== key: the wrong type in a method
+fn main() {
+    var m = [1: "a"]
+    m.remove("a")
+}
+--- error D010 the keys of this map are `int`, found `str`
+=== value: the wrong type
+fn main() {
+    var m = ["a": 1]
+    m["b"] = "x"
+}
+--- error D010 expected `int`, found `str`
+=== literal: keys of two types
+fn main() { let m = [1: 2, "a": 3] }
+--- error D010 the keys of this map are `int`, found `str`
+=== literal: values of two types
+fn main() { let m = [1: 2, 2: "a"] }
+--- error D010 expected `int`, found `str`
+=== literal: the same key twice
+fn main() {
+    let m = ["a": 1, "b": 2, "a": 3]
+    print(m.len)
+}
+--- error D073 the key `"a"` is in this map twice
+=== literal: the same number twice
+const N = 2
+fn main() {
+    let m = [1 + 1: "x", N: "y"]
+    print(m.len)
+}
+--- error D073 the key `2` is in this map twice
+=== literal: the same enum twice
+enum Side { Left, Right }
+fn main() {
+    let m = [Side.Left: 1, Side.Right: 2, Side.Left: 3]
+    print(m.len)
+}
+--- error D073 the key `Side.Left` is in this map twice
+=== literal: keys that are worked out may be the same
+fn main() {
+    let a = 1
+    var b = 1
+    b += 0
+    let m = [a + b: "x", b + a: "y", b: "z"]
+    print(m)
+}
+--- out
+[2: "y", 1: "z"]
+=== literal: a key without a value
+fn main() { let m = [1: 2, 3] }
+--- error D003 every key of a map needs its value
+=== literal: empty, and nothing says its type
+fn main() { let m = [:] }
+--- error D016 the type of this empty map isn't known
+=== literal: a value that is nothing
+fn nothing() {}
+fn main() { let m = [1: nothing()] }
+--- error D014 these values give no value
+=== literal: a text key can't change while its value is worked out
+fn longer(mut s: str) -> int {
+    s += " and more"
+    s.len
+}
+fn main() {
+    var k = "key"
+    let m = [k: longer(mut k)]
+    print(m)
+}
+--- error D042 `k` can't change here: it is being read in the same expression
+=== a map made with `let` can't change
+fn main() {
+    let m = ["a": 1]
+    m["b"] = 2
+}
+--- error D043 `m` can't change
+=== remove needs `var`
+fn main() {
+    let m = ["a": 1]
+    m.remove("a")
+}
+--- error D043 `m` can't change
+=== a lent map can't change
+fn add(m: [str: int]) { m["x"] = 1 }
+fn main() { add(["a": 1]) }
+--- error D043 `m` can't change
+=== clear on a lent map
+fn empty(m: [str: int]) { m.clear() }
+fn main() { empty(["a": 1]) }
+--- error D043 `m` can't change
+=== a value can't be taken out of a map
+fn main() {
+    let m = ["a": "x" + "y"]
+    let s = m["a"]
+    print(s)
+}
+--- error D041 this value belongs to something else, so it can't be taken out
+=== loop: a put while the loop goes through it
+fn main() {
+    var m = ["a": 1]
+    for k, v in m { m[k] = v + 1 }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: a remove while the loop goes through it
+fn main() {
+    var m = ["a": 1]
+    for k, _ in m { m.remove(k) }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: clear while the loop goes through it
+fn main() {
+    var m = ["a": 1]
+    for _, _ in m { m.clear() }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: a value inside can't grow either
+fn main() {
+    var m = ["a": [1, 2]]
+    for _, _ in m { m["a"].push(1) }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: `+=` on a value while the loop goes through it
+fn main() {
+    var m = ["a": 1]
+    for k, _ in m { m[k] += 1 }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: through a list inside, and a put
+fn main() {
+    var m = ["a": [1, 2]]
+    for x in m["a"] { m["b"] = [x] }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: through a map inside, and the outer one changes
+fn main() {
+    var m = ["a": ["x": 1]]
+    for _, _ in m["a"] { m.remove("a") }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: a function that changes it
+fn grow(mut m: [str: int]) { m["new"] = 0 }
+fn main() {
+    var m = ["a": 1]
+    for _, _ in m { grow(mut m) }
+}
+--- error D042 `m` can't change here: the loop is going through it
+=== loop: the keys are a list of their own, so the map may change
+fn main() {
+    var m = ["a": 1, "b": 2, "c": 3]
+    for k in m.keys() {
+        if m[k] == 2 { m.remove(k) } else { m[k + k] = 0 }
+    }
+    print(m)
+}
+--- out
+["a": 1, "c": 3, "aa": 0, "cc": 0]
+=== a value that is being matched holds the map still
+fn main() {
+    var m: [int: str?] = [1: some("a" + "b")]
+    if let s = m[1] {
+        m[2] = none
+        print(s)
+    }
+}
+--- error D042 `m` can't change here: it is being matched
+=== a value lent to a function holds the map still
+fn both(a: str, mut m: [int: str]) { m[2] = a.copy() }
+fn main() {
+    var m = [1: "x" + "y"]
+    both(m[1], mut m)
+}
+--- error D042 `m` can't change here: it is already used in this call
+=== a key that changes the map it is looked up in
+fn grow(mut m: [int: int]) -> int {
+    m[9] = 9
+    1
+}
+fn main() {
+    var m = [1: 2]
+    print(m[grow(mut m)])
+}
+--- error D042 `m` can't change here: it is being read in the same expression
+=== a value that changes the map it goes into
+fn grow(mut m: [int: int]) -> int {
+    m[9] = 9
+    1
+}
+fn main() {
+    var m = [1: 2]
+    m[1] = grow(mut m)
+}
+--- error D042 `m` can't change here: it is already used in this line
+=== arena: a map outside can't take memory from it
+fn main() {
+    var m: [int: int] = [:]
+    arena { m[1] = 2 }
+    print(m.len)
+}
+--- error D052 `m` lives longer than the arena, so it can't hold memory from it
+=== arena: a value that is there can change inside
+fn main() {
+    var m = [1: 2]
+    arena {
+        let more = [1: 40]
+        m[1] += more[1]
+    }
+    print(m)
+}
+--- out
+[1: 42]
+=== arena: nothing can be taken out of a map outside
+fn main() {
+    var m = [1: 2]
+    arena { m.remove(1) }
+}
+--- error D052 `m` lives longer than the arena
+=== arena: a map can't leave it
+fn made() -> [int: int] {
+    arena {
+        let m = [1: 2]
+        return m
+    }
+}
+fn main() { print(made().len) }
+--- error D052 this `[int: int]` is freed with the arena, so it can't leave it
+=== parallel: a map is shared, so it can't change
+fn main() {
+    var m = [1: 2]
+    var xs = [1, 2, 3]
+    parallel for mut x in xs { m[x] = x }
+}
+--- error D053 `m` is shared by all threads, so a parallel loop can't change it
+=== steady: a put may need memory
+fn main() {
+    var m = [1: 2]
+    every 1ms steady {
+        m[1] += 1
+        m[2] = 3
+    }
+}
+--- error D066 a value put into a map needs more memory when its key is new
+=== steady: keys is a new list
+fn main() {
+    let m = [1: 2]
+    every 1ms steady {
+        let k = m.keys()
+    }
+}
+--- error D066 `keys` makes a new list, which needs memory
+=== steady: get copies the value
+fn main() {
+    let m = [1: "a"]
+    every 1ms steady {
+        let s = m.get(1) else ""
+    }
+}
+--- error D066 `get` copies the value, which needs memory here
+=== steady: a new map
+fn main() {
+    every 1ms steady {
+        let m = [1: 2]
+    }
+}
+--- error D066 a new map needs memory
+=== steady: a copy of a map
+fn main() {
+    let m = [1: 2]
+    every 1ms steady {
+        let c = m.copy()
+    }
+}
+--- error D066 a copy of a map
+=== C: a map can't be passed
+extern fn send(m: [int: int])
+fn main() { send([1: 2]) }
+--- error D054 `m` can't be passed to C
+=== C: a map can't come back
+extern fn load() -> [int: int]
+fn main() { print(load().len) }
+--- error D054 `[int: int]` can't come back from C
+=== C: an exported function can't take a map
+export fn count(m: [str: int]) -> int { m.len }
+--- error D054 `m` can't come from C
+=== C: an exported function can't give a map
+export fn made() -> [str: int] { ["a": 1] }
+--- error D054 `[str: int]` can't go back to C
+=== C: a sensor can't read a map
+sensor fn tags() -> [int: int]? fresh 100ms
+fn main() {}
+--- error D054 `[int: int]?` can't come back from C
+=== C: a motor can't take a map
+motor fn set(v: [int: int]) when true off [:]
+fn main() {}
+--- error D054 `v` can't be passed to C
+=== machine: a map is too much to hold
+machine Door {
+    seen: [int: int] = [:]
+    on open { seen[1] = 2 }
+}
+fn main() {
+    var d = Door()
+    d.open()
+}
+--- error D037 `[int: int]` has too many values to check every state
+=== machine: no map inside an action
+machine Door {
+    open: bool = false
+    on push {
+        let m = [1: true]
+        open = m.has(1)
+    }
+}
+fn main() {
+    var d = Door()
+    d.push()
+}
+--- error D038 this can't be used inside a machine
+=== no push on a map
+fn main() {
+    var m = ["a": 1]
+    m.push(3)
+}
+--- error D017 `[str: int]` has no method `push`
+=== no such method
+fn main() {
+    var m = ["a": 1]
+    m.sort()
+}
+--- error D017 it has `get`, `has`, `remove`, `keys`, `clear`, `copy`
+=== len is not called
+fn main() {
+    let m = ["a": 1]
+    print(m.len())
+}
+--- error D017 `len` is not called
+=== get takes one key
+fn main() {
+    let m = ["a": 1]
+    print(m.has("a", "b"))
+}
+--- error D018
+=== for: one name over a map
+fn main() {
+    let m = ["a": 1]
+    for k in m { print(k) }
+}
+--- error D010 `for` over a map takes two names
+=== for: two names over a list
+fn main() {
+    let xs = [1, 2]
+    for i, x in xs { print(x) }
+}
+--- error D010 `for` with two names goes through a map, found `[int]`
+=== for: `mut` with two names
+fn main() {
+    var m = [1: 2]
+    for mut k, v in m { v += 1 }
+}
+--- error D003 `for mut` is for changing the items of a list
+=== only a list or a map has `[ ]`
+fn main() {
+    let n = 5
+    print(n[0])
+}
+--- error D010 only a list or a map can be indexed, found `int`
