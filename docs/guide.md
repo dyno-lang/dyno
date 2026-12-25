@@ -321,14 +321,65 @@ A measurement is a plain number there too, in the units of the table above.
 Something slow, such as a model that takes longer than 50 ms to answer, runs on
 a thread of its own, and the calls to the library stay on one thread.
 
-In a ROS 2 node, give the library a thread of its own and leave the thread that
-spins to ROS. On a real robot a single call into ROS took 300 ms now and then,
-and on one thread that is a library that nobody called for longer than a tenth
-of a second. Let a motor function only keep its value, and publish it from the
-thread that spins: at Ctrl+C the library calls it from a signal handler. Let a
-sensor function give each message of its topic once. `examples/ros2` shows all
-of this, and `examples/pincer1` is the node on a real robot that it comes from,
-with what was measured there.
+## A ROS 2 node
+
+```sh
+dyno ros2 base.dy -o ws/src/base    # a package: colcon build, then ros2 run base base_node
+```
+
+`dyno ros2` writes a ROS 2 package with the program as a node. The package is C
+and C++ and builds with colcon alone, also on a robot that has no `dyno`. Every
+sensor, every motor and every exported function is a topic with its own name,
+and `ros2 run ... --ros-args -r range_ahead:=/scan/front` gives one another
+name.
+
+| in the program | topic | message |
+|---|---|---|
+| `sensor fn range_ahead() -> m? fresh 300ms` | in | std_msgs/Float64 |
+| `sensor fn seen() -> point in Camera? fresh 200ms` | in | geometry_msgs/Point, a vector is a Vector3 |
+| `motor fn drive(v: Speed)` | out | std_msgs/Float64 |
+| `export fn go(v: m/s) -> bool` | in, each message is a call | std_msgs/Float64 |
+| `export fn stop()` | in | std_msgs/Empty |
+
+A whole number travels as Int64 and a `bool` as Bool. A measurement is in the
+units of the table in "The C side".
+
+- A sensor gives `T?`, because a topic can be quiet. With `fresh` each message
+  is one reading, so a topic that has gone quiet is a missing reading after
+  that time, and a rule that asks the sensor stops its motor.
+- The node runs `main` if the program has one. Then the program is whole: it
+  asks its sensors, also for what it should do, and a command that nobody
+  repeats goes stale like any reading. Without `main` the node calls an
+  `export fn` when a message comes on its topic, with the newest message if
+  several came within 10 ms, and looks at the rules in between. It is one or
+  the other.
+- An `export fn` takes one value or none, and gives back nothing or a `bool`.
+  A `false` is a warning in the log of the node.
+- A motor's topic gets a message with every call of the motor, at most one in
+  5 ms, and its `off`
+  value when a rule stops it, at Ctrl+C, when `main` comes back, and when the
+  program is stuck, panics or crashes: the node sends that last value before
+  the process ends. Somebody who starts to listen later is told what the motor
+  has now.
+- If the process is killed outright, or the computer dies, no message says so.
+  Whatever listens to a motor's topic needs a time limit of its own.
+- C code for an `extern fn` goes after the program, `dyno ros2 arm.dy arm.c`,
+  and is built with the package. `package.xml` is written once and is yours
+  after that. Everything else is written again each time.
+- Time is the clock of the computer, not ROS time: a simulation that runs
+  slower or faster is not followed.
+
+`examples/ros2` is a package made this way, with a test that plays the topics
+around it. It is tried in ROS 2 Jazzy, on Linux.
+
+If you write a node by hand around a `dyno lib` library instead, give the
+library a thread of its own and leave the thread that spins to ROS. On a real
+robot a single call into ROS took 300 ms now and then, and on one thread that
+is a library that nobody called for longer than a tenth of a second. Let a
+motor function only keep its value, and publish it from the thread that spins:
+at Ctrl+C the library calls it from a signal handler. Let a sensor function
+give each message of its topic once. `examples/pincer1` is such a node on a
+real robot, with what was measured there.
 
 ## On a microcontroller
 
@@ -715,6 +766,7 @@ dyno build file.dy hw.c       build a program to keep
 dyno lib file.dy              build a library for C and C++
 dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno mcu file.dy              write C code for a microcontroller
+dyno ros2 file.dy             write a ROS 2 package with the program as a node
 dyno guide                    print this page
 ```
 
