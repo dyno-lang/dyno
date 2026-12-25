@@ -166,6 +166,7 @@ fn kept(t: &Ty) -> bool {
         Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Never | Ty::Range(_) => true,
         Ty::List(x) | Ty::Array(x, _) => kept(x),
         Ty::Named(_, args) => args.iter().all(kept),
+        Ty::Map(..) => false,
     }
 }
 
@@ -176,6 +177,7 @@ fn known(e: &TE) -> bool {
         E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Interp(_) | E::Var(_) | E::Field(..) | E::Index(..) | E::Move(_) | E::Copy(_) | E::Neg(_) | E::Not(_) => true,
         E::Bin(..) | E::Call(..) | E::New(_) | E::Variant(..) | E::List(_) | E::Repeat(..) | E::If(..) | E::Match(..) | E::Block(_) | E::Within(..) | E::Arena(_) => true,
         E::Try(_) | E::Else(..) | E::Cast(_) | E::Retag(_) | E::Return(_) | E::Break | E::Continue => true,
+        E::Map(_) => false,
     }
 }
 
@@ -666,6 +668,7 @@ impl<'a> Run<'a> {
 
     fn stmt(&mut self, fr: &mut Frame, s: &'a HS) -> R<()> {
         match s {
+            HS::ForPairs(..) => unreachable!("a map is not run here"),
             HS::Let(v, e) => {
                 let x = self.eval(fr, e)?;
                 fr.vars[*v] = x;
@@ -969,6 +972,7 @@ impl<'a> Run<'a> {
 
     fn eval(&mut self, fr: &mut Frame, e: &'a TE) -> R {
         Ok(match &e.kind {
+            E::Map(_) => unreachable!("a map is not run here"),
             E::Unit => V::Unit,
             E::Int(n) => match e.ty {
                 Ty::F64 | Ty::F32 | Ty::Qty(_) => V::F(*n as f64),
