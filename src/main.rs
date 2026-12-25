@@ -357,8 +357,7 @@ fn main() {
         }
         return;
     }
-    let dir = std::env::temp_dir().join(format!("dyno-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("can't write to {}: {e}", dir.display())));
+    let dir = scratch();
     let c = dir.join("main.c");
     std::fs::write(&c, code).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", c.display())));
     let cc = std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into());
@@ -487,6 +486,26 @@ fn main() {
         }
         _ => {}
     }
+    if !shared && !windows {
+        let mut names: Vec<String> = program.funcs.iter().filter(|f| f.ext && f.role == ast::Role::Plain).map(|f| f.name.clone()).collect();
+        names.retain(|n| !MATH.contains(&n.as_str()) && !n.strip_suffix('f').is_some_and(|n| MATH.contains(&n)));
+        names.sort();
+        names.dedup();
+        let found = if names.is_empty() { Ok(vec![]) } else { from_the_system(&cc, &exe, linked, &names) };
+        let said = match found {
+            Ok(v) if v.is_empty() => None,
+            Ok(v) => {
+                let (list, one) = (v.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "), v.len() == 1);
+                Some(format!("{list} {} declared with `extern fn`, but no C code given here has {}: {} would come from the system\n  = fix: write the C function yourself, in a file after the program. An `extern fn` has no rules, so it has to be code that can be read. Only the math of the C library needs no file: `pow`, `fmod`, `hypot` and the like", if one { "is" } else { "are" }, if one { "it" } else { "them" }, if one { "it" } else { "they" }))
+            }
+            Err(e) => Some(e),
+        };
+        if let Some(said) = said {
+            eprintln!("{said}");
+            let _ = std::fs::remove_file(&exe);
+            clean(3)
+        }
+    }
     if shared {
         write(format!("{lib_name}.h"), &header);
         if flags.contains("--python") {
@@ -520,6 +539,83 @@ fn same_program(recording: &str, file: &str, has: &[String]) {
     if let Some((then, now)) = tape::clash(&r.head, has) {
         fail(&format!("{recording} was made with another program: there it is `{then}`, and in {file} it is `{now}`"));
     }
+}
+
+/// A new folder for the C code and the program that is built from it. The
+/// temporary folder can be everyone's, so the name can't be guessed, a folder
+/// that is there already is never used, and only this user can open it.
+fn scratch() -> PathBuf {
+    use std::hash::{BuildHasher, Hasher};
+    for _ in 0..100 {
+        let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let dir = std::env::temp_dir().join(format!("dyno-{n:016x}"));
+        let mut new = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+        match new.create(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => fail(&format!("can't write to {}: {e}", dir.display())),
+        }
+    }
+    fail(&format!("can't make a folder in {}", std::env::temp_dir().display()))
+}
+
+/// What a program may take from the C library without a C file of its own:
+/// the math, which can do nothing but give a number back.
+const MATH: &[&str] = &[
+    "acos", "asin", "atan", "atan2", "cos", "sin", "tan", "acosh", "asinh", "atanh", "cosh", "sinh", "tanh", "exp", "exp2", "expm1", "ilogb", "ldexp", "log",
+    "log10", "log1p", "log2", "logb", "scalbn", "scalbln", "cbrt", "fabs", "hypot", "pow", "sqrt", "erf", "erfc", "lgamma", "tgamma", "ceil", "floor",
+    "nearbyint", "rint", "lrint", "llrint", "round", "lround", "llround", "trunc", "fmod", "remainder", "copysign", "nextafter", "fdim", "fmax", "fmin", "fma",
+    "abs", "labs", "llabs",
+];
+
+/// The names among `names` that the linked program takes from a shared
+/// library that wasn't given: the system's. An `extern fn` has no rules, so
+/// it has to be C code that somebody wrote and put after the program.
+fn from_the_system(cc: &str, exe: &Path, linked: &[String], names: &[String]) -> Result<Vec<String>, String> {
+    // the `nm` that belongs to the compiler, when it is one for another machine
+    let mut tools = vec![];
+    tools.extend(std::env::var("NM").ok());
+    for end in ["gcc", "cc", "clang"] {
+        if let Some(pre) = cc.strip_suffix(end).filter(|p| p.ends_with('-')) {
+            tools.push(format!("{pre}nm"));
+        }
+    }
+    tools.extend(["nm".to_string(), "llvm-nm".to_string()]);
+    let symbols = |file: &Path, more: &[&str]| -> Option<Vec<(String, bool)>> {
+        for t in &tools {
+            let Ok(r) = Command::new(t).arg("-P").args(more).arg(file).output() else { continue };
+            if !r.status.success() {
+                continue;
+            }
+            let out = String::from_utf8_lossy(&r.stdout).into_owned();
+            // `name U`, `_name T 1000 0`, and `name@GLIBC_2.29 U` from GNU nm
+            return Some(out.lines().filter_map(|l| {
+                let mut w = l.split_whitespace();
+                let (n, kind) = (w.next()?, w.next()?);
+                Some((n.split('@').next().unwrap().to_string(), kind != "U"))
+            }).collect());
+        }
+        None
+    };
+    let Some(mine) = symbols(exe, &[]) else {
+        return Err(format!("can't look into the program with `nm`, so nothing says where {} comes from. Set NM to the `nm` of your C compiler", names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")));
+    };
+    let has = |all: &[(String, bool)], n: &str, defined: bool| all.iter().any(|(s, d)| *d == defined && (s == n || s.strip_prefix('_') == Some(n)));
+    let mut missing: Vec<String> = names.iter().filter(|n| has(&mine, n, false) && !has(&mine, n, true)).cloned().collect();
+    // a shared library that was given has them too, and one named with `-l` can't be looked into
+    if linked.iter().any(|l| l.starts_with('-')) {
+        return Ok(vec![]);
+    }
+    for l in linked.iter().filter(|l| l.ends_with(".so") || l.ends_with(".dylib") || l.contains(".so.")) {
+        for more in [&["-g"][..], &["-D"][..]] {
+            if let Some(theirs) = symbols(Path::new(l), more) {
+                missing.retain(|n| !has(&theirs, n, true));
+            }
+        }
+    }
+    Ok(missing)
 }
 
 fn fail(m: &str) -> ! {
