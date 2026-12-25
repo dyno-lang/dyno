@@ -1,25 +1,36 @@
-//! The network: UDP sockets, TCP connections and listeners. A handle is a
-//! struct of the program with a number that only the runtime reads. It can't
-//! be copied, so the one variable that holds it closes it when it ends.
+//! The network and serial ports: UDP sockets, TCP connections, listeners and
+//! ports. A handle is a struct of the program with a number that only the
+//! runtime reads. It can't be copied, so the one variable that holds it closes
+//! it when it ends.
+//!
+//! A serial port is a row of bytes in and out, like a connection, so its `send`
+//! and `receive` are the ones of a `Tcp` from here on.
 
 use super::super::*;
 use super::bytes;
 use crate::hir::visit;
 
 /// The types that close something when their variable ends.
-pub const HANDLES: &[&str] = &["Udp", "Tcp", "Listener"];
+pub const HANDLES: &[&str] = &["Udp", "Tcp", "Listener", "Serial"];
 
 /// The names of types that a program can't declare again.
-pub const TYPES: &[&str] = &["Udp", "Tcp", "Listener", "Packet"];
+pub const TYPES: &[&str] = &["Udp", "Tcp", "Listener", "Serial", "Packet"];
 
 /// The built-in functions of the network, as the checked program has them.
-pub const NET_FNS: &[&str] = &["udp_open", "tcp_connect", "tcp_listen", "udp_send", "udp_receive", "tcp_send", "tcp_receive", "accept"];
+pub const NET_FNS: &[&str] = &["udp_open", "tcp_connect", "tcp_listen", "udp_send", "udp_receive", "tcp_send", "tcp_receive", "accept", "serial_open", "serial_clear"];
+
+/// The speeds that a serial port can be asked for, on every system and in a test.
+pub const SPEEDS: &[i64] = &[
+    300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000,
+    4000000,
+];
 
 /// What a program calls it: `send`, not `udp_send`.
 pub fn shown(p: &str) -> &str {
     match p {
         "udp_send" | "tcp_send" => "send",
         "udp_receive" | "tcp_receive" => "receive",
+        "serial_clear" => "clear",
         p => p,
     }
 }
@@ -29,6 +40,15 @@ pub fn net_fn(e: &TE) -> Option<&'static str> {
     match e.kind {
         E::Prim(p, _) => NET_FNS.iter().find(|f| **f == p).copied(),
         _ => None,
+    }
+}
+
+/// Is this a call on a serial port, and not on the network?
+pub fn on_port(e: &TE) -> bool {
+    match &e.kind {
+        E::Prim("serial_open" | "serial_clear", _) => true,
+        E::Prim("tcp_send" | "tcp_receive" | "close", a) => is_handle(&a[0].ty) == Some("Serial"),
+        _ => false,
     }
 }
 
@@ -57,6 +77,7 @@ pub fn structs() -> Vec<Struct> {
         mk("Udp", vec![("port", name("int")), ("id", name("int"))]),
         mk("Tcp", vec![("id", name("int"))]),
         mk("Listener", vec![("port", name("int")), ("id", name("int"))]),
+        mk("Serial", vec![("id", name("int"))]),
     ]
 }
 
@@ -75,6 +96,11 @@ impl Checker {
     /// The name of the handle that this type is, if it is one.
     pub fn handle_of(&self, t: &Ty) -> Option<&'static str> {
         is_handle(t)
+    }
+
+    /// Is this a speed that a serial port can be asked for?
+    pub fn serial_speed(&self, v: i128) -> bool {
+        SPEEDS.iter().any(|s| *s as i128 == v)
     }
 
     /// Does a value of this type have a handle somewhere in it?
@@ -146,6 +172,7 @@ impl Checker {
             "Udp" => "udp_open(9000)?",
             "Tcp" => "tcp_connect(\"192.168.1.20:502\", 1s)?",
             "Listener" => "tcp_listen(8080)?",
+            "Serial" => "serial_open(\"/dev/ttyUSB0\", 115200)?",
             _ => return Ok(()),
         };
         err_hint("D091", span, format!("a `{n}` can't be put together by hand"), format!("it comes from `{from}`"))
@@ -154,20 +181,20 @@ impl Checker {
     /// The field that only the runtime reads.
     pub(in super::super) fn no_handle_field(&self, t: &Ty, n: &str, span: Span) -> Res<()> {
         let (Some(h), "id") = (is_handle(t), n) else { return Ok(()) };
-        let has = if h == "Tcp" { "it has no fields".to_string() } else { "it has `port`".to_string() };
+        let has = if h == "Tcp" || h == "Serial" { "it has no fields".to_string() } else { "it has `port`".to_string() };
         err_hint("D017", span, format!("`{h}` has no field `{n}`"), has)
     }
 
     pub(super) fn is_net_method(&self, t: &Ty, n: &str) -> bool {
         match is_handle(t) {
-            Some(h) => matches!(n, "send" | "receive" | "accept" | "close") || !self.funcs.contains_key(&format!("{h}.{n}")),
+            Some(h) => matches!(n, "send" | "receive" | "accept" | "clear" | "close") || !self.funcs.contains_key(&format!("{h}.{n}")),
             None => false,
         }
     }
 
-    fn net_guard(&mut self, n: &str, span: Span) -> Res<()> {
+    fn net_guard(&mut self, n: &str, port: bool, span: Span) -> Res<()> {
         if self.cx.par.is_some() {
-            return err_hint("D053", span, format!("a parallel loop can't use `{n}`, a connection belongs to one thread"), ONE_THREAD);
+            return err_hint("D053", span, format!("a parallel loop can't use `{n}`, a {} belongs to one thread", if port { "port" } else { "connection" }), ONE_THREAD);
         }
         Ok(())
     }
@@ -206,10 +233,11 @@ impl Checker {
         let has = match h {
             "Udp" => "it has `send`, `receive` and `close`, and the field `port`",
             "Tcp" => "it has `send`, `receive` and `close`",
+            "Serial" => "it has `send`, `receive`, `clear` and `close`",
             _ => "it has `accept` and `close`, and the field `port`",
         };
         let known = match (h, n) {
-            ("Udp" | "Tcp", "send" | "receive") | ("Listener", "accept") | (_, "close") => true,
+            ("Udp" | "Tcp" | "Serial", "send" | "receive") | ("Listener", "accept") | ("Serial", "clear") | (_, "close") => true,
             _ => false,
         };
         if !known {
@@ -218,11 +246,13 @@ impl Checker {
                 (_, "recv" | "read" | "recv_from" | "receive_from" | "read_exact") if h != "Listener" => "it is called `receive`".to_string(),
                 (_, "write" | "send_to" | "sendto" | "write_all") if h != "Listener" => "it is called `send`".to_string(),
                 ("Tcp" | "Udp", "accept") => "`accept` is for what `tcp_listen` gives".to_string(),
+                ("Serial", "reset_input_buffer" | "flush_input" | "discard" | "purge") => "it is called `clear`".to_string(),
+                ("Serial", "flush" | "drain") => "`clear` drops what is waiting to be read. Nothing waits to be written: `send` hands the bytes to the system at once".to_string(),
                 _ => has.to_string(),
             };
             return err_hint("D017", span, format!("`{h}` has no method `{n}`"), fix);
         }
-        self.net_guard(n, span)?;
+        self.net_guard(n, h == "Serial", span)?;
         let text = Ty::Str;
         Ok(match (h, n) {
             (_, "close") => {
@@ -249,9 +279,16 @@ impl Checker {
                 let data = self.net_data(data)?;
                 te(E::Prim("udp_send", vec![recv, to, data]), Ty::result(Ty::Unit, Ty::Str), span)
             }
-            ("Tcp", "send") => {
+            ("Serial", "clear") => {
+                if !args.is_empty() {
+                    return err_hint("D018", span, format!("`clear` takes 0 values, found {}", args.len()), "it drops everything that is waiting to be read: `port.clear()`");
+                }
+                te(E::Prim("serial_clear", vec![recv]), Ty::Unit, span)
+            }
+            ("Tcp" | "Serial", "send") => {
                 let [data] = args else {
-                    return err_hint("D018", span, format!("`send` takes 1 value, found {}", args.len()), "a connection has its other side already: `conn.send(bytes)?`");
+                    let fix = if h == "Tcp" { "a connection has its other side already: `conn.send(bytes)?`" } else { "it takes the bytes: `port.send(bytes)?`" };
+                    return err_hint("D018", span, format!("`send` takes 1 value, found {}", args.len()), fix);
                 };
                 let data = self.net_data(data)?;
                 te(E::Prim("tcp_send", vec![recv, data]), Ty::result(Ty::Unit, Ty::Str), span)
@@ -260,8 +297,8 @@ impl Checker {
                 let d = self.net_wait("receive", args, 1, span, "sock.receive(50ms)")?;
                 te(E::Prim("udp_receive", vec![recv, d]), Ty::option(named("Packet")), span)
             }
-            ("Tcp", _) => {
-                let d = self.net_wait("receive", args, 2, span, "conn.receive(64, 200ms)")?;
+            ("Tcp" | "Serial", _) => {
+                let d = self.net_wait("receive", args, 2, span, if h == "Tcp" { "conn.receive(64, 200ms)" } else { "port.receive(8, 20ms)" })?;
                 let max = self.lent("receive", &args[0], &Ty::Int(INT))?;
                 te(E::Prim("tcp_receive", vec![recv, max, d]), Ty::result(bytes(), Ty::Str), span)
             }
@@ -276,9 +313,10 @@ impl Checker {
     pub(super) fn net_call(&mut self, n: &'static str, args: &[(bool, Expr)], span: Span) -> Res<TE> {
         let (text, int) = (Ty::Str, Ty::Int(INT));
         if let Some(kind) = n.strip_suffix("'given") {
-            let shape = format!("write `given {kind}(\"192.168.1.20:502\") = fn(sent: [u8]) -> [u8] {{ ... }}`. The function gets what the program sends there, and gives what comes back");
+            let (what, example) = if kind == "serial" { ("port", "/dev/ttyUSB0") } else { ("address", "192.168.1.20:502") };
+            let shape = format!("write `given {kind}(\"{example}\") = fn(sent: [u8]) -> [u8] {{ ... }}`. The function gets what the program sends there, and gives what comes back");
             let [addr, value, later] = args else {
-                return err_hint("D090", span, format!("`given {kind}` takes one address"), shape);
+                return err_hint("D090", span, format!("`given {kind}` takes one {what}"), shape);
             };
             if !matches!(later.1.kind, EK::Qty(v, _) if v == 0.0) {
                 return err_hint("D090", later.1.span, "a stand-in is there from then on, and not later", "leave out `after`, and write the `given` where it should start");
@@ -290,7 +328,7 @@ impl Checker {
             let want = stand_in();
             let v = self.check(&value.1, H::Ty(&want))?;
             if v.ty != want {
-                return err_hint("D090", v.span, format!("the stand-in of an address is a `{want}`, found `{}`", v.ty), shape);
+                return err_hint("D090", v.span, format!("the stand-in of {} {what} is a `{want}`, found `{}`", if what == "port" { "a" } else { "an" }, v.ty), shape);
             }
             let v = self.consume(v)?;
             let kind = te(E::Int(kind.as_bytes()[0] as i128), int, span);
@@ -301,12 +339,25 @@ impl Checker {
                 return err_hint("D018", span, format!("`sent_to` takes 1 value, found {}", args.len()), "it takes the address: `sent_to(\"192.168.1.20:502\")`");
             };
             if !self.cx.is_test {
-                return err_hint("D061", span, "`sent_to` is for tests", "in a test it is every byte the program sent to an address that has a stand-in");
+                return err_hint("D061", span, "`sent_to` is for tests", "in a test it is every byte the program sent to an address or a port that has a stand-in");
             }
             let addr = self.lent(n, addr, &text)?;
             return Ok(te(E::Prim("sent_to", vec![addr]), bytes(), span));
         }
-        self.net_guard(n, span)?;
+        self.net_guard(n, n == "serial_open", span)?;
+        if n == "serial_open" {
+            let [path, speed] = args else {
+                return err_hint("D018", span, format!("`serial_open` takes 2 values, found {}", args.len()), "it takes the port and its speed: `serial_open(\"/dev/ttyUSB0\", 115200)?`");
+            };
+            if let EK::Int(v) = speed.1.kind {
+                if !self.serial_speed(v as i128) {
+                    return err_hint("D093", speed.1.span, format!("{v} is not a speed that a serial port has"), "the usual ones are 9600, 57600, 115200 and 1000000. The guide has all of them under \"Files, the network and serial ports\"");
+                }
+            }
+            let path = self.lent(n, path, &text)?;
+            let speed = self.lent(n, speed, &int)?;
+            return Ok(te(E::Prim(n, vec![path, speed]), Ty::result(named("Serial"), Ty::Str), span));
+        }
         if n == "tcp_connect" {
             let d = self.net_wait(n, args, 2, span, "tcp_connect(\"192.168.1.20:502\", 1s)")?;
             let addr = self.lent(n, &args[0], &text)?;

@@ -8,7 +8,7 @@ use crate::hir::visit;
 
 mod net;
 pub use net::{is_handle, structs, NET_FNS, TYPES};
-use net::{net_fn, shown};
+use net::{net_fn, on_port, shown};
 
 /// What a text can do. These are written in Dyno below, as the helpers of a
 /// list are. `to_float`, `bytes` and `text` are in the runtime.
@@ -21,7 +21,7 @@ const OF_TEXT: &[&str] = &["slice", "copy", "split", "lines", "trim", "starts_wi
 pub const FILE_FNS: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists"];
 
 /// The names a program can call, for a hint about a name that is nearly one.
-pub(super) const NAMES: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "udp_open", "tcp_connect", "tcp_listen", "sent_to"];
+pub(super) const NAMES: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "udp_open", "tcp_connect", "tcp_listen", "serial_open", "sent_to"];
 
 const TEXTS: &str = "
 fn starts_with(s: str, p: str) -> bool {
@@ -262,7 +262,7 @@ impl Checker {
 
     /// A call of one of the built-in functions of this file, if `n` is one.
     pub(super) fn io_call(&mut self, n: &str, args: &[(bool, Expr)], span: Span) -> Option<Res<TE>> {
-        if let Some(known) = ["udp_open", "tcp_connect", "tcp_listen", "sent_to", "tcp'given", "udp'given"].into_iter().find(|f| *f == n) {
+        if let Some(known) = ["udp_open", "tcp_connect", "tcp_listen", "serial_open", "sent_to", "tcp'given", "udp'given", "serial'given"].into_iter().find(|f| *f == n) {
             return Some(self.net_call(known, args, span));
         }
         let known = FILE_FNS.iter().chain(&["written", "file'given"]).find(|f| **f == n).copied()?;
@@ -320,13 +320,14 @@ impl Checker {
 
     /// A function that is called from a parallel loop gets to a file.
     pub(super) fn check_io_threads(&mut self) {
-        let uses: Vec<Option<&'static str>> = self
+        // the name, and what it belongs to
+        let uses: Vec<Option<(&'static str, &'static str)>> = self
             .insts
             .iter()
             .map(|f| {
                 let mut found = None;
                 visit(&f.body, &mut |e| {
-                    found = found.or(file_fn(e)).or(net_fn(e));
+                    found = found.or(file_fn(e).map(|n| (n, "file"))).or(net_fn(e).map(|n| (n, if on_port(e) { "port" } else { "connection" })));
                     found.is_none()
                 });
                 found
@@ -337,9 +338,9 @@ impl Checker {
                 let mut all: Vec<usize> = self.reach(g).into_iter().chain([g]).filter(|f| uses[*f].is_some()).collect();
                 all.sort();
                 if let Some(f) = all.first() {
-                    let n = uses[*f].unwrap();
+                    let (n, of) = uses[*f].unwrap();
                     let mut d = if NET_FNS.contains(&n) {
-                        diag_hint("D053", span, format!("a parallel loop can't use `{}`, a connection belongs to one thread", shown(n)), "do the sending and receiving before the loop or after it, and work the values out in the loop")
+                        diag_hint("D053", span, format!("a parallel loop can't use `{}`, a {of} belongs to one thread", shown(n)), "do the sending and receiving before the loop or after it, and work the values out in the loop")
                     } else {
                         diag_hint("D053", span, format!("a parallel loop can't use `{n}`, a file belongs to one thread"), "read the file before the loop and write after it, and work the values out in the loop")
                     };
@@ -359,8 +360,24 @@ impl Checker {
                 if let Some(n) = file_fn(e) {
                     out.push(*diag_hint("D089", e.span, format!("`{n}` needs a file system, and a microcontroller has none"), "keep the values in the program, or let the firmware hand them over through an `extern fn`"));
                 }
-                if let Some(n) = net_fn(e) {
+                if let (Some(n), true) = (net_fn(e), on_port(e)) {
+                    out.push(*diag_hint("D089", e.span, format!("`{}` needs the serial ports of an operating system, and a microcontroller has none", shown(n)), "the firmware has the port of the chip: let it hand the bytes over through an `extern fn`"));
+                } else if let Some(n) = net_fn(e) {
                     out.push(*diag_hint("D089", e.span, format!("`{}` needs the network of an operating system, and a microcontroller has none", shown(n)), "let the firmware talk to the network, and hand the bytes over through an `extern fn`"));
+                }
+                true
+            });
+        }
+        out
+    }
+
+    /// A build for Windows: what the program has that is not there yet.
+    pub fn needs_unix(&self) -> Vec<Diag> {
+        let mut out = vec![];
+        for f in self.insts.iter().filter(|f| !f.test) {
+            visit(&f.body, &mut |e| {
+                if let E::Prim("serial_open", _) = e.kind {
+                    out.push(*diag_hint("D092", e.span, "a program that opens a serial port doesn't build for Windows yet", "build it on Linux or macOS. The tests run on Windows too, as a test opens no port"));
                 }
                 true
             });
@@ -378,6 +395,9 @@ impl Checker {
             E::Prim("text", _) => slow(e.span, "`text`", "makes a new text, which needs memory", MEMORY, text),
             E::Prim("read_file" | "read_bytes" | "file_exists", _) => slow(e.span, format!("`{}`", file_fn(e).unwrap()), "waits for the disk", WAIT, "read the file before the loop"),
             E::Prim("write_file" | "write_bytes" | "append_file", _) => slow(e.span, format!("`{}`", file_fn(e).unwrap()), "waits for the disk", WAIT, "keep the values, and write them from a loop that is not `steady`"),
+            E::Prim("serial_open", _) => slow(e.span, "`serial_open`", "goes through the system, which can make it wait", WAIT, "open it before the loop"),
+            E::Prim("serial_clear", _) => slow(e.span, "`clear`", "goes through the system, which can make it wait", WAIT, "clear it before the loop"),
+            E::Prim("tcp_receive", _) if on_port(e) => slow(e.span, "`receive`", "waits for the port", WAIT, "receive in a loop that is not `steady`, and hand the values over"),
             E::Prim("udp_open" | "tcp_listen" | "tcp_connect", _) => slow(e.span, format!("`{}`", net_fn(e).unwrap()), "waits for the network", WAIT, "open it before the loop"),
             E::Prim("udp_receive" | "tcp_receive" | "accept", _) => slow(e.span, format!("`{}`", shown(net_fn(e).unwrap())), "waits for the network", WAIT, "receive in a loop that is not `steady`, and hand the values over"),
             E::Prim("udp_send" | "tcp_send", _) => slow(e.span, "`send`", "goes through the system, which can make it wait", WAIT, "keep the values, and send them from a loop that is not `steady`"),
@@ -393,6 +413,9 @@ impl Checker {
 
     /// And what the rule of a motor can't have.
     pub(super) fn rule_io(&mut self, e: &TE) -> Option<Slow> {
+        if let (Some(n), true) = (net_fn(e), on_port(e)) {
+            return slow(e.span, format!("calls `{}`", shown(n)), "", "can't use a serial port", "a rule is looked at every few milliseconds, also when nobody calls the motor. Receive in the program, keep what came, and give the motor a value that fits");
+        }
         if let Some(n) = net_fn(e) {
             return slow(e.span, format!("calls `{}`", shown(n)), "", "can't use the network", "a rule is looked at every few milliseconds, also when nobody calls the motor. Receive in the program, keep what came, and give the motor a value that fits");
         }
