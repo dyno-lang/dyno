@@ -1,30 +1,35 @@
-# Builds the programs to download for a tag such as v0.1.0. Started by hand it
-# only builds and tries them.
+# Builds the programs to download for a tag such as v0.1.0, and then gets them
+# the way the README says. Started by hand it builds and tries them without
+# publishing, or with `download` it only tries the newest release.
 name: release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      download:
+        description: only try the newest release
+        type: boolean
 permissions:
   contents: write
 jobs:
   build:
+    if: ${{ !inputs.download }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # musl, so that the program runs on any Linux, old ones too
-          - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl, cc: cc }
-          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl, cc: cc }
-          - { os: macos-latest, name: macos-arm64, target: aarch64-apple-darwin, cc: cc }
+          - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, name: macos-arm64, target: aarch64-apple-darwin }
           # static, so that there is nothing to install next to dyno.exe
-          - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc, cc: gcc, exe: .exe, flags: "-C target-feature=+crt-static" }
+          - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc, exe: .exe, flags: "-C target-feature=+crt-static" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       RUSTFLAGS: ${{ matrix.flags }}
-      CC: ${{ matrix.cc }}
     defaults:
       run:
         shell: bash
@@ -36,15 +41,46 @@ jobs:
         run: |
           dir=dyno-${{ matrix.name }}
           mkdir $dir
-          cp target/${{ matrix.target }}/release/dyno${{ matrix.exe }} README.md LICENSE $dir/
+          cp -r target/${{ matrix.target }}/release/dyno${{ matrix.exe }} README.md LICENSE examples $dir/
           if [ "$RUNNER_OS" = Windows ]; then 7z a $dir.zip $dir; else tar czf $dir.tar.gz $dir; fi
       - name: try it
+        working-directory: dyno-${{ matrix.name }}
         run: |
-          ./dyno-${{ matrix.name }}/dyno run examples/shapes.dy
-          ./dyno-${{ matrix.name }}/dyno test examples/tank.dy
+          ./dyno run examples/arm.dy
+          ./dyno test examples/tank.dy
       - name: publish
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           # the first job to get here makes the release
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" || true
           gh release upload "$GITHUB_REF_NAME" dyno-${{ matrix.name }}.* --clobber
+
+  # on a machine that has built nothing
+  download:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'failure' && (inputs.download || startsWith(github.ref, 'refs/tags/')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: windows-latest, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          from=https://github.com/dyno-lang/dyno/releases/latest/download
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fLO $from/dyno-${{ matrix.name }}.zip
+            7z x dyno-${{ matrix.name }}.zip
+          else
+            curl -fL $from/dyno-${{ matrix.name }}.tar.gz | tar xz
+          fi
+          cd dyno-${{ matrix.name }}
+          ./dyno run examples/arm.dy
+          ./dyno test examples/tank.dy
