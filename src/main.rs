@@ -263,12 +263,7 @@ fn main() {
         let mut v: Vec<String> = vec![];
         for e in &mut ck.errors {
             for n in &mut e.notes {
-                // positions inside notes become line numbers here
-                if let Some((a, b)) = n.split_once('@').map(|(a, b)| (a.to_string(), b.trim_end_matches('@').to_string())) {
-                    if let Ok(lo) = b.parse() {
-                        *n = format!("{a}{}", src.loc(Span { lo, ..e.span }));
-                    }
-                }
+                *n = src.places(n, e.span);
             }
             v.push(if flags.contains("--json") { src.json(e) } else { src.render(e) });
         }

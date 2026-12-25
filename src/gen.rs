@@ -2770,6 +2770,8 @@ impl Gen<'_> {
                 }
                 "0".into()
             }
+            // a round that keeps its time: the checker has looked at it, here it is a block
+            "steady" => self.val(&args[0]),
             "panic" => {
                 let c = self.val(&args[0]);
                 ln!(self, "dy_panic_str({l}, {c});");

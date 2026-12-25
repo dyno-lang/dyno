@@ -422,12 +422,7 @@ fn look(root: &Path, open: &HashMap<PathBuf, String>) -> Found {
             ck.program(&program);
             for e in &mut ck.errors {
                 for n in &mut e.notes {
-                    // a place inside a note becomes a line number, as in main.rs
-                    if let Some((a, b)) = n.split_once('@').map(|(a, b)| (a.to_string(), b.trim_end_matches('@').to_string())) {
-                        if let Ok(lo) = b.parse() {
-                            *n = format!("{a}{}", f.src.loc(Span { lo, ..e.span }));
-                        }
-                    }
+                    *n = f.src.places(n, e.span);
                 }
             }
             f.errors = std::mem::take(&mut ck.errors);

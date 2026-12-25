@@ -187,6 +187,8 @@ pub enum EK {
     Block(Block),
     Within(Box<Expr>, Block, Block),
     Arena(Block),
+    /// The round of an `every ... steady`.
+    Steady(Block),
     Try(Box<Expr>),
     Else(Box<Expr>, Block),
     To(Box<Expr>, Dim, f64),

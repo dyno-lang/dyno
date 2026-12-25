@@ -715,6 +715,18 @@ impl<'a> Parser<'a> {
         e
     }
 
+    /// What an `every` does each time. `steady` in front of the block makes it
+    /// one that has to keep its time.
+    fn round(&mut self) -> Res<Block> {
+        let lo = self.span();
+        if !self.eat_kw("steady") {
+            return self.block();
+        }
+        let body = self.block()?;
+        let span = body.span;
+        Ok(Block { stmts: vec![Stmt::Expr(Expr { kind: EK::Steady(body), span: lo })], span })
+    }
+
     fn stmt(&mut self) -> Res<Stmt> {
         let lo = self.span();
         if self.is_kw("let") || self.is_kw("var") {
@@ -772,7 +784,7 @@ impl<'a> Parser<'a> {
         }
         if self.eat_kw("every") {
             let period = self.head()?;
-            let body = self.block()?;
+            let body = self.round()?;
             return Ok(Stmt::Every { period, body, span: lo });
         }
         // `together` can still be a name: it needs its `{`
@@ -785,7 +797,7 @@ impl<'a> Parser<'a> {
                     return err_hint("D003", self.span(), "only `every` loops run together", "for example `together { every 1ms { ... } every 20ms { ... } }`");
                 }
                 let period = self.head()?;
-                arms.push((period, self.block()?));
+                arms.push((period, self.round()?));
             }
             if arms.is_empty() {
                 return err_hint("D003", lo, "nothing runs together here", "for example `together { every 1ms { ... } every 20ms { ... } }`");

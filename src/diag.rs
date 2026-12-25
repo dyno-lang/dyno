@@ -57,6 +57,25 @@ impl Sources {
         (line, String::from_utf8_lossy(&before[start..]).chars().count() + 1)
     }
 
+    /// A note with its places as line numbers: `@120@` is a place in the file
+    /// of the mistake, `@2:120@` one in another file.
+    pub fn places(&self, note: &str, by: Span) -> String {
+        let mut parts = note.split('@');
+        let mut out = parts.next().unwrap_or("").to_string();
+        while let (Some(place), rest) = (parts.next(), parts.next()) {
+            let (file, lo) = match place.split_once(':') {
+                Some((f, lo)) => (f.parse().ok(), lo.parse().ok()),
+                None => (Some(by.file), place.parse().ok()),
+            };
+            match (file, lo) {
+                (Some(file), Some(lo)) => out += &self.loc(Span { file, lo, hi: lo }),
+                _ => out += place,
+            }
+            out += rest.unwrap_or("");
+        }
+        out
+    }
+
     pub fn loc(&self, s: Span) -> String {
         format!("{}:{}", self.files[s.file as usize].0, self.line_col(s).0)
     }

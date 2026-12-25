@@ -11,6 +11,7 @@ use std::rc::Rc;
 mod frames;
 use frames::framed;
 mod seen;
+mod steady;
 pub use seen::Seen;
 
 pub type Subst = HashMap<String, Ty>;
@@ -127,6 +128,8 @@ pub struct Checker {
     pub tapes: Vec<crate::tape::Recording>,
     /// for an editor: what was found where
     pub seen: Option<Box<Seen>>,
+    /// Where the `together` blocks are: after checking they are plain loops.
+    together: HashSet<Span>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -269,6 +272,7 @@ impl Checker {
             recordings: vec![],
             tapes: vec![],
             seen: None,
+            together: HashSet::new(),
         }
     }
 
@@ -322,6 +326,7 @@ impl Checker {
         }
         if self.errors.is_empty() {
             self.check_hangs();
+            self.check_steady();
         self.check_threads();
             self.check_motors(p);
         }
@@ -1234,6 +1239,7 @@ impl Checker {
                 }
             }
         }
+        self.together.insert(span);
         let ex = |kind, span| Expr { kind, span };
         let name = |n: String| ex(EK::Ident(n), span);
         let now = || ex(EK::Call(Box::new(name("now".into())), vec![]), span);
@@ -1776,6 +1782,10 @@ impl Checker {
                 self.cx.flow = done.join(std::mem::take(&mut self.cx.flow));
                 let t = if ta == Ty::Never { tb } else { ta };
                 ok(E::Within(Box::new(d), a, b), t)
+            }
+            EK::Steady(b) => {
+                let (b, _) = self.block(b, H::Discard)?;
+                ok(E::Prim("steady", vec![te(E::Block(b), Ty::Unit, span)]), Ty::Unit)
             }
             EK::Arena(b) => {
                 let outer = self.cx.arena.replace(self.cx.vars.len());
