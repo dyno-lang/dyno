@@ -192,3 +192,41 @@ type Big = 5..=100
 fn f(b: Big) -> Small { min(b, 11) }
 fn main() {}
 --- error D021
+=== a constant that doesn't fit an int is not another number
+type Power = 0..=100
+const NS_TOTAL = 4000000000 * 4000000000
+motor fn hw_power(p: Power) when true off 0
+fn main() { hw_power(NS_TOTAL / 200000000000000000) }
+--- error D068 this is 16000000000000000000, more than `int` can hold
+=== constants at the ends of an int
+const BIG = 9223372036854775807
+const SMALL = -9223372036854775807 - 1
+fn main() {
+    let a: u8 = 200 + 55
+    print("{a} {BIG - 1 + 1} {SMALL + 1} {-(-5)}")
+}
+--- out
+255 9223372036854775807 -9223372036854775807 5
+=== one more than an int
+const BIG = 9223372036854775807
+fn main() { print(BIG + 1) }
+--- error D068 more than `int` can hold
+=== one less than an int
+fn main() { print(-9223372036854775807 - 2) }
+--- error D068 this is -9223372036854775809, less than `int` can hold
+=== the smallest int has no other side
+const SMALL = -9223372036854775807 - 1
+fn main() { print(-SMALL) }
+--- error D068 more than `int` can hold
+=== a sum that doesn't fit a small number
+fn main() {
+    let a: u8 = 200 + 56
+}
+--- error D068 this is 256, more than `u8` can hold
+=== a constant that doesn't fit can't be an index
+const FAR = 4294967296 * 4294967296 + 2
+fn main() {
+    var xs = [0; 4]
+    xs[FAR] = 7
+}
+--- error D068
