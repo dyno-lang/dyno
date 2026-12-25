@@ -249,6 +249,14 @@ the `off` value also when the program is stuck or crashes.
 [examples/ros2](examples/ros2) is one, and it is built and tried in ROS 2
 Humble and Jazzy containers after every push.
 
+`dyno sim lift.dy` builds a program so that it runs against a simulator before
+it runs a robot. Its motors, its sensors and its clock are Python functions
+then, with no C to write and no line of the program changed. The rules hold as
+on the robot, and time is the simulator's. In [examples/mujoco](examples/mujoco)
+a lift is asked for more than its mast has, and its own rule stops it at 1 m.
+That runs against MuJoCo on Linux and Windows after every push. No other
+simulator was tried.
+
 [examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
 program and as a ROS 2 node, and says what was measured there.
 
