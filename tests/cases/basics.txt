@@ -520,3 +520,14 @@ fn main() {
     print(m)
 }
 --- panic index 7 is outside a list of 2
+=== one that never stops calling itself, written so that it could be a loop
+fn f(n: int) -> int { f(n + 1) + 1 }
+fn main() { print(f(0)) }
+--- panic `f` called itself too deeply, the stack is full
+=== and one whose last step is the call
+fn last(n: int, acc: int) -> int {
+    if n < 0 { return acc }
+    last(n + 1, acc + n)
+}
+fn main() { print(last(0, 0)) }
+--- panic `last` called itself too deeply, the stack is full
