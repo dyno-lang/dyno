@@ -915,7 +915,8 @@ against something that moves, and its loop is closed without a simulator.
 - It is worked out again and again while time passes, a millisecond at a time,
   so it can use `sent(...)`, other sensors and the sensor itself.
   `changing by -warmth() / 10s` loses a tenth of what is left every second. It
-  can't use the variables of the test.
+  can't use the variables of the test, and the clock of the test stands still
+  while it is worked out.
 - It is for a sensor that is asked without values and reads a measurement or a
   `float`. A later `given` for that sensor without a rate takes it back.
 - The model is yours, and as rough as you write it. It finds what a fixed
