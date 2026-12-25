@@ -46,17 +46,53 @@ pub enum V {
     B(bool),
     S(Rc<Vec<u8>>),
     /// A list or an array.
-    L(Rc<Vec<V>>),
+    L(Rc<Items>),
     /// A struct: its fields in the order they are declared.
-    R(Rc<Vec<V>>),
+    R(Rc<Items>),
     /// A variant of an enum and what it holds.
-    E(u32, Option<Rc<Vec<V>>>),
+    E(u32, Option<Rc<Items>>),
     /// The variable of a `for mut` loop is the item in the list itself.
     At(Rc<Path>),
 }
 
+/// What a list, a struct or a variant holds. A value can hold its own kind a
+/// million deep, as a chain does, and letting go of those one inside the
+/// other would use up the stack. So it is done in a loop.
+#[derive(Clone, Debug, Default)]
+pub struct Items(Vec<V>);
+
+impl Drop for Items {
+    fn drop(&mut self) {
+        let mut rest = std::mem::take(&mut self.0);
+        while let Some(v) = rest.pop() {
+            if let V::L(x) | V::R(x) | V::E(_, Some(x)) = v {
+                if let Ok(mut only) = Rc::try_unwrap(x) {
+                    rest.append(&mut only.0);
+                }
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Items {
+    type Target = Vec<V>;
+    fn deref(&self) -> &Vec<V> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Items {
+    fn deref_mut(&mut self) -> &mut Vec<V> {
+        &mut self.0
+    }
+}
+
+fn held(v: Vec<V>) -> Rc<Items> {
+    Rc::new(Items(v))
+}
+
 fn some(v: V) -> V {
-    V::E(0, Some(Rc::new(vec![v])))
+    V::E(0, Some(held(vec![v])))
 }
 
 const NONE: V = V::E(1, None);
@@ -1024,21 +1060,21 @@ impl<'a> Run<'a> {
                 for ((_, x), at) in fields.iter().zip(order.iter()) {
                     vals[*at] = self.eval(fr, x)?;
                 }
-                V::R(Rc::new(vals))
+                V::R(held(vals))
             }
             E::Variant(i, args) => {
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {
                     vals.push(self.eval(fr, a)?);
                 }
-                V::E(*i as u32, (!vals.is_empty()).then(|| Rc::new(vals)))
+                V::E(*i as u32, (!vals.is_empty()).then(|| held(vals)))
             }
             E::List(items) => {
                 let mut vals = Vec::with_capacity(items.len());
                 for a in items {
                     vals.push(self.eval(fr, a)?);
                 }
-                V::L(Rc::new(vals))
+                V::L(held(vals))
             }
             E::Repeat(x, n) => {
                 let (x, count) = (self.eval(fr, x)?, self.eval(fr, n)?);
@@ -1056,7 +1092,7 @@ impl<'a> Run<'a> {
                     return Err(self.panic_at("memory", b"out of memory"));
                 }
                 items.resize(count as usize, x);
-                V::L(Rc::new(items))
+                V::L(held(items))
             }
             E::If(c, a, b) => match self.eval(fr, c)? {
                 V::B(true) => self.block(fr, a)?,
@@ -1278,7 +1314,7 @@ impl<'a> Run<'a> {
                 let single = t == Ty::F32;
                 let cut = |x: f64| if single { x as f32 as f64 } else { x };
                 let item = |i: usize| {
-                    let at = |l: &Rc<Vec<V>>| if let V::F(x) = l[i] { x } else { 0.0 };
+                    let at = |l: &Rc<Items>| if let V::F(x) = l[i] { x } else { 0.0 };
                     match &b {
                         Some(b) => cut(at(&a) * at(b)),
                         None => at(&a),

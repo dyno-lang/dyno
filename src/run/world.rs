@@ -8,7 +8,6 @@ use crate::ast::{Role, Stmt, EK};
 use crate::check::Checker;
 use crate::hir::{FnInst, Ty};
 use std::io::Write;
-use std::rc::Rc;
 
 /// How many readings a test can give one sensor, and for how many values a
 /// sensor with `fresh` keeps its last reading.
@@ -228,7 +227,7 @@ impl<'a> Run<'a> {
                 self.world.motors[m].on = false;
                 V::Unit
             }
-            Leaf::Log(m) => V::L(Rc::new(self.world.motors[m].log.clone())),
+            Leaf::Log(m) => V::L(super::held(self.world.motors[m].log.clone())),
             Leaf::Missed(m) => {
                 if let (true, V::I(k)) = (self.testing, &args[0]) {
                     if let Some(rule) = self.world.motors[m].missed.get_mut(*k as usize) {
