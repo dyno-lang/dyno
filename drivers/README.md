@@ -194,7 +194,8 @@ Check this on a real servo first:
 
 For the X series, XL330, XL430, XC430, XM430, XH430 and their kind, which have
 4096 steps in a turn and the goal at address 116. Not for servos that speak
-Protocol 1.0, and not for the PRO series, which has other addresses.
+Protocol 1.0, and not for the XL-320 or the PRO series, which have other
+addresses.
 
 The functions are `dxl_speed` and `dxl_angle`, the bus is a `dxl_bus`, and the
 port is `DXL_PORT`. It expects 57,600 baud, 8 bits, no parity, which is how
