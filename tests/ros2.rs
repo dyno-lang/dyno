@@ -124,7 +124,11 @@ impl Node {
     }
 
     fn ctrl_c(&self) {
-        run("send Ctrl+C", Command::new("kill").arg("-INT").arg(self.child.id().to_string()));
+        self.signal("INT");
+    }
+
+    fn signal(&self, name: &str) {
+        run("send a signal", Command::new("kill").arg(format!("-{name}")).arg(self.child.id().to_string()));
     }
 }
 
@@ -211,6 +215,35 @@ fn main_runs() {
     n.ctrl_c();
     assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
     assert_eq!(n.since(mark), ["drive 0"]);
+}
+
+/// A terminal that closes, and the other signals that end a process, send the
+/// `off` value before the node is gone.
+#[test]
+fn other_signals() {
+    let exe = build("ended", &["tests/ros2/wall.dy"]);
+    for s in ["HUP", "QUIT", "PIPE", "ALRM", "USR1", "USR2", "TERM"] {
+        let mut n = Node::start(&exe);
+        let both = &["range_ahead 2", "wanted 0.3"];
+        assert!(n.wait(LONG, both, 0, "drive 0.3").is_some(), "{:?}", n.since(0));
+        let mark = n.mark();
+        n.signal(s);
+        n.ends();
+        assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+    }
+    // the same for a node without a `main`, which only answers
+    let exe = build("answers", &["examples/ros2/base.dy"]);
+    for s in ["HUP", "QUIT"] {
+        let mut n = Node::start(&exe);
+        n.pass(HALF, FAR);
+        let mark = n.mark();
+        n.say("go 0.3");
+        assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some(), "{:?}", n.since(0));
+        let mark = n.mark();
+        n.signal(s);
+        n.ends();
+        assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+    }
 }
 
 /// When `main` comes back, the motors have their `off` values and the node ends.

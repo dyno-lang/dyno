@@ -109,6 +109,24 @@ def wall():
     out.close()
     print("wall: `main` drove, stopped at a speed nobody repeated, and ended at Ctrl+C with the motor off")
 
+    # a terminal that closes, and a signal that nothing in ROS takes
+    for name in ["SIGHUP", "SIGQUIT", "SIGUSR1"]:
+        out = Outside("wall")
+        out.listen(Float64, "drive")
+        far = (out.pub(Float64, "range_ahead"), Float64(data=2.0))
+        wanted = (out.pub(Float64, "wanted"), Float64(data=0.3))
+        out.start()
+        out.feed = [far, wanted]
+        if not out.wait(30, lambda: 0.3 in out.got):
+            out.fail("`main` didn't drive at the speed that was wanted")
+        seen = len(out.got)
+        out.child.send_signal(getattr(signal, name))
+        out.ends(0)
+        if out.got[seen:] != [0.0]:
+            out.fail(f"after {name} the motor got {out.got[seen:]}")
+        out.close()
+        print(f"wall, {name}: the motor got its off value, and the node ended")
+
 
 def blink():
     out = Outside("blink")
