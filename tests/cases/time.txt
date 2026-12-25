@@ -613,3 +613,16 @@ fn main() {
         break }
 }
 --- error D066 2 mistakes
+=== the clock of a test moves a millionth each time it is looked at
+fn looks() -> int {
+    let start = now()
+    var n = 0
+    while now() - start < 1ms { n += 1 }
+    n
+}
+test "looks" {
+    let n = looks()
+    assert n > 900
+    assert n < 1100
+}
+--- tests

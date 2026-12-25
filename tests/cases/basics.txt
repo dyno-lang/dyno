@@ -405,3 +405,118 @@ fn main() {
 --- panic called itself too deeply
 25322016
 
+
+=== the value is worked out before the place it goes to
+fn main() {
+    let a = [1, 2]
+    var b = [0; 4]
+    let i = 7
+    b[i + 2] += a[i]
+    print(b)
+}
+--- panic index 7 is outside a list of 2
+=== and so it is with a plain assignment
+fn main() {
+    let a = [1, 2]
+    var b = [0; 4]
+    let i = 7
+    b[i + 2] = a[i]
+    print(b)
+}
+--- panic index 7 is outside a list of 2
+
+=== what is written first is worked out first
+struct P { x: int, y: int }
+fn say(s: str, n: int) -> int { print(s); n }
+fn two(a: int, b: int) -> int { a + b }
+fn main() {
+    var b = [0; 4]
+    b[say("place", 1)] += say("value", 5)
+    b[say("place", 2)] = say("value", 6)
+    print(b)
+    print(two(say("first", 1), say("second", 2)))
+    let p = P { x: say("x", 1), y: say("y", 2) }
+    print([say("one", 1), say("two", 2)].len + p.x)
+}
+--- out
+value
+place
+value
+place
+[0, 5, 6, 0]
+first
+second
+3
+x
+y
+one
+two
+3
+=== of two that stop the program, the left one does: a sum
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    print(a[i] + b[i + 2])
+}
+--- panic index 7 is outside a list of 2
+=== the left one: a comparison
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    print(a[i] < b[i + 2])
+}
+--- panic index 7 is outside a list of 2
+=== the left one: what a call is given
+fn two(a: int, b: int) -> int { a + b }
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    print(two(a[i], b[i + 2]))
+}
+--- panic index 7 is outside a list of 2
+=== the left one: the fields of a struct
+struct P { x: int, y: int }
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    let p = P { x: a[i], y: b[i + 2] }
+    print(p.x)
+}
+--- panic index 7 is outside a list of 2
+=== the left one: the items of a list
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    print([a[i], b[i + 2]])
+}
+--- panic index 7 is outside a list of 2
+=== the left one: a list and its index
+fn main() {
+    let grid = [[1, 2], [3, 4]]
+    let a = [1, 2]
+    let i = 7
+    print(grid[i][a[i + 2]])
+}
+--- panic index 7 is outside a list of 2
+=== the left one: a division and an index
+fn main() {
+    let a = [1, 2]
+    let zero = a[0] - 1
+    let i = 7
+    print(10 / zero + a[i])
+}
+--- panic division by zero
+=== the left one: a key and its value
+fn main() {
+    let a = [1, 2]
+    let b = [1, 2, 3]
+    let i = 7
+    let m = [a[i]: b[i + 2]]
+    print(m)
+}
+--- panic index 7 is outside a list of 2
