@@ -1010,6 +1010,27 @@ static DY_COLD void dy_panic(const char *loc, const char *msg) {
     dy_panic_str(loc, DY_LIT(msg, (int64_t)strlen(msg)));
 }
 #else
+#ifdef DY_SIM
+// Built for a simulator, the program is called from Python and its motors are
+// Python functions. What stops it doesn't end Python: it goes back to the call
+// that Python made, with its message, after the motors got their `off` values.
+#include <stdarg.h>
+static jmp_buf *dy_sim_back; // that call, while the program is inside it
+static int dy_sim_how;       // what stopped the program, and 1 is a panic
+static char dy_sim_text[2048];
+static void dy_sim_say(const char *form, ...) {
+    size_t n = strlen(dy_sim_text);
+    va_list a;
+    va_start(a, form);
+    if (dy_sim_how <= 1) vsnprintf(dy_sim_text + n, sizeof dy_sim_text - n, form, a);
+    va_end(a);
+    if (!dy_sim_how) dy_sim_how = 1;
+}
+#define DY_SAY(...) dy_sim_say(__VA_ARGS__)
+#else
+#define DY_SAY(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
 static DY_COLD void dy_stop(void) {
     if (dy_catch) longjmp(*dy_catch, 1);
 #ifdef DY_RECORD
@@ -1017,20 +1038,24 @@ static DY_COLD void dy_stop(void) {
 #endif
     dy_shut_down(true);
     if (dy_testing) longjmp(dy_test_exit, 1);
+#ifdef DY_SIM
+    if (dy_sim_back) longjmp(*dy_sim_back, 1);
+    fputs(dy_sim_text, stderr); // nobody is there to raise it
+#endif
     exit(101);
 }
 
 static DY_COLD void dy_panic(const char *loc, const char *msg) {
     if (!DY_FIRST()) dy_stop();
     fflush(stdout);
-    fprintf(stderr, "%s%s: %s\n", dy_testing ? "  " : "panic at ", loc, msg);
+    DY_SAY("%s%s: %s\n", dy_testing ? "  " : "panic at ", loc, msg);
     dy_stop();
 }
 
 static DY_COLD void dy_panic_str(const char *loc, dy_str s) {
     if (!DY_FIRST()) dy_stop();
     fflush(stdout);
-    fprintf(stderr, "%s%s: %.*s\n", dy_testing ? "  " : "panic at ", loc, (int)s.len, s.p);
+    DY_SAY("%s%s: %.*s\n", dy_testing ? "  " : "panic at ", loc, (int)s.len, s.p);
     dy_stop();
 }
 #endif
@@ -2078,8 +2103,8 @@ static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a,
 static DY_COLD void dy_assert_fail(const char *loc, const char *text, dy_str *a, dy_str *b) {
     if (!DY_FIRST()) dy_stop();
     fflush(stdout);
-    fprintf(stderr, "%s%s: assert %s\n", dy_testing ? "  " : "panic at ", loc, text);
-    if (a) fprintf(stderr, "    left:  %.*s\n    right: %.*s\n", (int)a->len, a->p, (int)b->len, b->p);
+    DY_SAY("%s%s: assert %s\n", dy_testing ? "  " : "panic at ", loc, text);
+    if (a) DY_SAY("    left:  %.*s\n    right: %.*s\n", (int)a->len, a->p, (int)b->len, b->p);
     dy_stop();
 }
 
@@ -2180,7 +2205,9 @@ static void dy_enter(const char *name) {
     if (!dy_started) {
         dy_started = true;
         dy_caller = DY_CALLER();
+#ifndef DY_SIM // Python has the signals, and a handler can't call its functions
         dy_begin();
+#endif
     }
     DY_IF_NOT(DY_SAME(dy_caller, DY_CALLER())) dy_panic(name, "called from a second thread, and a library is called from one");
 #ifdef DY_MOTORS
