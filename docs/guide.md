@@ -292,8 +292,8 @@ int main(void) {
 - There is one thread, so a `parallel for` takes its turns one after the other.
 - Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
   is a `double`. A small chip works those out in software, which is slow.
-- A list or a text that grows uses `malloc`, and printing a `float` uses
-  `snprintf` and `strtod`, so the C library of the chip has to have them.
+- A list or a text that grows uses `malloc`. Apart from that the code takes
+  only `memcpy` and its kind and `math.h` from the C library, and no `printf`.
 - The tests need no chip: `dyno test arm.dy` runs on your computer as before.
 
 This part is new. Every test program gives the same result as microcontroller
