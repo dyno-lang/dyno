@@ -533,7 +533,9 @@ fn main() {
 start
 === back to itself through a list helper
 fn deep(xs: [int]) -> int {
-    xs.map(fn(x) { deep([x, x]) }).len
+    xs.map(fn(x) {
+        deep([x, x])
+    }).len
 }
 fn main() {
     print("start")
