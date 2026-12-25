@@ -2670,9 +2670,47 @@ static dy_str dy_net_sent_to(dy_str addr) {
     }
     return r;
 }
+// "192.168.1.20:502" as four numbers and a port. An address has no other form here.
+static bool dy_addr_numbers(const char *p, int64_t n, int part[5]) {
+    int k = 0, digits = 0;
+    memset(part, 0, 5 * sizeof(int));
+    for (int64_t i = 0; i < n; i++) {
+        char c = p[i];
+        if (c >= '0' && c <= '9') {
+            if (++digits > (k == 4 ? 5 : 3) || (digits == 2 && part[k] == 0)) return false;
+            part[k] = part[k] * 10 + (c - '0');
+        } else if (digits && ((c == '.' && k < 3) || (c == ':' && k == 3))) {
+            k++;
+            digits = 0;
+        } else {
+            return false;
+        }
+    }
+    return k == 4 && digits && part[0] < 256 && part[1] < 256 && part[2] < 256 && part[3] < 256 && part[4] > 0 && part[4] < 65536;
+}
+// A name and a port, as `tcp_connect` takes them: where the colon is, and the port.
+#define DY_NO_HOST_PORT "the address has to be a host and a port, as in 192.168.1.20:502"
+static bool dy_addr_named(dy_str addr, int64_t *colon, int64_t *port) {
+    int64_t c = addr.len - 1, v = 0;
+    while (c >= 0 && addr.p[c] != ':') c--;
+    bool good = c > 0 && addr.len - c - 1 >= 1 && addr.len - c - 1 <= 5 && !memchr(addr.p, 0, (size_t)addr.len) && !memchr(addr.p, ':', (size_t)c);
+    for (int64_t i = c + 1; good && i < addr.len; i++) {
+        good = addr.p[i] >= '0' && addr.p[i] <= '9';
+        v = v * 10 + (addr.p[i] - '0');
+    }
+    *colon = c;
+    *port = v;
+    return good && v >= 1 && v <= 65535;
+}
+// What no packet can be, in a test too.
+static const char *dy_udp_refused(dy_str addr, int64_t n) {
+    int part[5];
+    if (!dy_addr_numbers(addr.p, addr.len, part)) return "the address has to be numbers and a port, as in 192.168.1.20:9000";
+    return n > 65507 ? "too large" : NULL;
+}
 // A send in a test: the stand-in that gets it, or NULL where there is no test.
 static dy_fn *dy_udp_stand(dy_str addr, const char *p, int64_t n, const char *loc) {
-    if (!dy_testing) return NULL;
+    if (!dy_testing || dy_udp_refused(addr, n)) return NULL;
     int i = dy_stand_at('u', addr.p, addr.len);
     if (i < 0) dy_net_no_stand(loc, "udp", addr);
     dy_file_put(&dy_stands[i].sent, &dy_stands[i].sent_n, p, n, true);
@@ -2782,25 +2820,6 @@ static double dy_net_round(double end, bool *last) {
 #endif
     *last = !(left > 0);
     return *last ? 0 : on && left > 0.005 ? 0.005 : left;
-}
-
-// "192.168.1.20:502" as four numbers and a port. An address has no other form here.
-static bool dy_addr_numbers(const char *p, int64_t n, int part[5]) {
-    int k = 0, digits = 0;
-    memset(part, 0, 5 * sizeof(int));
-    for (int64_t i = 0; i < n; i++) {
-        char c = p[i];
-        if (c >= '0' && c <= '9') {
-            if (++digits > (k == 4 ? 5 : 3) || (digits == 2 && part[k] == 0)) return false;
-            part[k] = part[k] * 10 + (c - '0');
-        } else if (digits && ((c == '.' && k < 3) || (c == ':' && k == 3))) {
-            k++;
-            digits = 0;
-        } else {
-            return false;
-        }
-    }
-    return k == 4 && digits && part[0] < 256 && part[1] < 256 && part[2] < 256 && part[3] < 256 && part[4] > 0 && part[4] < 65536;
 }
 
 #ifndef DY_REPLAY
@@ -2920,8 +2939,9 @@ static const char *dy_bind_now(bool udp, int64_t port, int64_t *id, int64_t *got
 
 static const char *dy_udp_send_now(dy_port *port, dy_str addr, const char *p, int64_t n) {
     int part[5];
-    if (!dy_addr_numbers(addr.p, addr.len, part)) return "the address has to be numbers and a port, as in 192.168.1.20:9000";
-    if (n > 65507) return "too large";
+    const char *no = dy_udp_refused(addr, n);
+    if (no) return no;
+    dy_addr_numbers(addr.p, addr.len, part);
     struct sockaddr_in a = dy_addr_of(part);
     long k = (long)sendto(port->s, p ? p : "", (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
     if (k == n) return NULL;
@@ -2964,17 +2984,11 @@ static const char *dy_tcp_connect_now(dy_str addr, double d, int64_t *id) {
     if (dy_addr_numbers(addr.p, addr.len, part)) {
         a = dy_addr_of(part);
     } else {
-        int64_t colon = addr.len - 1, port = 0;
-        while (colon >= 0 && addr.p[colon] != ':') colon--;
-        bool good = colon > 0 && addr.len - colon - 1 >= 1 && addr.len - colon - 1 <= 5 && !memchr(addr.p, 0, (size_t)addr.len) && !memchr(addr.p, ':', (size_t)colon);
-        for (int64_t i = colon + 1; good && i < addr.len; i++) {
-            good = addr.p[i] >= '0' && addr.p[i] <= '9';
-            port = port * 10 + (addr.p[i] - '0');
-        }
-        if (!good || port < 1 || port > 65535) {
+        int64_t colon, port;
+        if (!dy_addr_named(addr, &colon, &port)) {
             bool last;
             dy_net_round(end, &last);
-            return "the address has to be a host and a port, as in 192.168.1.20:502";
+            return DY_NO_HOST_PORT;
         }
         memset(&a, 0, sizeof a);
         a.sin_family = AF_INET;
@@ -3151,7 +3165,8 @@ static bool dy_net_open(bool udp, int64_t port, int64_t *id, int64_t *got, dy_st
     return false;
 }
 
-// Outside of a test. In one the stand-in of the address got it already.
+// Outside of a test. In one the stand-in of the address got it already, unless
+// no packet can be like this one.
 static bool dy_udp_send(int64_t id, dy_str addr, const char *p, int64_t n, dy_str *err) {
     const char *why = NULL;
     dy_str back = {0};
@@ -3209,6 +3224,12 @@ static bool dy_udp_receive(int64_t id, double d, dy_str *from, dy_str *data) {
 // In a test the address has to have a stand-in, and the connection is there at once.
 static bool dy_tcp_connect(dy_str addr, double d, const char *loc, int64_t *id, dy_str *err) {
     if (dy_testing) {
+        int part[5];
+        int64_t colon, port;
+        if (!dy_addr_numbers(addr.p, addr.len, part) && !dy_addr_named(addr, &colon, &port)) {
+            dy_net_error(err, "can't connect to ", addr.p, addr.len, DY_NO_HOST_PORT);
+            return true;
+        }
         int i = dy_stand_at('t', addr.p, addr.len);
         if (i < 0) dy_net_no_stand(loc, "tcp", addr);
         *id = dy_port_new('t', DY_NO_SOCK, true);

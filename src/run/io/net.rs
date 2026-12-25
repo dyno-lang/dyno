@@ -89,15 +89,16 @@ fn numbers(s: &[u8]) -> Option<SocketAddrV4> {
 }
 
 /// The host and the port of an address with a name in it.
-fn named(s: &[u8]) -> Option<(String, u16)> {
+const NO_HOST_PORT: &str = "the address has to be a host and a port, as in 192.168.1.20:502";
+
+fn named(s: &[u8]) -> Option<(Vec<u8>, u16)> {
     let colon = s.iter().rposition(|c| *c == b':')?;
     let (host, port) = (&s[..colon], &s[colon + 1..]);
     if host.is_empty() || host.contains(&0) || host.contains(&b':') || port.is_empty() || port.len() > 5 || !port.iter().all(|c| c.is_ascii_digit()) {
         return None;
     }
     let port: u32 = std::str::from_utf8(port).ok()?.parse().ok()?;
-    let host = std::str::from_utf8(host).ok()?;
-    (1..65536).contains(&port).then(|| (host.to_string(), port as u16))
+    (1..65536).contains(&port).then(|| (host.to_vec(), port as u16))
 }
 
 fn handle(p: Port) -> V {
@@ -239,7 +240,7 @@ impl<'a> Run<'a> {
             (None, Some(n)) => Err(n),
             (None, None) => {
                 self.wait_round(end)?;
-                return Ok(Err("the address has to be a host and a port, as in 192.168.1.20:502"));
+                return Ok(Err(NO_HOST_PORT));
             }
         };
         // The thread looks the name up and connects. When the time is up
@@ -249,9 +250,9 @@ impl<'a> Run<'a> {
         std::thread::spawn(move || {
             let to = match to {
                 Ok(a) => Ok(a),
-                Err((host, port)) => match (host.as_str(), port).to_socket_addrs() {
-                    Ok(mut all) => all.find_map(|a| if let SocketAddr::V4(a) = a { Some(a) } else { None }).ok_or("no such host"),
-                    Err(_) => Err("no such host"),
+                Err((host, port)) => match std::str::from_utf8(&host).map(|h| (h, port).to_socket_addrs()) {
+                    Ok(Ok(mut all)) => all.find_map(|a| if let SocketAddr::V4(a) = a { Some(a) } else { None }).ok_or("no such host"),
+                    _ => Err("no such host"),
                 },
             };
             let _ = tx.send(to.and_then(|a| TcpStream::connect_timeout(&SocketAddr::V4(a), most).map_err(|e| why(&e))));
@@ -284,6 +285,7 @@ impl<'a> Run<'a> {
                 let d = self.wait_of(fr, &args[1])?;
                 let r = if self.testing {
                     match self.stand(b't', &addr) {
+                        _ if numbers(&addr).is_none() && named(&addr).is_none() => fail(error("can't connect to ", &addr, NO_HOST_PORT)),
                         Some(i) => fine(V::R(held(vec![handle(Port::TestTcp(i, VecDeque::new()))]))),
                         None => return Err(self.no_stand(e.span, "tcp", &addr)),
                     }
@@ -300,7 +302,12 @@ impl<'a> Run<'a> {
                 let h = self.port(fr, &args[0])?;
                 let to = self.bytes_of(fr, &args[1])?;
                 let data = self.bytes_of(fr, &args[2])?;
-                if self.testing {
+                let no = match numbers(&to) {
+                    None => Some("the address has to be numbers and a port, as in 192.168.1.20:9000"),
+                    Some(_) if data.len() > 65507 => Some("too large"),
+                    Some(_) => None,
+                };
+                if let (true, None) = (self.testing, no) {
                     let Some(i) = self.stand(b'u', &to) else { return Err(self.no_stand(e.span, "udp", &to)) };
                     let back = self.answer(i, &data)?;
                     if let (Port::TestUdp(q), false) = (&mut *h.0.borrow_mut(), back.is_empty()) {
@@ -308,10 +315,10 @@ impl<'a> Run<'a> {
                     }
                     return Ok(fine(V::Unit));
                 }
-                let sent = match (&*h.0.borrow(), numbers(&to)) {
-                    (Port::Udp(_), None) => Err("the address has to be numbers and a port, as in 192.168.1.20:9000"),
-                    (Port::Udp(_), _) if data.len() > 65507 => Err("too large"),
-                    (Port::Udp(s), Some(a)) => match s.send_to(&data, a) {
+                let sent = match (&*h.0.borrow(), numbers(&to), no) {
+                    (Port::Closed, ..) => Err("closed"),
+                    (_, _, Some(no)) => Err(no),
+                    (Port::Udp(s), Some(a), _) => match s.send_to(&data, a) {
                         Ok(k) if k == data.len() => Ok(()),
                         Ok(_) => Err("failed"),
                         Err(e) if e.kind() == ErrorKind::WouldBlock => Err("the system is not taking it now"),

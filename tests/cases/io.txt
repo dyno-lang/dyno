@@ -799,6 +799,102 @@ test "udp" {
     s.send("1.2.3.4:5", [1]) else panic("an error")
 }
 --- fails this test gave `1.2.3.4:5` no stand-in. Write `given tcp("1.2.3.4:5") = fn(sent: [u8]) -> [u8] { ... }` first
+=== net: a test refuses what the network would refuse
+test "addresses and sizes" {
+    given udp("robot.local:9000") = fn(sent) { sent.copy() }
+    given udp("10.0.0.5:9000") = fn(sent) { [u8(sent.len % 256)] }
+    given tcp("robot.local:502") = fn(sent) { sent.copy() }
+    let sock = udp_open(0) else panic("no socket")
+    match sock.send("robot.local:9000", "x") {
+        ok(_) => panic("a name")
+        err(e) => print(e)
+    }
+    let most: [u8] = [1; 65507]
+    sock.send("10.0.0.5:9000", most) else panic("too large")
+    let more: [u8] = [1; 65508]
+    match sock.send("10.0.0.5:9000", more) {
+        ok(_) => panic("sent")
+        err(e) => print(e)
+    }
+    assert sent_to("10.0.0.5:9000").len == 65507
+    match tcp_connect("robot.local", 1s) {
+        ok(_) => panic("no port")
+        err(e) => print(e)
+    }
+    let conn = tcp_connect("robot.local:502", 1s) else panic("a name is fine")
+    assert now() < 1ms
+}
+--- tests
+can't send to robot.local:9000: the address has to be numbers and a port, as in 192.168.1.20:9000
+can't send to 10.0.0.5:9000: too large
+can't connect to robot.local: the address has to be a host and a port, as in 192.168.1.20:502
+ok    addresses and sizes
+
+1 passed, 0 failed
+=== net: handles in a choice, a result and a field that may be empty
+struct Link { sock: Udp?, name: str }
+enum Way { Net(Tcp), Off }
+fn open(port: int) -> Udp ! str {
+    let s = udp_open(port)?
+    s
+}
+fn link(port: int) -> Link ! str {
+    Link { sock: some(open(port)?), name: "x" }
+}
+fn free(port: int) -> bool {
+    match udp_open(port) {
+        ok(_) => true
+        err(_) => false
+    }
+}
+fn pick(a: Udp, b: Udp, first: bool) -> int {
+    if first { a.port } else { b.port }
+}
+fn main() ! str {
+    let first = open(0)?
+    let port = first.port
+    first.close()
+    var l = link(port)?
+    print(!free(port))
+    l.sock = none
+    print(free(port))
+    l = link(port)?
+    if let s = l.sock {
+        print(s.port == port)
+    }
+    print(!free(port))
+    l = Link { sock: none, name: "y" }
+    print(free(port))
+    let server = tcp_listen(0)?
+    var w = Way.Off
+    for i in 0..200 {
+        w = Way.Net(tcp_connect("127.0.0.1:{server.port}", 5s)?)
+        if let c = server.accept(5s) {
+            match w {
+                Way.Net(conn) => conn.send([u8(i % 256)])?
+                Way.Off => {}
+            }
+            let got = c.receive(1, 5s)?
+            if got.len != 1 || int(got[0]) != i % 256 {
+                print("wrong at {i}")
+            }
+        } else {
+            print("no caller at {i}")
+        }
+    }
+    print("200 callers")
+    let a = open(0)?
+    let b = open(0)?
+    print(pick(a, b, true) == a.port && pick(a, b, false) == b.port)
+}
+--- out
+true
+true
+true
+true
+true
+200 callers
+true
 === net: the rules of a motor hold while a test waits for a packet
 type Power = 0..=100
 sensor fn lid_closed() -> bool
