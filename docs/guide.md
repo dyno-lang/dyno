@@ -664,6 +664,42 @@ An array with a fixed length stands in the function that has it, so it can take
 tree does. One that is nested many thousand deep, such as a chain made link by
 link, stops with a panic when the stack is full.
 
+A map keeps a value for each key:
+
+```
+fn main() {
+    var seen = ["left": 2, "right": 0]
+    seen["up"] = 1                      // a new key goes to the end
+    seen["left"] += 1                   // the key has to be there
+    let n = seen.get("down") else 0     // `get` gives `int?`
+    if seen.has("right") { seen.remove("right") }
+    for name, count in seen { print("{name}: {count}") }
+    print("{seen} {seen.len} {n}")      // ["left": 3, "up": 1] 2 0
+}
+```
+
+Its type is `[str: int]`. The empty map is `[:]`, and something has to say what
+it holds: `var m: [str: int] = [:]`, a parameter or a field. A key is a whole
+number, a text, a `bool`, or an enum whose cases hold no values. A `float` or a
+measurement is refused, because it seldom comes out the same twice: use the
+whole millimetres, `int(round(d / 1mm))`.
+
+- `m[key]` panics when the key is not there, and so does `m[key] += 1`. Ask
+  `m.has(key)` first, or use `m.get(key)`, which gives a copy of the value as
+  `V?`.
+- `m[key] = value` puts the key in, or gives it a new value.
+- `m.remove(key)` gives back the value it took out, as `V?`. Maps also have
+  `keys`, `clear` and `copy`.
+- The keys stay in the order in which they first came in. `print`, `for` and
+  `keys()` go in that order, in every run. A key that gets a new value stays
+  where it is. One that was taken out and put in again is at the end.
+- Two maps are equal when they hold the same pairs, in any order.
+- A map can't change while a `for` goes through it. Go through `m.keys()` for
+  that, which is a list of its own.
+- A map can't be passed to C, so it is neither on a ROS topic nor in a
+  recording. In a `steady` round it can be read, and a value that is there can
+  change, but `m[key] = value` is refused: a new key can need memory.
+
 ## Functions
 
 Arguments are borrowed. A function that changes one says `mut`, and so does the
@@ -983,6 +1019,9 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 - `Option` and `Result` are built in. Call your own enum something else, such as
   `Outcome`.
 - `xs.len` has no `()`. `print` takes one value: `print("{a} {b}")`.
+- A map is `["a": 1]` with the type `[str: int]`, and `[:]` when it is empty.
+  It keeps the order in which its keys came. `m["a"]` panics when the key is
+  not there, `m.get("a")` gives `int?`.
 - A whole number and a `float` don't mix: `float(n) * 0.5`.
 - A plain number has no unit: `let d: m = 2.5` is refused, write `2.5m`.
 - `if` and `while` need no brackets around the test, and always need `{ }`.
