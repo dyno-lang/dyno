@@ -41,6 +41,8 @@ pub enum Role {
     Sensor(bool),
     /// `given` in a test: what a sensor reads from now on.
     Given,
+    /// `given ... changing by` in a test: a reading that changes while time passes.
+    Changing,
     /// `sent`: the last value a motor got.
     Sent,
     /// In a test, a motor remembers which of its rules stopped it.

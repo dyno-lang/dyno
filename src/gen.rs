@@ -82,6 +82,8 @@ pub struct Gen<'a> {
     recs: Vec<Vec<(String, usize)>>,
     /// What a recording has differently from the program.
     wrong: Vec<String>,
+    /// A test gave a reading a rate, so the tests have a world that moves on with their clock.
+    world: bool,
 }
 
 macro_rules! ln {
@@ -236,9 +238,11 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         tape_head: vec![],
         recs: vec![],
         wrong: vec![],
+        world: false,
     };
     let insts = std::mem::take(&mut g.ck.insts);
     g.motors = insts.iter().any(|f| matches!(f.role, Role::Motor(..)));
+    g.world = tests && insts.iter().any(|f| f.name.contains("'rate'"));
     let at_crash: Vec<String> = insts.iter().filter(|f| matches!(f.role, Role::Motor(_, _, true))).map(|f| f.name.clone()).collect();
     // the name of each sensor, and what has to be forgotten between two tests
     let sensors: Vec<(String, &str)> = insts
@@ -272,6 +276,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         protos.push_str(&g.recorded(k, r, &bare));
     }
     let bare: Vec<String> = bare.iter().map(|f| f.name.clone()).collect();
+    if g.world {
+        protos.push_str("static void dy_world(void);\nstatic double dy_world_at;\nstatic bool dy_world_busy;\n");
+    }
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
         if f.ext {
@@ -314,6 +321,28 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
     }
     let mut end = String::new();
+    if g.world {
+        // Moves every reading that has a rate on to the time of the test, in steps
+        // of a millisecond at most. All of them take a step from the same moment.
+        let (mut next, mut set) = (String::new(), String::new());
+        for n in &bare {
+            let rates: Vec<(i128, &String)> = insts
+                .iter()
+                .zip(&g.fnames)
+                .filter_map(|(f, c)| {
+                    let (file, lo) = f.name.strip_prefix(&format!("{n}'rate'"))?.split_once('_')?;
+                    Some(((file.parse::<i128>().ok()? << 32) | lo.parse::<i128>().ok()?, c))
+                })
+                .collect();
+            if rates.is_empty() {
+                continue;
+            }
+            let cases: String = rates.iter().map(|(k, c)| format!("case {k}LL: n_{n} = {c}(w_{n}.v, dt); break;\n")).collect();
+            write!(next, "__typeof__(w_{n}.v) n_{n} = w_{n}.v;\nif (w_{n}.on) switch (w_{n}.rate) {{\n{cases}}}\n").unwrap();
+            writeln!(set, "w_{n}.v = n_{n};").unwrap();
+        }
+        write!(end, "static void dy_world(void) {{\nif (dy_world_busy) return;\ndy_world_busy = true;\ndouble most = dy_virtual_now - dy_world_at > 20 ? (dy_virtual_now - dy_world_at) / 20000 : 0.001;\nwhile (dy_world_at < dy_virtual_now) {{\ndouble dt = dy_virtual_now - dy_world_at;\nif (dt > most) dt = most;\n{next}{set}dy_world_at += dt;\n}}\ndy_world_busy = false;\n}}\n").unwrap();
+    }
     if tests {
         let t: Vec<String> = insts
             .iter()
@@ -435,6 +464,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         code.push_str("static void dy_given_reset(void) {\n");
         for n in &bare {
             writeln!(code, "r_{n}.t = 0;").unwrap();
+            if g.world {
+                writeln!(code, "w_{n}.on = false;").unwrap();
+            }
+        }
+        if g.world {
+            code.push_str("dy_world_at = 0;\ndy_world_busy = false;\n");
         }
         for (n, kept) in &sensors {
             writeln!(code, "t_{n}.n = 0;").unwrap();
@@ -1316,6 +1351,7 @@ impl Gen<'_> {
         match f.role {
             Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
             Role::Given => return (String::new(), self.given(name, f, &args)),
+            Role::Changing => return (String::new(), self.changing(name, f, &args)),
             Role::Rest => return (String::new(), format!("m_{name}.on = false;\nreturn 0;")),
             Role::Log => {
                 let Ty::List(item) = &f.ret else { unreachable!() };
@@ -1374,9 +1410,10 @@ impl Gen<'_> {
                 // its way to the driver, and the program around it may go on. Then
                 // the driver got this value last, so it gets the `off` value again.
                 let again = format!("if (dy_ended) {{\nDY_PARK();\n{}();\nreturn 0;\n}}\n", at(self, "off"));
-                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
+                let world = if self.world { "dy_world();\n" } else { "" };
+                format!("{world}m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
             }
-            Role::Stop => format!("m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
+            Role::Stop => format!("{}m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", if self.world { "dy_world();\n" } else { "" }, args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) if plain.is_empty() => {
                 let t = self.cty(&f.ret);
                 write!(proto, "\nstatic struct {{ bool any, held; double at; {t} last; }} s_{name};").unwrap();
@@ -1551,7 +1588,12 @@ impl Gen<'_> {
         if tys.is_empty() {
             let one = self.cty(f.ret.as_option().unwrap_or(&f.ret));
             write!(table, "\nstatic struct {{ const double *t; const bool *ok; const {one} *v; int n, next; double from; }} r_{name};").unwrap();
-            taped = if f.ret.as_option().is_some() {
+            let mut moving = String::new();
+            if self.world {
+                write!(table, "\nstatic struct {{ bool on; int64_t rate; {one} v; }} w_{name};").unwrap();
+                moving = format!("if (w_{name}.on) {{\ndy_world();\n{}\n}}\n", if f.ret.as_option().is_some() { format!("*out = w_{name}.v;\nreturn true;") } else { format!("return w_{name}.v;") });
+            }
+            taped = moving + &if f.ret.as_option().is_some() {
                 format!("if (r_{name}.t) {{\nint got = -1;\nfor (; r_{name}.next < r_{name}.n && r_{name}.t[r_{name}.next] <= dy_virtual_now - r_{name}.from; r_{name}.next++) if (r_{name}.ok[r_{name}.next]) got = r_{name}.next;\nif (got < 0) return false;\n*out = r_{name}.v[got];\nreturn true;\n}}\n")
             } else {
                 format!("if (r_{name}.t) {{\nwhile (r_{name}.next + 1 < r_{name}.n && r_{name}.t[r_{name}.next + 1] <= dy_virtual_now - r_{name}.from) r_{name}.next++;\nreturn r_{name}.v[r_{name}.next];\n}}\n")
@@ -1618,12 +1660,31 @@ impl Gen<'_> {
         let mut out = format!("if (t_{name}.n == {GIVEN}) dy_panic({}, \"a test can give one sensor {GIVEN} readings at most\");\nint i = t_{name}.n++;\n", c_text(name));
         if keys.is_empty() {
             writeln!(out, "r_{name}.t = 0;").unwrap();
+            if self.world {
+                writeln!(out, "w_{name}.on = false;").unwrap();
+            }
         }
         for (k, a) in keys.iter().enumerate() {
             writeln!(out, "t_{name}.key[i][{k}] = (double)({a});").unwrap();
         }
         write!(out, "t_{name}.from[i] = dy_virtual_now + ({} > 0 ? {} : 0);\nt_{name}.v[i] = {reading};\nreturn 0;", rest[1], rest[1]).unwrap();
         out
+    }
+
+    /// `given name() = reading changing by rate`: the reading to start from, and
+    /// which of the rates moves it from now on.
+    fn changing(&mut self, name: &str, f: &FnInst, args: &[String]) -> String {
+        if !self.world {
+            return "return 0;".into(); // no test gives a rate
+        }
+        let (v, _) = f.params[0];
+        let reading = if f.vars[v].ptr { format!("*{}", args[0]) } else { args[0].clone() };
+        let start = if f.vars[v].ty.as_option().is_some() {
+            format!("if (({reading}).tag) dy_panic({}, \"a reading that changes needs one to start from, and this is `none`\");\nw_{name}.v = ({reading}).u.v0.a0;", c_text(name))
+        } else {
+            format!("w_{name}.v = {reading};")
+        };
+        format!("dy_world();\n{start}\nw_{name}.rate = {};\nw_{name}.on = true;\nr_{name}.t = 0;\nreturn 0;", args[1])
     }
 
     fn func(&mut self, f: &FnInst) {
@@ -2723,6 +2784,9 @@ impl Gen<'_> {
                 // from here on the sensors of that run read what they read then
                 let E::Int(k) = args[0].kind else { unreachable!() };
                 for (name, n) in self.recs.get(k as usize).cloned().unwrap_or_default() {
+                    if self.world {
+                        ln!(self, "w_{name}.on = false;");
+                    }
                     ln!(self, "r_{name}.t = rt_{k}_{name};\nr_{name}.ok = ro_{k}_{name};\nr_{name}.v = rv_{k}_{name};\nr_{name}.n = {n};\nr_{name}.next = 0;\nr_{name}.from = dy_virtual_now;");
                 }
                 "0".into()

@@ -33,6 +33,8 @@ pub struct Parser<'a> {
     depth: u32,
     /// `given` is only allowed in the body of a test.
     in_test: bool,
+    /// Functions that statements made: how a reading changes, for `changing by`.
+    made: Vec<Func>,
     pub uses: Vec<(String, Span)>,
 }
 
@@ -40,7 +42,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], uses: vec![] })
     }
 
     fn tok(&self) -> &Tok {
@@ -270,6 +272,7 @@ impl<'a> Parser<'a> {
                     let body = self.block();
                     self.in_test = false;
                     let body = body?;
+                    out.funcs.append(&mut self.made);
                     out.tests.push(Func { name, generics: vec![], params: vec![], ret: TyEx::Unit, body, span, machine: None, ext: false, role: Role::Plain });
                 }
                 _ => {
@@ -466,9 +469,22 @@ impl<'a> Parser<'a> {
         given.ret = TyEx::Unit;
         given.role = Role::Given;
         let reads = !matches!(f.ret, TyEx::Unit);
+        // and what `given ... changing by` calls: the reading to start from, and which rate
+        let mut changing = f.clone();
+        changing.name = format!("{}'changing", f.name);
+        changing.params = vec![
+            Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span },
+            Param { name: "rate".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], f.span), span: f.span },
+        ];
+        changing.ret = TyEx::Unit;
+        changing.role = Role::Changing;
+        let bare = f.params.is_empty();
         out.push(f);
         if reads {
             out.push(given);
+        }
+        if reads && bare {
+            out.push(changing);
         }
         Ok(())
     }
@@ -800,6 +816,37 @@ impl<'a> Parser<'a> {
                 return err_hint("D003", self.span(), format!("expected `=`, found {}", self.show()), shape);
             }
             let value = self.expr()?;
+            // `given level() = 10cm changing by 2cm/s`: the test's model of the world.
+            // The rate is worked out again and again while time passes, so it
+            // becomes a function: the reading now and a step of time give the next one.
+            if self.eat_kw("changing") {
+                if !self.eat_kw("by") {
+                    return err_hint("D003", self.span(), format!("expected `by`, found {}", self.show()), "say how fast the reading changes: `given level() = 10cm changing by 2cm/s`");
+                }
+                let rate = self.expr()?;
+                if !args.is_empty() {
+                    return err_hint("D003", lo, "a sensor that is asked with values can't be given a rate", "`changing by` is for a sensor that is asked without values");
+                }
+                let span = rate.span;
+                let at = |k: EK| Expr { kind: k, span };
+                let reading = TyEx::Name(format!("{n}'reading"), vec![], span);
+                let step = at(EK::Bin("*", Box::new(rate), Box::new(at(EK::Ident("step__".into())))));
+                let next = at(EK::Bin("+", Box::new(at(EK::Ident("reading__".into()))), Box::new(step)));
+                self.made.push(Func {
+                    name: format!("{n}'rate'{}_{}", lo.file, lo.lo),
+                    generics: vec![],
+                    params: vec![Param { name: "reading__".into(), mode: Mode::Borrow, ty: reading.clone(), span }, Param { name: "step__".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span }],
+                    ret: reading,
+                    body: Block { stmts: vec![Stmt::Expr(next)], span },
+                    span,
+                    machine: None,
+                    ext: false,
+                    role: Role::Plain,
+                });
+                let which = self.mk(lo, EK::Int(((lo.file as i128) << 32) | lo.lo as i128));
+                let to = Expr { kind: EK::Ident(format!("{n}'changing")), span: f.span };
+                return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), vec![(false, value), (false, which)]))));
+            }
             args.push((false, value));
             let later = if self.eat_kw("after") { self.expr()? } else { self.mk(lo, EK::Qty(0.0, SECONDS)) };
             args.push((false, later));

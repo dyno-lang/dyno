@@ -290,6 +290,19 @@ impl Checker {
         }
         while let Some((i, f)) = self.queue.pop_front() {
             if let Err(mut e) = self.body(i, &f) {
+                if let Some((sensor, _)) = f.name.split_once("'rate'") {
+                    // the function behind `changing by`: say it in the words of the test
+                    let reads = self.insts[i].ret.clone();
+                    if !matches!(reads, Ty::Qty(_) | Ty::F64) {
+                        continue; // the `given` itself has the mistake
+                    }
+                    if e.span == f.span && matches!(e.code, "D010" | "D011") {
+                        e.msg = format!("`{sensor}` reads `{reads}`, so it changes by `{reads}` in a second, and this rate is something else");
+                        e.hint = Some("write the rate as what it gains in a second, `2cm/s`, or take it from a motor, `sent(lift)`".into());
+                    } else if e.code == "D007" && e.hint.is_none() {
+                        e.hint = Some("the rate is worked out later, while the clock of the test moves, so it can't use the variables of the test. Sensors, `sent(...)` and constants are there".into());
+                    }
+                }
                 if !self.insts[i].args.is_empty() {
                     let a: Vec<String> =
                         f.generics.iter().zip(&self.insts[i].args).map(|(g, t)| format!("{g} = {t}")).collect();
@@ -444,6 +457,11 @@ impl Checker {
                 }
                 if let Some(kind) = n.strip_prefix('\'') {
                     return self.frame_type(kind, args, sub, *span);
+                }
+                // what a sensor reads, for the function behind `changing by`
+                if let Some(d) = n.strip_suffix("'reading").and_then(|s| self.funcs.get(s).cloned()) {
+                    let t = self.ty(&d.ret, sub)?;
+                    return Ok(t.as_option().cloned().unwrap_or(t));
                 }
                 if matches!(n.as_str(), "vector" | "point" | "pose") {
                     return err_hint("D062", *span, format!("`{n}` is not a type by itself"), "a place is a `point in Base`, a vector has its unit, as in `m/s in Base`, and the way between two frames is a `Camera to Base`");
@@ -708,7 +726,7 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
-        if matches!(f.role, Role::Given | Role::Sent | Role::Missed | Role::Rest | Role::Log) {
+        if matches!(f.role, Role::Given | Role::Changing | Role::Sent | Role::Missed | Role::Rest | Role::Log) {
             return Ok(()); // these never reach C, and the motor or sensor itself is checked
         }
         let name = f.name.split('\'').next().unwrap();
@@ -2279,11 +2297,21 @@ impl Checker {
                         return err_hint("D018", f.span, format!("`{s}` takes {want} value{}, found {}", if want == 1 { "" } else { "s" }, args.len() - 2), hint);
                     }
                 }
+                if let (Some(s), Some(d)) = (n.strip_suffix("'changing"), self.funcs.get(n).cloned()) {
+                    // the reading has to be one that can take a step: a measurement or a `float`
+                    let t = self.ty(&d.params[0].ty, &Subst::default())?;
+                    if !matches!(t.as_option().unwrap_or(&t), Ty::Qty(_) | Ty::F64) {
+                        return err_hint("D065", f.span, format!("`{s}` reads `{t}`, and that can't change by a rate"), "`changing by` is for a sensor that reads a measurement or a `float`. Give this one its readings with `given ... after`");
+                    }
+                }
                 if let Some(d) = self.funcs.get(n).cloned() {
                     return self.call_fn(&d, None, args, h, span);
                 }
                 if let Some(s) = n.strip_suffix("'given") {
                     return err_hint("D007", f.span, format!("`{s}` is not a sensor"), "`given` sets what a `sensor fn` reads in a test: `given lid_closed() = true`");
+                }
+                if let Some(s) = n.strip_suffix("'changing") {
+                    return err_hint("D007", f.span, format!("`{s}` is not a sensor that can be given a rate"), "`changing by` is for a `sensor fn` that is asked without values");
                 }
                 if PRIMS.contains(&n.as_str()) || IK::parse(n).is_some() || matches!(n.as_str(), "float" | "f32") {
                     return self.prim(n, args, h, span);
