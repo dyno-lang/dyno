@@ -175,6 +175,11 @@ fn main() {
     if cmd == "lib" && !shared && !linked.is_empty() {
         fail("`dyno lib` takes the program alone. Its C code is linked where the library is used, or goes into the library with `--shared`");
     }
+    if matches!(cmd.as_str(), "lib" | "mcu") {
+        if let Some(dir) = lib_at.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(&format!("can't make the folder {}: {e}", dir.display())));
+        }
+    }
     if testing && program.tests.is_empty() {
         println!("{file} has no tests");
         return;
