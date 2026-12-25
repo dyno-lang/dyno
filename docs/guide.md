@@ -194,7 +194,12 @@ function from C has to come back quickly: read a slow camera before you start th
 motors, or in a thread of its own.
 Motors and sensors can't be used in a `parallel for`.
 
-`extern fn` declares any other function from C, without these rules.
+`extern fn` declares any other function from C, without these rules. It has to
+be C code that is given after the program: a name that only the system has, such
+as `_exit`, doesn't build. The math of the C library is the exception, `pow`,
+`fmod`, `hypot` and the like need no file. This is looked at where dyno links
+the program, on Linux and macOS. A library, a ROS 2 package and the code for a
+chip are linked somewhere else, and there it is not.
 
 ## The C side
 
