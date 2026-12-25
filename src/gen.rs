@@ -1614,7 +1614,8 @@ impl Gen<'_> {
             }
             doc.push(sig.replace('\\', "/").replace('"', "'"));
             let name = safe(&f.name);
-            let call = format!("_{}({}", f.name, given.join(", "));
+            // `_f_`, so that a function called `c` or `lib` doesn't take the place of what the module needs itself
+            let call = format!("_f_{}({}", f.name, given.join(", "));
             let back = f.ret.as_option().unwrap_or(&f.ret).clone();
             let (result, body) = if three(&back) {
                 types.push("_c.POINTER(_c.c_double)".to_string());
@@ -1637,7 +1638,7 @@ impl Gen<'_> {
                 (ctype(self, &f.ret), format!("    return {call})\n"))
             };
             let types: String = types.iter().map(|t| format!(", {t}")).collect();
-            write!(p, "\n\n_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
+            write!(p, "\n\n_f_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
         }
         if sim {
             p.push_str(&sim::python_end(&c_word(lib), insts.iter().any(|f| f.name == "main" && !f.test)));
