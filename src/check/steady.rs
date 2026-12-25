@@ -26,10 +26,12 @@ struct Slow {
     through: Vec<String>,
     /// the function that calls itself, when that is what it is
     again: Option<String>,
+    /// the first function on the way that was reached through a value, and where it became one
+    made: Option<(usize, Span)>,
 }
 
 fn slow(at: Span, what: impl Into<String>, why: &'static str, rule: &'static str, fix: &'static str) -> Option<Slow> {
-    Some(Slow { at, what: what.into(), why, rule, fix, through: vec![], again: None })
+    Some(Slow { at, what: what.into(), why, rule, fix, through: vec![], again: None, made: None })
 }
 
 impl Checker {
@@ -55,6 +57,9 @@ impl Checker {
                     if let Some(last) = s.through.last() {
                         let inner = if s.through.len() > 1 { format!(", in `{last}`") } else { String::new() };
                         d.notes.push(format!("it is at @{}:{}@{inner}", s.at.file, s.at.lo));
+                    }
+                    if let Some((g, at)) = s.made {
+                        d.notes.push(self.made_note(g, at));
                     }
                     if !s.fix.is_empty() {
                         d.hint = Some(s.fix.into());
@@ -82,8 +87,11 @@ impl Checker {
                         Some(motors) => self.not_asking(e, motors),
                         None => self.slow_expr(e),
                     };
-                    if let (None, E::Call(g, _)) = (&found, &e.kind) {
-                        calls.push((*g, e.span));
+                    match (&found, &e.kind) {
+                        (None, E::Call(g, _)) => calls.push((*g, e.span, None)),
+                        // a call through a value may reach every function that became a value of its type
+                        (None, E::CallValue(f, _)) => calls.extend(self.targets(&f.ty).iter().map(|(g, at)| (*g, e.span, Some((*g, *at))))),
+                        _ => {}
                     }
                     found
                 }
@@ -96,17 +104,20 @@ impl Checker {
                 None => true,
             }
         });
-        for (g, span) in calls {
+        for (g, span, made) in calls {
             if self.insts[g].ext {
                 continue;
             }
-            let name = self.insts[g].name.split('\'').next().unwrap().to_string();
+            let name = self.title(g);
+            // what a list helper does, it does where it is called: it has no name or place to show
+            let helper = self.is_list_fn(g);
             if stack.contains(&g) && rule.is_some() {
                 continue;
             }
             if stack.contains(&g) {
                 let mut s = slow(span, format!("`{name}`"), "calls itself here, which can go on forever", END, "write it as a `for` over a range").unwrap();
                 s.again = Some(name);
+                s.made = made;
                 out.push((span, s));
                 continue;
             }
@@ -118,12 +129,18 @@ impl Checker {
                 known.insert(
                     g,
                     first.map(|(_, mut s)| {
-                        s.through.insert(0, name);
+                        if !helper {
+                            s.through.insert(0, name);
+                        }
                         s
                     }),
                 );
             }
-            if let Some(s) = known[&g].clone() {
+            if let Some(mut s) = known[&g].clone() {
+                if helper && s.through.is_empty() {
+                    s.at = span;
+                }
+                s.made = s.made.or(made);
                 out.push((span, s));
             }
         }
@@ -164,6 +181,9 @@ impl Checker {
                 };
                 if !s.through.is_empty() {
                     d.notes.push(format!("it is at @{}:{}@", s.at.file, s.at.lo));
+                }
+                if let Some((g, at)) = s.made {
+                    d.notes.push(self.made_note(g, at));
                 }
                 d.hint = Some(if s.fix.is_empty() { "a rule is looked at every few milliseconds, also when nobody calls the motor. It can use the new value, sensors and `sent(...)`" } else { s.fix }.into());
                 self.errors.push(*d);
@@ -215,10 +235,12 @@ impl Checker {
                     Ty::Str => "a copy of a text",
                     Ty::List(_) => "a copy of a list",
                     Ty::Map(..) => "a copy of a map",
+                    Ty::Fn(..) => "a copy of a function value",
                     _ => "a copy of this",
                 };
                 slow(e.span, what, "needs memory", MEMORY, "")
             }
+            E::Closure(_, held) if !held.is_empty() => slow(e.span, "a function value that holds something from outside", "needs memory", MEMORY, "make it before the loop, and call it here"),
             E::Arena(_) => slow(e.span, "an `arena`", "asks for memory", MEMORY, ""),
             E::Prim("sleep", _) => slow(e.span, "`sleep`", "waits", WAIT, "the `every` around it waits for the next round"),
             E::Prim("print", _) => slow(e.span, "`print`", "can wait for whoever reads it", WAIT, "keep the value, and print it from a loop that is not `steady`"),
