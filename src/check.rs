@@ -683,6 +683,11 @@ impl Checker {
             }
             TyEx::Opt(t) => Ok(Ty::option(self.raw_ty(t, sub)?)),
             TyEx::Fallible(t, e) => Ok(Ty::result(self.raw_ty(t, sub)?, self.raw_ty(e, sub)?)),
+            // a function that takes the struct it is a field of
+            TyEx::Fn(a, r) => {
+                let a = a.iter().map(|t| self.raw_ty(t, sub)).collect::<Res<Vec<_>>>()?;
+                Ok(Ty::Fn(a.into(), Rc::new(self.raw_ty(r, sub)?)))
+            }
             _ => self.ty(t, sub),
         }
     }
