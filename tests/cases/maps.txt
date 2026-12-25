@@ -615,6 +615,32 @@ fn main() {
 }
 --- out
 ["a": 3, "b": 0]
+=== tests: maps are compared
+fn counts(words: [str]) -> [str: int] {
+    var m: [str: int] = [:]
+    for w in words {
+        if m.has(w) { m[w] += 1 } else { m[w] = 1 }
+    }
+    m
+}
+test "counts words" {
+    let m = counts(["a", "b", "a"])
+    assert m == ["b": 1, "a": 2]
+    assert m["a"] == 2
+}
+--- tests
+=== tests: a map that is not what it should be
+test "wrong" {
+    let m = ["a": 1]
+    assert m == ["a": 2]
+}
+--- fails left:  ["a": 1]
+=== tests: a key that is not there fails the test
+test "asks too much" {
+    let m = ["a": 1]
+    assert m["zz"] == 1
+}
+--- fails this map has no key "zz"
 === no such key
 fn main() {
     let m = ["left": 1]
