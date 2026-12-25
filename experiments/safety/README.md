@@ -107,6 +107,11 @@ after a normal end. The new check refuses 5 of the 36 programs, the two locks an
 three drills whose spindle could be stopped inside the metal. The table above was
 made before that change, with the compiler of commit `fb6e66f`.
 
+Later the answer of a motor became something a program can't drop: `set_pump(60)`
+on a line of its own doesn't build when the pump has a rule that can refuse it.
+28 of the 36 programs do that somewhere, so the compiler of today refuses them
+too. They are kept as they were written.
+
 ## 4. Changing a program that works
 
 Most code is changed, not written from nothing, and a check that somebody wrote by
