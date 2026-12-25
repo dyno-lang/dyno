@@ -90,6 +90,13 @@ static void dy_nap(double d) {
 #endif
 
 #define DY_COLD __attribute__((noinline, cold, noreturn))
+// For a function that can call itself: its last call is not made a jump, and
+// it is not made a loop, so that the stack shows how deep it is.
+#if defined(__clang__)
+#define DY_CALLS_STAY __attribute__((disable_tail_calls))
+#else
+#define DY_CALLS_STAY __attribute__((optimize("no-optimize-sibling-calls")))
+#endif
 #define DY_IF_NOT(c) if (__builtin_expect(!(c), 0))
 
 static bool dy_testing, dy_virtual;

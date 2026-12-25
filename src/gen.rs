@@ -365,6 +365,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
                     break;
                 }
             }
+            // An optimiser turns `f(n + 1) + 1` into a loop, which never fills the
+            // stack and so never ends. These calls stay calls.
+            writeln!(protos, "DY_CALLS_STAY {sig};").unwrap();
             let title = g.ck_title(&insts, i);
             let (k, at) = first.unwrap_or((0, c_text(&title)));
             g.deep = Some((&f.body, k, format!("DY_DEEP({at}, {});", c_text(&format!("`{title}` called itself too deeply, the stack is full")))));
