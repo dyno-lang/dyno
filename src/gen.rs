@@ -7,6 +7,7 @@ use crate::hir::*;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+mod io;
 mod ros2;
 mod sim;
 pub use ros2::Node;
@@ -183,7 +184,7 @@ fn pure(e: &TE) -> bool {
         E::Field(a, _) | E::Neg(a) | E::Not(a) | E::Cast(a) | E::Retag(a) => pure(a),
         E::Index(a, b) => pure(a) && pure(b),
         E::Bin(_, a, b) => e.ty != Ty::Str && pure(a) && pure(b),
-        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "reserve" | "slice" | "check") && !(p.starts_with("map_") && *p != "map_has") && v.iter().all(pure),
+        E::Prim(p, v) => !matches!(*p, "print" | "panic" | "now" | "sleep" | "push" | "pop" | "clear" | "swap" | "reserve" | "slice" | "check") && !io::PRIMS.contains(p) && !(p.starts_with("map_") && *p != "map_has") && v.iter().all(pure),
         _ => false,
     }
 }
@@ -531,6 +532,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     }
     if tape == Tape::Replay {
         settings.push_str("#define DY_REPLAY\n");
+    }
+    if io::uses_files(g.ck, tests) {
+        settings.push_str("#define DY_IO\n");
     }
     if tests && !sensors.is_empty() {
         // every test starts without readings
@@ -3436,6 +3440,9 @@ impl Gen<'_> {
     }
 
     fn prim(&mut self, p: &str, args: &[TE], e: &TE) -> String {
+        if let Some(c) = self.io_prim(p, args, e) {
+            return c;
+        }
         let l = self.loc(e.span);
         match p {
             "print" => {
