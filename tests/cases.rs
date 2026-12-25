@@ -200,7 +200,19 @@ fn direct(c: &Case, i: usize, dir: &Path, built: &(i32, String, String)) -> Resu
     // that fills it ends somewhere else here, or not at all. It still ends by
     // itself: well, or the way the built one did
     if got != *built && built.2.contains("the stack is full") && (got.0 == 0 || got.0 == built.0) {
-        return Ok(Some("the stack is full at another depth".into()));
+        // Another function may be the one that notices. But a function looks
+        // at the stack in one place: the same name from two lines is wrong,
+        // and so are two names from one line. (Two anonymous functions with
+        // the same parameters have one name: give them different ones.)
+        let said = |e: &str| {
+            let l = e.lines().find(|l| l.contains("called itself too deeply"))?;
+            let (at, rest) = l.split_once('`')?;
+            Some((at.to_string(), rest.split('`').next()?.to_string()))
+        };
+        match (said(&built.2), said(&got.2)) {
+            (Some(a), Some(b)) if (a.0 == b.0) != (a.1 == b.1) => {}
+            _ => return Ok(Some("the stack is full at another depth".into())),
+        }
     }
     if got != *built {
         return Err(format!("run directly it does something else than built
