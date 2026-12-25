@@ -102,6 +102,10 @@ is('    given lid_closed() = false after 2s', 'false', 'constant.language');
 is('    given lid_closed() = false after 2s', 'after', 'keyword.control');
 is('let x = float(n) * 0.5', 'float', 'support.function');
 is('fn half(n: int) -> int ! str {', 'int', 'support.type');
+is('let near = fn(d: m) -> bool { d < reach }', 'fn', 'storage.type.function');
+is('struct Check { ok: fn(m) -> bool }', 'fn', 'storage.type.function');
+is('let far = gaps.filter(fn(g) { !near(g) })', 'filter', 'entity.name.function');
+is('let far = gaps.filter(fn(g) { !near(g) })', 'fn', 'storage.type.function');
 is('let b = first(xs) else { return }', 'return', 'keyword.control');
 
 // ---- the mistakes ----
