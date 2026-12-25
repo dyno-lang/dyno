@@ -524,8 +524,11 @@ within 2s {
 
 `within` always needs its `else`. When the block ends in time, the `else` is
 skipped and the program goes on after it. Time is looked at in every round of a
-loop and in every `sleep` and `every`. A function that can loop forever can't be
-called inside `within`.
+loop, in every `sleep` and `every`, and once more when the block ends. C code
+can't be cut short, but when it comes back after the limit the block was not in
+time, and the `else` runs. A function that can loop forever can't be called
+inside `within`. A limit or a `sleep` that is not a number, such as
+`0.0 / 0.0 * 1s`, is a panic.
 
 `break` and `return` work inside both. A `within` can also be the value itself:
 `let found = within 2s { search() } else { false }`.
