@@ -47,6 +47,8 @@ const EMSGSIZE: i32 = 10040;
 const EMSGSIZE: i32 = 40;
 
 /// Why it went wrong, in the words of the runtime.
+const NO_NETWORK: &str = "no network here";
+
 fn why(e: &std::io::Error) -> &'static str {
     match e.kind() {
         ErrorKind::ConnectionRefused => "refused",
@@ -55,6 +57,8 @@ fn why(e: &std::io::Error) -> &'static str {
         ErrorKind::PermissionDenied => "not allowed",
         ErrorKind::AddrInUse => "taken",
         ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::NotConnected | ErrorKind::BrokenPipe => "the other side closed",
+        // as WebAssembly in a browser
+        ErrorKind::Unsupported => NO_NETWORK,
         _ if e.raw_os_error() == Some(EMSGSIZE) => "too large",
         _ => "failed",
     }
@@ -248,7 +252,7 @@ impl<'a> Run<'a> {
         // nobody waits for it any more, and what it gets is closed again.
         let (tx, rx) = std::sync::mpsc::channel();
         let most = Duration::from_secs_f64(if d > 0.001 && d < 1e9 { d } else if d > 0.001 { 1e9 } else { 0.001 });
-        std::thread::spawn(move || {
+        let thread = std::thread::Builder::new().spawn(move || {
             let to = match to {
                 Ok(a) => Ok(a),
                 Err((host, port)) => match std::str::from_utf8(&host).map(|h| (h, port).to_socket_addrs()) {
@@ -258,6 +262,11 @@ impl<'a> Run<'a> {
             };
             let _ = tx.send(to.and_then(|a| TcpStream::connect_timeout(&SocketAddr::V4(a), most).map_err(|e| why(&e))));
         });
+        if thread.is_err() {
+            // no threads: as WebAssembly, where there is no network either
+            self.wait_round(end)?;
+            return Ok(Err(if cfg!(target_family = "wasm") { NO_NETWORK } else { "failed" }));
+        }
         loop {
             let last = self.wait_round(end)?;
             match rx.recv_timeout(Duration::from_millis(if last { 0 } else { 2 })) {
