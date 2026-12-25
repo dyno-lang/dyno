@@ -186,8 +186,37 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     assert!(s == 0, "linking failed\n{e}");
 }
 
-fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
+/// Runs a case without the C compiler, as `dyno test` does when it can. The
+/// result is what the built program gave, or why the case can only be built.
+fn direct(c: &Case, i: usize, dir: &Path, built: &(i32, String, String)) -> Result<Option<String>, String> {
+    let mut d = Command::new(env!("CARGO_BIN_EXE_dyno"));
+    d.arg(if matches!(split(&c.kind).0, "tests" | "fails") { "test" } else { "run" }).arg(dir.join(format!("case{i}.dy"))).arg("--direct");
+    let got = run_for_a_minute(&mut d, dir, &format!("{i}-direct"));
+    if got.0 == 4 {
+        let why = got.2.split_once(" is not run directly: ").map_or(got.2.as_str(), |w| w.1);
+        return Ok(Some(why.to_string()));
+    }
+    if let Some((_, why)) = NOT_DIRECT.iter().find(|n| c.name.contains(n.0)) {
+        return Ok(Some(why.to_string()));
+    }
+    if got != *built {
+        return Err(format!("run directly it does something else than built
+built: exit {}
+{}
+{}
+directly: exit {}
+{}
+{}", built.0, built.1, built.2, got.0, got.1, got.2));
+    }
+    Ok(None)
+}
+
+/// Cases that run directly and are not held against the built program, each with its reason.
+const NOT_DIRECT: [(&str, &str); 1] = [("a chain too deep to let go of", "the built program runs out of stack where there is still room here")];
+
+fn start(c: &Case, i: usize, dir: &Path) -> Result<Option<String>, String> {
     let (kind, arg) = split(&c.kind);
+    let mut only_built = None;
     for (name, tick) in [("checked", ""), ("release", ""), ("bare", "1"), ("bare", "0")] {
         // without the interrupt nothing notices a program that is stuck
         if name == "bare" && (!bare(c) || (tick == "0" && arg.contains("stopped: a motor was on"))) {
@@ -217,8 +246,20 @@ fn start(c: &Case, i: usize, dir: &Path) -> Result<(), String> {
         if !good {
             return Err(format!("{name}: exit {s}\nwanted {kind} {arg}\n{}\ngot\n{o}\n{e}", c.want));
         }
+        if name == "checked" {
+            only_built = direct(c, i, dir, &(s, o, e))?;
+        }
     }
-    Ok(())
+    Ok(only_built)
+}
+
+/// Why a case was only built, without the names that differ from case to case.
+fn reason(why: &str) -> String {
+    let mut out = String::new();
+    for (k, part) in why.split('`').enumerate() {
+        out += if k % 2 == 0 { part } else { "`..`" };
+    }
+    out
 }
 
 fn each<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -257,8 +298,20 @@ fn cases() {
         "bare" => link(&dir, "bare", BUILDS[b].1, &on_chip),
         name => link(&dir, name, BUILDS[b].1, &ids),
     });
+    // how many cases of each file also ran without C, and why the others did not
+    let mut ways: std::collections::BTreeMap<String, (usize, std::collections::BTreeMap<String, usize>)> = Default::default();
     for (k, r) in each(ids.len(), |k| start(&all[ids[k]], ids[k], &dir)).into_iter().enumerate() {
+        let group = ways.entry(all[ids[k]].name.split(':').next().unwrap().to_string()).or_default();
+        match &r {
+            Ok(None) => group.0 += 1,
+            Ok(Some(why)) => *group.1.entry(reason(why)).or_default() += 1,
+            Err(_) => {}
+        }
         results[ids[k]] = r.map(|_| true);
+    }
+    for (file, (both, built)) in &ways {
+        let why: Vec<String> = built.iter().map(|(w, n)| format!("{n} {w}")).collect();
+        println!("{file}: {both} ran both ways{}{}", if why.is_empty() { "" } else { ", built only: " }, why.join(", "));
     }
     let _ = std::fs::remove_dir_all(&dir);
     let bad: Vec<String> = results.iter().zip(&all).filter_map(|(r, c)| r.as_ref().err().map(|e| format!("--- {}\n{e}\n", c.name))).collect();
