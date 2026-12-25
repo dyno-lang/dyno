@@ -82,9 +82,11 @@ motor fn set_pump(power: Power)
 The pump never gets more than 100. It stops by itself when the lid opens, or
 when the level sensor has been quiet for half a second, whatever the program is
 doing at that moment. It gets its `off` value when the program ends or crashes.
-Leave out the limit, the rule or the safe value and it doesn't build. We tried to
-break this with thousands of random bad programs on macOS, Linux and Windows,
-see [experiments/attack](experiments/attack).
+Leave out the limit, the rule or the safe value and it doesn't build. A call
+that the rule refuses gives `false`, and a program that doesn't look at that
+answer doesn't build either. We tried to break this with thousands of random
+bad programs on macOS, Linux and Windows, see
+[experiments/attack](experiments/attack).
 
 You can try it at your desk. A test has no robot: it says what the sensors read
 and looks at what the motors got.
@@ -175,7 +177,7 @@ asking for memory, a loop that may not end.
 ```
 every 1ms steady {
     let lean = tilt() else { continue }
-    balance(Torque.clamp(lean * gain))
+    if !balance(Torque.clamp(lean * gain)) { break }
 }
 ```
 
