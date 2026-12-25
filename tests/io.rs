@@ -406,7 +406,9 @@ fn with_peer<T>(on_tcp: impl Fn(std::net::TcpStream) + Send + 'static, f: impl F
     let echo = UdpSocket::bind("127.0.0.1:0").unwrap();
     let (tcp, udp) = (server.local_addr().unwrap().port(), echo.local_addr().unwrap().port());
     server.set_nonblocking(true).unwrap();
-    echo.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    // It only looks, and sleeps in between. On Windows a receive that runs out
+    // of its time can take a packet with it that came in that moment.
+    echo.set_nonblocking(true).unwrap();
     let over = Arc::new(AtomicBool::new(false));
     let done = over.clone();
     let peer = std::thread::spawn(move || {
@@ -417,10 +419,12 @@ fn with_peer<T>(on_tcp: impl Fn(std::net::TcpStream) + Send + 'static, f: impl F
                 on_tcp(s);
             }
             // a packet comes back with a mark in front, and "quiet" gets no answer
-            if let Ok((n, from)) = echo.recv_from(&mut buf) {
-                if &buf[..n] != b"quiet" {
+            match echo.recv_from(&mut buf) {
+                Ok((n, from)) if &buf[..n] != b"quiet" => {
                     let _ = echo.send_to(&[b"re:", &buf[..n]].concat(), from);
                 }
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
             }
         }
     });
