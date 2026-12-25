@@ -1243,7 +1243,11 @@ impl Gen<'_> {
         let body = match f.role {
             Role::Motor(..) => {
                 write!(proto, "\nstatic struct {{ bool used, done, any; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
-                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1))
+                // Ctrl+C in a library can turn the motors off while this call is on
+                // its way to the driver, and the program around it may go on. Then
+                // the driver got this value last, so it gets the `off` value again.
+                let again = format!("if (dy_ended) {{\nDY_PARK();\n{}();\nreturn 0;\n}}\n", at(self, "off"));
+                format!("m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
             }
             Role::Stop => format!("m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) if plain.is_empty() => {

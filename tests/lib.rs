@@ -98,7 +98,7 @@ fn library() {
 
 /// The program around the library calls it from a second thread and gets Ctrl+C on
 /// its first. It has to go on from there, with the motor off. The same when the
-/// thread of the library is gone by then.
+/// thread of the library is gone by then, and when a call to the motor is cut in two.
 #[test]
 fn interrupted_on_another_thread() {
     if windows() {
@@ -118,6 +118,9 @@ fn interrupted_on_another_thread() {
     let runs = [
         ("", "pump 100\nasked for 250: 1\npump 0\nasked at the end: 0\nthe program heard it: 1, and ends in its own way\n"),
         ("after", "pump 100\nasked for 250: 1\npump 40\nasked at the end: 1\npump 0\nthe program heard it: 1, and ends in its own way\n"),
+        // Ctrl+C while the driver is busy with a 77: it finishes that after the `off`
+        // value, so the `off` value is sent once more
+        ("inside", "pump 0\npump 77\npump 0\nasked for 77: 0\nthe program heard it: 1, and ends in its own way\n"),
     ];
     for (when, want) in runs {
         let mut p = Command::new(&exe).arg(when).stdout(std::process::Stdio::piped()).spawn().unwrap();
