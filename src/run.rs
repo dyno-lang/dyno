@@ -32,6 +32,12 @@ const PRIMS: &[&str] = &[
     "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln",
 ];
 
+/// Those of them that the C library works out, and not to the last digit the
+/// same in every C library. `dyno` for Windows, and the one for any Linux, is
+/// not linked to the C library that a built program gets.
+const FROM_LIBM: &[&str] = &["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln"];
+const OTHER_LIBM: bool = cfg!(any(windows, target_env = "musl"));
+
 #[derive(Clone, Debug)]
 pub enum V {
     Unit,
@@ -196,6 +202,8 @@ pub fn main(ck: &mut Checker, src: &Sources) -> i32 {
 /// In a program with motors a loop looks at their rules now and then. How
 /// often is decided where the C is written, so it is asked there.
 fn looks(ck: &mut Checker, src: &Sources) -> HashMap<usize, u64> {
+            } else if let (E::Prim(p, _), true) = (&e.kind, OTHER_LIBM && matches!(e.kind, E::Prim(p, _) if FROM_LIBM.contains(&p))) {
+                why = Some(format!("`{p}` comes from the C library, and this `dyno` has another one than a built program"));
     if !ck.insts.iter().any(|f| matches!(f.role, Role::Motor(..))) {
         return HashMap::new();
     }
