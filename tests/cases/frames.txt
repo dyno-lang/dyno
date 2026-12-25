@@ -584,3 +584,14 @@ frame Base
 frame Camera
 export fn mount() -> Camera to Base { Camera.on(Base, 0m, 0m, 1m) }
 --- error D054 `Camera to Base` can't go back to C
+=== a turn of nothing is printed without a minus
+frame Base
+frame Camera
+fn main() {
+    let z = 0rad * -1.0
+    print(z)
+    print(Camera.on(Base, 10cm, 0cm, 30cm, z, z, z))
+}
+--- out
+-0 rad
+Camera.on(Base, 0.1 m, 0 m, 0.3 m, 0 rad, 0 rad, 0 rad)
