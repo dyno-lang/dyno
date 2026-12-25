@@ -1237,3 +1237,9 @@ editor that starts it gets the mistakes in a file while it is typed, the type
 of what the cursor is on, with its unit and its frame, and the place where a
 name is declared. It reads the text from the editor and not from the disk, so
 nothing has to be saved first.
+
+`dyno` can also be built as WebAssembly, with
+`cargo build --release --target wasm32-wasip1`, and then runs in a browser. No
+C compiler can be called from in there, so `dyno run` and `dyno test` always
+take the direct way, and a file that needs C code is told why. [play](../play)
+has the JavaScript it needs around it, and says what else differs.
