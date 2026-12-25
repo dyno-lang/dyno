@@ -142,6 +142,63 @@ fn interrupted_on_another_thread() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two libraries in one program. Each keeps its own motors, and when one of them
+/// is stuck or the program ends in any way, the motors of both are off.
+#[test]
+fn two_libraries() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
+    let dir = std::env::temp_dir().join(format!("dyno-lib-two-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for lib in ["pump", "fan"] {
+        let (s, _, e) = run(dyno().arg("lib").arg(here.join(lib).with_extension("dy")).arg("-o").arg(dir.join(lib)));
+        assert!(s == 0, "{lib} doesn't build\n{e}");
+    }
+    let end: &[&str] = if windows() { &["-static", "-lwinmm"] } else { &["-lm", "-pthread"] };
+    let build = |file: &Path, exe: &Path| {
+        let mut c = Command::new(cc());
+        c.arg("-I").arg(&dir).arg(file).arg("-L").arg(&dir).args(["-lpump", "-lfan", "-o"]).arg(exe).args(end);
+        c.output().unwrap()
+    };
+    let exe = dir.join("two").with_extension(if windows() { "exe" } else { "" });
+    let o = build(&here.join("two.c"), &exe);
+    assert!(o.status.success(), "the host doesn't build:\n{}", String::from_utf8_lossy(&o.stderr));
+
+    let (s, o, e) = start(&exe, "");
+    let plain = "pump 50\npump: 1\nfan 5\nfan: 1\npump 0\nfan 3\nfan at the end: 1\nfan 0";
+    assert!(s == 0 && o == plain, "ended with {s}\n{o}\n{e}");
+    // what goes wrong, with the fan on its own thread or not, the exit code, and
+    // what it prints after both motors are on. The two `off` values come in any order.
+    let began = ["pump 50", "pump: 1", "fan 5", "fan: 1"];
+    let stuck = "stuck for a tenth of a second";
+    let mut all = vec![("exit", "", Some(3), vec![], "")];
+    if !windows() {
+        for threads in ["", "threads"] {
+            all.push(("pump-stuck", threads, Some(101), vec![], stuck));
+            all.push(("fan-stuck", threads, Some(101), vec![], stuck));
+            all.push(("ctrlc", threads, Some(0), vec!["heard 1, pump: 0", "fan at the end: 0"], ""));
+        }
+        all.push(("crash", "", None, vec![], ""));
+    }
+    for (what, threads, code, more, err) in all {
+        let o = Command::new(&exe).arg(what).arg(threads).output().unwrap();
+        let (s, out, e) = (o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let mut got: Vec<&str> = out.lines().collect();
+        let mut want: Vec<&str> = began.iter().chain(&["pump 0", "fan 0"]).chain(&more).copied().collect();
+        got.sort();
+        want.sort();
+        let good = code.map_or(s != Some(0), |c| s == Some(c)) && got == want && e.matches(stuck).count() == usize::from(!err.is_empty());
+        assert!(good, "`{what} {threads}` ended with {s:?}\n{out}\n{e}");
+    }
+
+    // the short names don't say which library, and the compiler has to say so
+    let both = dir.join("both.c");
+    std::fs::write(&both, "#include \"pump.h\"\n#include \"fan.h\"\nint main(void) { dyno_look(); return 0; }\n").unwrap();
+    let o = build(&both, &dir.join("both"));
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && said.contains("with_two_dyno_libraries_say_which_one"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A Python that can load a library, if there is one.
 fn python() -> Option<String> {
     let all = [std::env::var("PYTHON").unwrap_or_default(), "python3".into(), "python".into()];

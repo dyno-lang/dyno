@@ -1,0 +1,8 @@
+// A second library, for tests/lib/two.c. It sits next to the pump in one program.
+type Speed = 0..=10
+
+motor fn set_fan(speed: Speed) when true off 0
+
+export fn spin(speed: int) -> bool {
+    set_fan(Speed.clamp(speed))
+}
