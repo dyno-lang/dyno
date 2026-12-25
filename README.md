@@ -29,9 +29,21 @@ This is very early. Things will break and change.
 
 ## Try it
 
-You need Rust and a C compiler: `cc` on macOS and Linux, and `gcc` from MinGW-w64
-on Windows. I use it on an Apple Silicon Mac. The tests also run on Linux
-(x86-64 and ARM) and Windows after every push.
+You need a C compiler: `cc` on macOS and Linux, and `gcc` from MinGW-w64 on
+Windows. On an Apple Silicon Mac:
+
+```sh
+curl -L https://github.com/dyno-lang/dyno/releases/latest/download/dyno-macos-arm64.tar.gz | tar xz
+cd dyno-macos-arm64
+./dyno run examples/arm.dy
+```
+
+The files for Linux (x86-64 and ARM) and Windows are on the
+[releases page](https://github.com/dyno-lang/dyno/releases/latest).
+
+There's also `dyno test`, `dyno check` and `dyno build`.
+
+To build it yourself you need Rust:
 
 ```sh
 git clone https://github.com/dyno-lang/dyno && cd dyno
@@ -39,10 +51,11 @@ cargo build --release
 ./target/release/dyno run examples/arm.dy
 ```
 
-There's also `dyno test`, `dyno check` and `dyno build`.
+Or `cargo install --git https://github.com/dyno-lang/dyno`, which puts `dyno` on
+your path.
 
-If you only want the command, `cargo install --git https://github.com/dyno-lang/dyno`
-puts `dyno` on your path.
+I use it on an Apple Silicon Mac. The tests also run on Linux (x86-64 and ARM)
+and Windows after every push.
 
 ## Things it does that others mostly don't
 
