@@ -390,3 +390,214 @@ fn middle(bits: u64) -> String {
     let (whole, part) = text.split_at(text.len() - down);
     if down == 0 { whole.to_string() } else { format!("{whole}.{part}") }
 }
+
+// ---- the network ----
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A peer on this computer for as long as `f` runs: a thread that gets every
+/// TCP caller and every UDP packet of the ports it opened.
+fn with_peer<T>(on_tcp: impl Fn(std::net::TcpStream) + Send + 'static, f: impl FnOnce(u16, u16) -> T) -> T {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let echo = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let (tcp, udp) = (server.local_addr().unwrap().port(), echo.local_addr().unwrap().port());
+    server.set_nonblocking(true).unwrap();
+    echo.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    let over = Arc::new(AtomicBool::new(false));
+    let done = over.clone();
+    let peer = std::thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        while !done.load(Ordering::Relaxed) {
+            if let Ok((s, _)) = server.accept() {
+                s.set_nonblocking(false).unwrap();
+                on_tcp(s);
+            }
+            // a packet comes back with a mark in front, and "quiet" gets no answer
+            if let Ok((n, from)) = echo.recv_from(&mut buf) {
+                if &buf[..n] != b"quiet" {
+                    let _ = echo.send_to(&[b"re:", &buf[..n]].concat(), from);
+                }
+            }
+        }
+    });
+    let r = f(tcp, udp);
+    over.store(true, Ordering::Relaxed);
+    peer.join().unwrap();
+    r
+}
+
+const TALK: &str = "fn main() ! str {
+    let sock = udp_open(0)?
+    sock.send(\"127.0.0.1:UDP\", \"one\")?
+    sock.send(\"127.0.0.1:UDP\", \"quiet\")?
+    sock.send(\"127.0.0.1:UDP\", [0, 255, 10])?
+    for i in 0..3 {
+        if let p = sock.receive(3s) {
+            print(\"{p.from == \"127.0.0.1:UDP\"} {p.data}\")
+        } else {
+            print(\"no packet\")
+        }
+    }
+    let conn = tcp_connect(\"127.0.0.1:TCP\", 3s)?
+    conn.send(\"status\\n\")?
+    var line = \"\"
+    while !line.ends_with(\"\\n\") {
+        let part = conn.receive(4, 3s)?
+        if part.len == 0 {
+            fail \"the answer stopped at {line}\"
+        }
+        line = line + (part.text() else \"?\")
+    }
+    print(line.trim())
+    conn.send([1, 2, 3])?
+    match conn.receive(16, 3s) {
+        ok(b) => print(\"more: {b}\")
+        err(e) => print(e)
+    }
+}
+";
+
+/// It reads a line, answers it, reads three bytes and closes.
+fn answers(mut s: std::net::TcpStream) {
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut line = vec![];
+    let mut b = [0u8; 1];
+    while !line.ends_with(b"\n") && s.read(&mut b).is_ok_and(|n| n == 1) {
+        line.push(b[0]);
+    }
+    let _ = s.write_all(&[b"ready after ", &line[..]].concat());
+    let mut three = [0u8; 3];
+    let _ = s.read_exact(&mut three);
+}
+
+#[test]
+fn a_peer_on_this_computer() {
+    let dir = room("peer");
+    let want = "true [114, 101, 58, 111, 110, 101]\ntrue [114, 101, 58, 0, 255, 10]\nno packet\nready after status\ncan't receive: the other side closed";
+    with_peer(answers, |tcp, udp| {
+        let p = program(&dir, "talk.dy", &TALK.replace("TCP", &tcp.to_string()).replace("UDP", &udp.to_string()).replace("receive(3s)", "receive(1s)"));
+        let (code, out, err) = both(&p, &dir, || {});
+        assert_eq!((code, out.as_str()), (0, want), "{err}");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nobody reads on the other side: `send` doesn't wait, it is an error.
+#[test]
+fn a_peer_that_does_not_read() {
+    let dir = room("deaf");
+    let held = Arc::new(std::sync::Mutex::new(vec![]));
+    let keep = held.clone();
+    with_peer(
+        move |s| keep.lock().unwrap().push(s),
+        |tcp, _| {
+            let text = "fn main() ! str {
+    let conn = tcp_connect(\"127.0.0.1:TCP\", 3s)?
+    let block: [u8] = [7; 65536]
+    let t0 = now()
+    for i in 0..4000 {
+        match conn.send(block) {
+            ok(_) => {}
+            err(e) => {
+                print(e)
+                print(now() - t0 < 20s)
+                return
+            }
+        }
+    }
+    print(\"all of it went out\")
+}
+";
+            let p = program(&dir, "deaf.dy", &text.replace("TCP", &tcp.to_string()));
+            let (code, out, err) = both(&p, &dir, || {});
+            assert_eq!((code, out.as_str()), (0, "can't send: the other side is not reading\ntrue"), "{err}");
+        },
+    );
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nobody listens: an error in the time that was given, built and directly.
+#[test]
+fn nobody_there() {
+    let dir = room("nobody");
+    // a port that was free a moment ago
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let text = "fn main() {
+    let t0 = now()
+    match tcp_connect(\"127.0.0.1:PORT\", 500ms) {
+        ok(_) => print(\"connected\")
+        err(e) => print(e.starts_with(\"can't connect to 127.0.0.1:PORT: \") && (e.ends_with(\"refused\") || e.ends_with(\"no answer in time\")))
+    }
+    print(now() - t0 < 5s)
+    match tcp_connect(\"no-such-host.invalid:80\", 10s) {
+        ok(_) => print(\"connected\")
+        err(e) => print(e)
+    }
+}
+";
+    let p = program(&dir, "nobody.dy", &text.replace("PORT", &port.to_string()));
+    let started = Instant::now();
+    let (code, out, err) = both(&p, &dir, || {});
+    assert_eq!((code, out.as_str()), (0, "true\ntrue\ncan't connect to no-such-host.invalid:80: no such host"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(60));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A recorded run has what came from the network in it. Played again, nothing
+/// is sent and nobody has to be there.
+#[test]
+fn recorded_network() {
+    let dir = room("recnet");
+    let rec = dir.join("run.rec");
+    let (p, out) = with_peer(answers, |tcp, udp| {
+        let p = program(&dir, "talk.dy", &TALK.replace("TCP", &tcp.to_string()).replace("UDP", &udp.to_string()));
+        let exe = build(&dir, &p, "talk");
+        let (code, out, err) = run(Command::new(&exe).env("DYNO_RECORD", &rec).current_dir(&dir));
+        assert_eq!(code, 0, "{err}");
+        (p, out)
+    });
+    assert!(out.ends_with("no packet\nready after status\ncan't receive: the other side closed"), "{out}");
+    let tape = std::fs::read_to_string(&rec).unwrap();
+    for line in ["f udp_open 1 0 = 0 ", "bytes quiet\n", "f tcp_connect 15 0 = 0 0\n", "f send 0 7 = 0 0\nbytes status\\n\n", "bytes can't receive: the other side closed\n"] {
+        assert!(tape.contains(line), "{line}\nis not in\n{tape}");
+    }
+    // the peer is gone now
+    let started = Instant::now();
+    let (code, again, said) = replay(&p, &rec, &dir);
+    assert_eq!((code, again.as_str()), (0, out.as_str()), "{said}");
+    assert!(said.contains("the same run again: ") && said.ends_with("the program came to its end"), "{said}");
+    assert!(started.elapsed() < Duration::from_secs(30));
+
+    let text = std::fs::read_to_string(&p).unwrap();
+    let changed = |name: &str, from: &str, to: &str| {
+        assert!(text.contains(from));
+        program(&dir, name, &text.replace(from, to))
+    };
+    let (code, _, said) = replay(&changed("bytes.dy", "conn.send([1, 2, 3])?", "conn.send([1, 2, 4])?"), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run gave `send` \"\\x01\\x02\\x03\", and this program gives it \"\\x01\\x02\\x04\""), "{said}");
+    let (code, _, said) = replay(&changed("fewer.dy", "let part = conn.receive(4, 3s)?", "let part = conn.receive(8, 3s)?"), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run asked `receive` with \"4\", and this program asks it with \"8\""), "{said}");
+    let (code, _, said) = replay(&changed("order.dy", "    conn.send(\"status\\n\")?\n", ""), &rec, &dir);
+    assert_eq!(code, 1);
+    assert!(said.ends_with("the recorded run called `send`, and this program calls `receive`"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A microcontroller has no network either.
+#[test]
+fn no_network_on_a_chip() {
+    let dir = room("chipnet");
+    let p = program(&dir, "net.dy", "export fn ask(n: int) -> int {\n    let conn = tcp_connect(\"192.168.1.20:502\", 1s) else { return 0 }\n    conn.send([1]) else { return 0 }\n    n\n}\n");
+    let (code, _, said) = run(dyno().arg("mcu").arg(&p).arg("-o").arg(dir.join("out")));
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("error[D089]: `tcp_connect` needs the network of an operating system, and a microcontroller has none") && said.contains("error[D089]: `send` needs the network"), "{said}");
+    assert!(!dir.join("out.c").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
