@@ -792,6 +792,56 @@ first item for which `f` is true, or `none`. `xs.sort_by(fn(a, b) { a.x < b.x })
 sorts the list in place, with `a` before `b` where the function says so, and
 items that are equal keep their order.
 
+## One function for many types
+
+```
+fn first<T>(xs: [T]) -> T? {
+    if xs.len == 0 { return none }
+    xs[0].copy()
+}
+
+fn mid<T>(a: T, b: T) -> T { a + (b - a) * 0.5 }
+
+struct Stack<T> { items: [T] }
+
+fn Stack<T>.push(mut self, own x: T) { self.items.push(x) }
+
+enum Tree<T> { Leaf(T), Node([Tree<T>]) }
+
+fn main() {
+    print(first([3cm, 4cm]))            // `T` is a length here
+    print(first(["a", "b"]))            // and a text here
+    print("{mid(2m, 4m)} {mid(1s, 2s)}")
+    var s: Stack<str> = Stack { items: [] }
+    s.push("a")
+}
+```
+
+`T` stands for a type that the call fills in. Nothing is written at the call:
+the type comes from the values. Where they don't say it, the place the result
+goes to has to: `let x: int? = pick()`.
+
+- The function is checked again for each type it is used with, as if that type
+  were written in the place of `T`. So it can use whatever the type has: `+`,
+  `<`, a field, a method. `fn step_all<T>(mut xs: [T], dt: s) { for mut x in xs
+  { x.step(dt) } }` takes a list of anything that has a `step`. A type that
+  doesn't fit is refused at the call, and the mistake names it: `in step_all
+  with T = Wheel`.
+- So a function that nobody calls is looked at for its spelling only.
+- A unit is a type and so is a point in a frame: `mid` above works for metres,
+  for seconds and for two points in the same frame, and refuses a metre with a
+  second.
+- A value that owns memory, such as a text or a list, has to be copied out of a
+  list. `xs[0].copy()` is right for every type.
+- A struct and an enum take types the same way, `Stack<str>` and `Tree<m>`,
+  and their methods are written `fn Stack<T>.push(...)`. The types follow from
+  the values, and are written out where there are none yet, as for an empty
+  stack.
+- By its name such a function is a value only where the type is written:
+  `let f: fn(int) -> int = id`. Elsewhere wrap the call: `xs.map(fn(x) { id(x) })`.
+- The built program has one copy of the function for each type. One that calls
+  itself with a type that grows each time, such as `grow([x])`, doesn't build.
+
 ## Rules that must always hold
 
 A `machine` is a struct that only its own actions can change. The compiler tries
@@ -1119,6 +1169,8 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 - There is no matrix and no `*` for one: `way.apply(p)`, `a.then(b)`, `way.back()`.
 - `Option` and `Result` are built in. Call your own enum something else, such as
   `Outcome`.
+- `fn first<T>(xs: [T])` has no bounds and no `where`: it is checked for each
+  type it is used with, the way a C++ template is.
 - `xs.len` has no `()`. `print` takes one value: `print("{a} {b}")`.
 - A map is `["a": 1]` with the type `[str: int]`, and `[:]` when it is empty.
   It keeps the order in which its keys came. `m["a"]` panics when the key is
