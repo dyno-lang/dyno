@@ -1,6 +1,9 @@
 # Builds examples/ros2 in a ROS 2 container and runs its tests.
 name: ros2
-on: [push, pull_request]
+on:
+  push:
+    branches: ["**"]
+  pull_request:
 permissions:
   contents: read
 jobs:
