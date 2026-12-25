@@ -162,6 +162,11 @@ bool lid_closed(void) { ... }               // sensor fn lid_closed() -> bool
 bool water_level(double *out) { ... }       // sensor fn water_level() -> cm? fresh 500ms
 ```
 
+A sensor with `fresh` says `true` only for a reading that is new since the last
+call, and `false` when nothing new came. Dyno keeps the last one for as long as
+`fresh` says. A C function that hands out its stored value again and again makes
+a dead sensor look alive, and the motors stay on.
+
 These functions are called often, every few milliseconds while a motor is on, so
 they have to answer at once. When a reading takes long to get, as over a network,
 fetch it on a thread of your own in C, and let the sensor function give each new
