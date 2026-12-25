@@ -329,8 +329,11 @@ void squeeze(double force /* N */);
   the plain type, and use `clamp` or `check`.
 - In C its name starts with the name of the library: `hold` is `gripper_hold`.
   So leave that name out of the function's own.
-- An `export fn` takes and gives numbers. For a point, take `x`, `y` and `z`
-  and make it inside: `Base.point(x, y, z)`.
+- A point or a vector goes in and out as three numbers, as in the table: `export
+  fn on_base(seen: point in Camera) -> point in Base` is `void
+  arm_on_base(const double seen[3], double out[3])`. In Python it takes a tuple or
+  a list of three and gives a tuple. The way from one frame to another doesn't
+  cross here yet: take its numbers and make it inside.
 - Call the library from one thread.
 - Every call looks at the rules of the motors. While a motor is on, which is
   when it has another value than its `off` value, call at least every 50 ms,
