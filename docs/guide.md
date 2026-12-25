@@ -251,6 +251,11 @@ A measurement is a plain number there too, in the units of the table above.
 Something slow, such as a model that takes longer than 50 ms to answer, runs on
 a thread of its own, and the calls to the library stay on one thread.
 
+In a ROS 2 node the same three things hold, and `examples/ros2` shows them: spin
+on one thread (`rclcpp::spin`, no executor with several threads), call
+`dyno_look()` from a timer every 20 ms, and let a sensor function give each
+message of its topic once.
+
 ## On a microcontroller
 
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
@@ -293,7 +298,9 @@ int main(void) {
   `dyno_write`, then `dyno_halt` is called. It must not come back: blink a
   light, or restart the chip.
 - With `dyno_stack`, a function that never stops calling itself ends with a
-  panic. Without it the stack runs full, as in C.
+  panic. Without it the stack runs full, as in C. The program keeps a kilobyte
+  above that address free for turning the motors off. If your motor functions
+  need more stack than that, name a higher address.
 - There is one thread, so a `parallel for` takes its turns one after the other.
 - Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
   is a `double`. A small chip works those out in software, which is slow.
@@ -301,9 +308,9 @@ int main(void) {
   only `memcpy` and its kind and `math.h` from the C library, and no `printf`.
 - The tests need no chip: `dyno test arm.dy` runs on your computer as before.
 
-This part is new. Every test program gives the same result as microcontroller
-code, with a stand-in firmware on a computer, and the examples compile for a
-Cortex-M3. It has not run on a real chip yet.
+This part is new. The test programs give the same results as microcontroller
+code on a Cortex-M3 that QEMU plays, after every push. It has not run on a real
+chip yet.
 
 ## Choices and loops
 
