@@ -246,6 +246,60 @@ A measurement is a plain number there too, in the units of the table above.
 Something slow, such as a model that takes longer than 50 ms to answer, runs on
 a thread of its own, and the calls to the library stay on one thread.
 
+## On a microcontroller
+
+`dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
+system. Build `arm.c` with your firmware, next to the C functions of the motors
+and sensors. `arm_main()` runs `main`, and every `export fn` can be called as
+in a library.
+
+The firmware has four functions for the program, and calls two:
+
+```
+double dyno_now(void);                      // seconds since the chip started
+void dyno_sleep(double seconds);            // wait that long
+void dyno_write(const char *text, int n);   // `print` and messages, to a serial port
+void dyno_halt(void);                       // the program failed, the motors are off
+
+void dyno_tick(void);                       // from a timer interrupt, every millisecond or so
+void dyno_stack(void *lowest);              // once, before the program: where the stack ends
+```
+
+```
+#include "arm.h"
+
+int main(void) {
+    start_timer();                 // its interrupt calls dyno_tick()
+    dyno_stack(&__StackLimit);     // a name from the linker script
+    arm_main();
+    for (;;) {}
+}
+```
+
+- `dyno_tick` does the work of the thread that watches the motors on a
+  computer. With it, a program that is stuck for a tenth of a second while a
+  motor is on gets its motors turned off from inside the interrupt, and then
+  `dyno_halt` is called. So a motor function has to be safe to call there, and
+  one that gets stuck there too keeps the chip, with the other motors off. The
+  watchdog timer of the chip is the way out of that.
+- Without `dyno_tick` the rules are still looked at in every loop, but nothing
+  notices a program that is stuck.
+- After a panic the motors get their `off` values, then the message goes to
+  `dyno_write`, then `dyno_halt` is called. It must not come back: blink a
+  light, or restart the chip.
+- With `dyno_stack`, a function that never stops calling itself ends with a
+  panic. Without it the stack runs full, as in C.
+- There is one thread, so a `parallel for` takes its turns one after the other.
+- Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
+  is a `double`. A small chip works those out in software, which is slow.
+- A list or a text that grows uses `malloc`, and printing a `float` uses
+  `snprintf` and `strtod`, so the C library of the chip has to have them.
+- The tests need no chip: `dyno test arm.dy` runs on your computer as before.
+
+This part is new. Every test program gives the same result as microcontroller
+code, with a stand-in firmware on a computer, and the examples compile for a
+Cortex-M3. It has not run on a real chip yet.
+
 ## Choices and loops
 
 ```
@@ -573,6 +627,7 @@ dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno build file.dy hw.c       build a program to keep
 dyno lib file.dy              build a library for C and C++
 dyno lib file.dy hw.c --python  a shared library and a Python module for it
+dyno mcu file.dy              write C code for a microcontroller
 dyno guide                    print this page
 ```
 
