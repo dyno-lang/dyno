@@ -430,7 +430,8 @@ static void dy_tape_begin(void) {
 #endif
 
 #ifdef DY_MOTORS
-static void dy_motors_off(bool crash); // the generated code has these five
+static void dy_motors_off(bool crash); // the generated code has these six
+static void dy_motors_pause(void);
 static bool dy_motors_busy(void);
 static void dy_motors_check(void);
 static bool dy_motors_on(void);
@@ -456,6 +457,14 @@ static void dy_wait_for_driver(double most) {
 #define DY_FENCE()
 #define DY_PARK()
 static void dy_wait_for_driver(double most) { (void)most; }
+#endif
+// A program that is paused with Ctrl+Z goes on later. Its motors got their
+// `off` values, and a call that was on its way to a driver has to know of it.
+#if !defined(_WIN32) && !defined(DY_BARE)
+static volatile sig_atomic_t dy_pauses;
+#define DY_PAUSES dy_pauses
+#else
+#define DY_PAUSES 0
 #endif
 
 /// Gives every motor that was used its `off` value, however the program ends.
@@ -655,9 +664,44 @@ void dyno_tick(void) {
     for (;;) {}
 }
 #else
-#ifdef DY_LIB
-static struct sigaction dy_before[65]; // what the program around the library did with each signal
+#include <errno.h>
+static struct sigaction dy_before[65]; // what was done with each signal before Dyno took it
+
+// A second Dyno library in the program takes the same signals. Each knows the
+// handlers of the others by what they keep away while they run: two signals
+// that nothing waits for.
+static void dy_handler(struct sigaction *a, void (*f)(int), int flags) {
+    memset(a, 0, sizeof *a);
+    a->sa_handler = f;
+    a->sa_flags = SA_ONSTACK | SA_NODEFER | flags;
+    sigemptyset(&a->sa_mask);
+    sigaddset(&a->sa_mask, SIGURG);
+    sigaddset(&a->sa_mask, SIGWINCH);
+}
+static bool dy_of_dyno(const struct sigaction *a) {
+    if (a->sa_handler == SIG_DFL || a->sa_handler == SIG_IGN) return false;
+    if ((a->sa_flags & (SA_ONSTACK | SA_NODEFER | SA_SIGINFO)) != (SA_ONSTACK | SA_NODEFER)) return false;
+    return sigismember(&a->sa_mask, SIGURG) == 1 && sigismember(&a->sa_mask, SIGWINCH) == 1 && sigismember(&a->sa_mask, SIGINT) == 0
+        && sigismember(&a->sa_mask, SIGTERM) == 0 && sigismember(&a->sa_mask, SIGCHLD) == 0;
+}
+
+// The program did something wrong itself. The other signals come from outside.
+static bool dy_fault(int s) {
+#ifdef SIGEMT
+    if (s == SIGEMT) return true;
 #endif
+#ifdef SIGSTKFLT
+    if (s == SIGSTKFLT) return true;
+#endif
+    return s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE || s == SIGABRT || s == SIGTRAP || s == SIGSYS;
+}
+
+// The motors are off, and the signal goes on to what was there before Dyno.
+static void dy_pass_on(int s) {
+    sigaction(s, &dy_before[s], NULL);
+    raise(s);
+}
+
 static void dy_killed(int s) {
 #ifndef DY_HOST_CLOCK
     if (!pthread_equal(pthread_self(), dy_main)) {
@@ -666,13 +710,9 @@ static void dy_killed(int s) {
         // library, and that thread has to go on: the program may have its own
         // way to end. Once the motors are off, the thread that called the
         // library may be gone, so the signal goes straight on to the program.
-        if (s == SIGINT || s == SIGTERM || s == SIGHUP) {
-            if (dy_finished) {
-                sigaction(s, &dy_before[s], NULL);
-                raise(s);
-            } else {
-                pthread_kill(dy_main, s);
-            }
+        if (s != SIGXCPU && !dy_fault(s)) {
+            if (dy_finished) dy_pass_on(s);
+            else pthread_kill(dy_main, s);
             return;
         }
 #endif
@@ -686,7 +726,7 @@ static void dy_killed(int s) {
     }
 #endif
 #ifdef DY_RECORD
-    dy_rec_stop(s == SIGXCPU ? "stuck" : s == SIGINT || s == SIGTERM || s == SIGHUP ? "outside" : "crash");
+    dy_rec_stop(s == SIGXCPU ? "stuck" : dy_fault(s) ? "crash" : "outside");
 #endif
     dy_shut_down(true);
 #ifdef DY_RECORD
@@ -696,33 +736,91 @@ static void dy_killed(int s) {
 #ifdef DY_LIB
         // A second Dyno library in this process took the signal over from the
         // first. The motors of that one are still on, so it goes on to it.
-        if (dy_before[s].sa_handler != SIG_DFL && dy_before[s].sa_handler != SIG_IGN) {
-            sigaction(s, &dy_before[s], NULL);
-            raise(s);
-        }
+        if (dy_before[s].sa_handler != SIG_DFL && dy_before[s].sa_handler != SIG_IGN) dy_pass_on(s);
 #endif
         _Exit(101);
     }
-#ifdef DY_LIB
-    sigaction(s, &dy_before[s], NULL); // it may have its own way to end
-#else
-    signal(s, SIG_DFL);
-#endif
-    raise(s);
+    dy_pass_on(s);
 }
+
+// Ctrl+Z, or a terminal that stops a program in the background. The motors get
+// their `off` values first. The program stops in here, and goes on when it is
+// continued.
+static void dy_paused(int s) {
+    int err = errno;
+#ifndef DY_HOST_CLOCK
+    if (!pthread_equal(pthread_self(), dy_main)) {
+        pthread_kill(dy_main, s);
+        errno = err;
+        return;
+    }
+#endif
+    dy_pauses++;
+    if (!dy_finished) {
+#ifdef DY_RECORD
+        dy_rec_stop("outside"); // a recording ends where the run was paused
+#endif
+        dy_motors_pause();
+#ifdef DY_RECORD
+        dy_rec_exit();
+        close(dy_rec_fd);
+        dy_rec_fd = -1;
+#endif
+    }
+    struct sigaction mine;
+    sigaction(s, &dy_before[s], &mine);
+    raise(s);
+    sigaction(s, &mine, NULL);
+    errno = err;
+}
+
+// Dyno takes a signal that would end or stop the program with the motors on.
+// The first ones it takes always. The others only as long as nothing else was
+// done with them, as they have more uses than ending a program.
+static void dy_take(int s, void (*f)(int), bool always) {
+    struct sigaction was, a;
+    if (s <= 0 || s >= 65 || sigaction(s, NULL, &was) != 0) return;
+    if (!always && was.sa_handler != SIG_DFL && !dy_of_dyno(&was)) return;
+#ifdef DY_LIB
+    if (was.sa_handler == SIG_IGN) return;
+#else
+    if (always) {
+        memset(&was, 0, sizeof was);
+        was.sa_handler = SIG_DFL;
+    }
+#endif
+    dy_before[s] = was;
+    dy_handler(&a, f, f == dy_paused ? SA_RESTART : 0);
+    sigaction(s, &a, NULL);
+}
+
 static void dy_begin(void) {
     static char stack[65536]; // a program that recursed too deeply has none left
     stack_t st = {.ss_sp = stack, .ss_size = sizeof stack};
     sigaltstack(&st, NULL);
-    struct sigaction a = {.sa_handler = dy_killed, .sa_flags = SA_ONSTACK | SA_NODEFER};
-    int all[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGXCPU};
-    for (int i = 0; i < 9; i++) {
-#ifdef DY_LIB
-        sigaction(all[i], NULL, &dy_before[all[i]]);
-        if (dy_before[all[i]].sa_handler == SIG_IGN) continue;
+    static const int first[] = {SIGINT, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGXCPU};
+    static const int more[] = {
+        SIGQUIT, SIGPIPE, SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM, SIGPROF, SIGXFSZ, SIGTRAP, SIGSYS,
+#ifdef SIGEMT
+        SIGEMT,
 #endif
-        sigaction(all[i], &a, NULL);
-    }
+#ifdef SIGSTKFLT
+        SIGSTKFLT,
+#endif
+#ifdef SIGPWR
+        SIGPWR,
+#endif
+#if defined(__linux__) && defined(SIGIO)
+        SIGIO,
+#endif
+    };
+    static const int stops[] = {SIGTSTP, SIGTTIN, SIGTTOU};
+    for (size_t i = 0; i < sizeof first / sizeof *first; i++) dy_take(first[i], dy_killed, true);
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++) dy_take(more[i], dy_killed, false);
+#if defined(__linux__) && defined(SIGRTMIN)
+    for (int s = SIGRTMIN; s <= SIGRTMAX; s++) dy_take(s, dy_killed, false);
+#endif
+    for (size_t i = 0; i < sizeof stops / sizeof *stops; i++) dy_take(stops[i], dy_paused, false);
     atexit(dy_at_exit);
     dy_watch();
 }

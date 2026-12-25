@@ -409,6 +409,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             let only = if at_crash.contains(&format!("{n}'run")) { " && crash" } else { "" };
             writeln!(code, "if (m_{n}.used && !m_{n}.done && m_{n}.busy <= late{only}) {{\nm_{n}.busy = m_{n}.done = true;\ndy_due = false;\n{}();\n}}", of(n, "off")).unwrap();
         }
+        code.push_str("if (!late) dy_wait_for_driver(0.05);\n}\n}\n");
+        // a pause is no end: every motor gets its `off` value, and the program goes on later
+        code.push_str("static void dy_motors_pause(void) {\nfor (int late = 0; late < 2; late++) {\n");
+        for n in &motors {
+            writeln!(code, "if (m_{n}.used && !m_{n}.done && m_{n}.busy == late) {{\ndy_due = false;\n{}();\n}}", of(n, "off")).unwrap();
+        }
         code.push_str("if (!late) dy_wait_for_driver(0.05);\n}\n}\nstatic bool dy_motors_busy(void) {\nreturn false");
         for n in &motors {
             write!(code, " || m_{n}.busy").unwrap();
@@ -1498,9 +1504,11 @@ impl Gen<'_> {
                 // Ctrl+C in a library can turn the motors off while this call is on
                 // its way to the driver, and the program around it may go on. Then
                 // the driver got this value last, so it gets the `off` value again.
-                let again = format!("if (dy_ended) {{\nDY_PARK();\n{}();\nreturn 0;\n}}\n", at(self, "off"));
+                // The same after a pause with Ctrl+Z, which went by while it was on its way.
+                let off = at(self, "off");
+                let again = format!("if (dy_ended) {{\nDY_PARK();\n{off}();\nreturn 0;\n}}\nif (DY_PAUSES != pauses) {{\n{off}();\nreturn 0;\n}}\n");
                 let world = if self.world { "dy_world();\n" } else { "" };
-                format!("{world}m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
+                format!("{world}m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nint pauses = DY_PAUSES;\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
             }
             Role::Stop => format!("{}m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", if self.world { "dy_world();\n" } else { "" }, args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) if plain.is_empty() => {
