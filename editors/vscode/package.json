@@ -1,0 +1,34 @@
+{
+  "name": "dyno",
+  "displayName": "Dyno",
+  "description": "Colours for the Dyno language, and the compiler's mistakes each time you save",
+  "version": "0.1.0",
+  "publisher": "dyno-lang",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/dyno-lang/dyno" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      { "id": "dyno", "aliases": ["Dyno"], "extensions": [".dy"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "dyno", "scopeName": "source.dyno", "path": "./syntaxes/dyno.tmLanguage.json" }
+    ],
+    "commands": [
+      { "command": "dyno.test", "title": "Dyno: Run the tests of this file" },
+      { "command": "dyno.guide", "title": "Dyno: Show the guide" }
+    ],
+    "configuration": {
+      "title": "Dyno",
+      "properties": {
+        "dyno.path": {
+          "type": "string",
+          "default": "dyno",
+          "description": "Where the dyno program is, if it isn't on your path."
+        }
+      }
+    }
+  }
+}

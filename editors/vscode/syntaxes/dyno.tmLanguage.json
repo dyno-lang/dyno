@@ -1,0 +1,84 @@
+{
+  "name": "Dyno",
+  "scopeName": "source.dyno",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "name": "comment.line.double-slash.dyno", "match": "//.*$" },
+        { "include": "#text" },
+        { "include": "#test" },
+        { "include": "#function" },
+        { "include": "#number" },
+        { "name": "entity.name.function.dyno", "match": "(?<=\\.)[a-z_][A-Za-z0-9_]*(?=\\()" },
+        { "name": "variable.other.property.dyno", "match": "(?<=\\.)[a-z_][A-Za-z0-9_]*\\b" },
+        {
+          "name": "keyword.control.dyno",
+          "match": "\\b(if|else|match|while|for|in|return|break|continue|within|every|together|fail|assert|given|after)\\b"
+        },
+        {
+          "name": "storage.type.dyno",
+          "match": "\\b(let|var|const|struct|enum|type|machine|use|unit|frame|on|never)\\b"
+        },
+        {
+          "name": "storage.modifier.dyno",
+          "match": "\\b(motor|sensor|extern|export|columns|parallel|arena|mut|own|when|off|fresh)\\b"
+        },
+        { "name": "keyword.operator.word.dyno", "match": "\\bto\\b" },
+        { "name": "constant.language.dyno", "match": "\\b(true|false|none)\\b" },
+        {
+          "name": "support.type.dyno",
+          "match": "\\b(int|float|bool|str|point|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b(?!\\s*\\()"
+        },
+        {
+          "name": "support.function.dyno",
+          "match": "\\b(print|panic|now|sleep|abs|min|max|sqrt|exp|ln|floor|ceil|round|sin|cos|tan|asin|acos|atan|atan2|some|ok|err|sent|all_sent|program_ends|program_crashes|int|float|f32)(?=\\()"
+        },
+        { "name": "entity.name.type.dyno", "match": "\\b[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*\\b" },
+        { "name": "variable.other.constant.dyno", "match": "\\b[A-Z][A-Z0-9_]*\\b" },
+        { "name": "entity.name.function.dyno", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\()" },
+        { "name": "keyword.operator.dyno", "match": "->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|&&|\\|\\||[-+*/%<>=!?^]" }
+      ]
+    },
+    "function": {
+      "match": "\\b(fn)\\s+(?:([A-Z][A-Za-z0-9]*)(\\.))?([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.dyno" },
+        "2": { "name": "entity.name.type.dyno" },
+        "4": { "name": "entity.name.function.dyno" }
+      }
+    },
+    "test": {
+      "match": "^\\s*(test)(?=\\s*\")",
+      "captures": { "1": { "name": "storage.type.dyno" } }
+    },
+    "number": {
+      "patterns": [
+        { "name": "constant.numeric.dyno", "match": "\\b0x[0-9a-fA-F_]+\\b|\\b0b[01_]+\\b" },
+        {
+          "match": "\\b([0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:e[+-]?[0-9]+)?)((?:[A-Za-z]+(?:\\^[0-9]+)?)(?:[*/][A-Za-z]+(?:\\^[0-9]+)?)*)?",
+          "captures": {
+            "1": { "name": "constant.numeric.dyno" },
+            "2": { "name": "keyword.other.unit.dyno" }
+          }
+        }
+      ]
+    },
+    "text": {
+      "name": "string.quoted.double.dyno",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.dyno", "match": "\\\\." },
+        {
+          "name": "meta.embedded.dyno",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.dyno" } },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.dyno" } },
+          "patterns": [{ "include": "#code" }]
+        }
+      ]
+    }
+  }
+}
