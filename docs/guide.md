@@ -173,6 +173,13 @@ motor fn set_pump(power: Power)
   milliseconds as long as the motor is on, whatever the program is doing, so the
   motor stops by itself when the lid opens. Allow the values that are always safe, such as 0 or
   moving away, as `power == 0 ||` does here.
+- The answer of a motor can't be dropped. `set_pump(60)` on a line of its own
+  doesn't build: after a no the program would go on as if the pump ran. Use the
+  answer, as in `if !set_pump(60) { ... }` or `assert set_pump(60)`, give it
+  back as the last line of a function, or write `let _ = set_pump(60)` where a
+  no doesn't matter, such as a loop that asks again in its next round. The
+  `off` value needs none of that, `set_pump(0)` is fine by itself, and neither
+  does a motor whose only rule is `when true`.
 - A rule only asks. It can use the new value, sensors, `sent(...)` and
   functions that do no more than that. One that runs a motor, calls an
   `extern fn`, waits or prints doesn't build, also when that is a few calls
@@ -591,7 +598,7 @@ A loop that has to keep its time says `steady`:
 ```
 every 1ms steady {
     let lean = tilt() else { continue }
-    balance(Torque.clamp(lean * gain))
+    if !balance(Torque.clamp(lean * gain)) { break }
 }
 ```
 
