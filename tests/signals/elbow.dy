@@ -1,0 +1,12 @@
+// A library for tests/signals.rs, called from tests/signals/host.c.
+type Speed = -1rad/s..=1rad/s
+
+sensor fn angle() -> rad? fresh 300ms
+
+motor fn turn(v: Speed)
+    when v == 0rad/s || (angle() else 9rad) < 2rad
+    off 0rad/s
+
+export fn go(v: rad/s) -> bool {
+    turn(Speed.clamp(v))
+}

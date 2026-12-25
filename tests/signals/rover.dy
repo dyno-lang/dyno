@@ -1,0 +1,23 @@
+// For tests/signals.rs. The motor is on, and the program goes round until the
+// driver has seen a pause. tests/signals/rover.c is its C side.
+type Speed = -1m/s..=1m/s
+
+sensor fn wall() -> m? fresh 200ms
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || (wall() else 0m) > 50cm
+    off 0m/s
+
+extern fn setup()
+extern fn bus()
+extern fn paused() -> bool
+
+fn main() {
+    setup()
+    print("first: {drive(0.5m/s)}")
+    bus()
+    while !paused() {
+        sleep(5ms)
+    }
+    print("on again: {drive(0.3m/s)}")
+}
