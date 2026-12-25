@@ -48,6 +48,8 @@ pub struct Gen<'a> {
     order: Vec<Ty>,
     helpers: Vec<(&'static str, Ty)>,
     asked: HashSet<(&'static str, Ty)>,
+    /// Set when a helper looks at the stack, as a function that calls itself does.
+    deep_values: bool,
     out: String,
     fnames: Vec<String>,
     vars: Vec<Var>,
@@ -217,6 +219,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         order: vec![],
         helpers: vec![],
         asked: HashSet::new(),
+        deep_values: false,
         out: String::new(),
         fnames: vec![],
         vars: vec![],
@@ -444,7 +447,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     if g.loops > 0 {
         settings.push_str("#define DY_PARALLEL\n");
     }
-    if deep {
+    if deep || g.deep_values {
         settings.push_str("#define DY_RECURSES\n");
     }
     if !motors.is_empty() {
@@ -906,17 +909,45 @@ impl Gen<'_> {
             let (what, t) = self.helpers[i].clone();
             i += 1;
             let n = self.cty(&t);
-            let (sig, body) = match what {
+            let (sig, mut body) = match what {
                 "drop" => (format!("static void drop_{n}({n} *v)"), self.drop_body(&t)),
                 "copy" => (format!("static {n} copy_{n}(const {n} *v)"), self.copy_body(&t, &n)),
                 "eq" => (format!("static bool eq_{n}(const {n} *a, const {n} *b)"), self.eq_body(&t)),
                 "show" => (format!("static void show_{n}(dy_str *b, const {n} *v)"), self.show_body(&t)),
                 _ => self.column_helper(what, &t, &n),
             };
+            // a chain of a million links goes as deep as a function that calls
+            // itself, so these look at the stack too
+            if matches!(what, "drop" | "copy" | "eq" | "show") && self.holds_itself(&t) {
+                self.deep_values = true;
+                body.insert_str(0, &format!("    DY_DEEP({}, \"this value is nested too deeply, the stack is full\");\n", c_text(&format!("a `{t}`"))));
+            }
             writeln!(protos, "{sig};").unwrap();
             writeln!(code, "{sig} {{\n{body}}}\n").unwrap();
         }
         (protos, code)
+    }
+
+    /// Whether a value of this type can have one of the same type inside it.
+    fn holds_itself(&mut self, t: &Ty) -> bool {
+        let (mut seen, mut todo) = (HashSet::new(), self.inside(t));
+        while let Some(x) = todo.pop() {
+            if x == *t {
+                return true;
+            }
+            if seen.insert(x.clone()) {
+                todo.extend(self.inside(&x));
+            }
+        }
+        false
+    }
+
+    fn inside(&mut self, t: &Ty) -> Vec<Ty> {
+        match t {
+            Ty::List(x) | Ty::Array(x, _) => vec![(**x).clone()],
+            Ty::Str | Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Bool | Ty::Qty(_) | Ty::Unit | Ty::Never => vec![],
+            _ => self.paths(t).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.1)).collect(),
+        }
     }
 
     fn column_helper(&mut self, what: &str, t: &Ty, n: &str) -> (String, String) {
