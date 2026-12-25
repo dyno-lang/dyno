@@ -1,0 +1,451 @@
+=== a point, and the vector between two
+frame Base
+fn main() {
+    let a = Base.point(25cm, 0cm, 50cm)
+    let b = Base.point(25cm, 40cm, 20cm)
+    let d = b - a
+    print(d)
+    print(d.length)
+    print(a + d == b)
+    print(b - d == a)
+    print(d + a == b)
+    print(a.z)
+}
+--- out
+Base.vec(0 m, 0.4 m, -0.3 m)
+0.5 m
+true
+true
+true
+0.5 m
+=== vectors keep their units
+frame Base
+fn main() {
+    let v = Base.vec(0.5m/s, 0m/s, -2m/s)
+    print(v * 2s)
+    print(2s * v)
+    print(Base.point(1m, 1m, 1m) + v * 500ms)
+    print(v / 4)
+    print(3 * v)
+    print(-v)
+    print(v / 0.5s)
+    print(v + v - v == v)
+}
+--- out
+Base.vec(1 m, 0 m, -4 m)
+Base.vec(1 m, 0 m, -4 m)
+Base.point(1.25 m, 1 m, 0 m)
+Base.vec(0.125 m/s, 0 m/s, -0.5 m/s)
+Base.vec(1.5 m/s, 0 m/s, -6 m/s)
+Base.vec(-0.5 m/s, -0 m/s, 2 m/s)
+Base.vec(1 m/s^2, 0 m/s^2, -4 m/s^2)
+true
+=== dot and cross
+frame Base
+fn main() {
+    let arm = Base.vec(50cm, 0cm, 0cm)
+    let push = Base.vec(0N, 4N, 0N)
+    print(arm.cross(push))
+    print(arm.dot(push))
+    print(push.dot(Base.vec(0m/s, 2m/s, 1m/s)))
+    let x = Base.vec(1.0, 0.0, 0.0)
+    let y = Base.vec(0.0, 1.0, 0.0)
+    print(x.cross(y))
+    print(y.cross(x))
+    print(x.dot(x))
+}
+--- out
+Base.vec(0 J, 0 J, 2 J)
+0 J
+8 W
+Base.vec(0.0, 0.0, 1.0)
+Base.vec(0.0, 0.0, -1.0)
+1.0
+=== a way that only shifts
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm)
+fn main() {
+    print(CAMERA)
+    print(CAMERA.apply(Camera.point(1m, 2m, 3m)))
+    print(CAMERA.apply(Camera.vec(1m/s, 2m/s, 3m/s)))
+    print(CAMERA.back())
+    print(CAMERA.back().apply(Base.point(0m, 0m, 0m)))
+}
+--- out
+Camera.on(Base, 0.1 m, 0 m, 0.3 m, 0 rad, 0 rad, 0 rad)
+Base.point(1.1 m, 2 m, 3.3 m)
+Base.vec(1 m/s, 2 m/s, 3 m/s)
+Base.on(Camera, -0.1 m, 0 m, -0.3 m, 0 rad, 0 rad, 0 rad)
+Camera.point(-0.1 m, 0 m, -0.3 m)
+=== a turn about each axis
+frame Arm
+frame Body
+fn is(v: float in Body, x: float, y: float, z: float) -> bool {
+    (v - Body.vec(x, y, z)).length < 0.000001
+}
+fn main() {
+    let x = Arm.vec(1.0, 0.0, 0.0)
+    let y = Arm.vec(0.0, 1.0, 0.0)
+    let z = Arm.vec(0.0, 0.0, 1.0)
+    let roll = Arm.on(Body, 0m, 0m, 0m, 90deg, 0deg, 0deg)
+    print("{is(roll.apply(x), 1.0, 0.0, 0.0)} {is(roll.apply(y), 0.0, 0.0, 1.0)} {is(roll.apply(z), 0.0, -1.0, 0.0)}")
+    let pitch = Arm.on(Body, 0m, 0m, 0m, 0deg, 90deg, 0deg)
+    print("{is(pitch.apply(x), 0.0, 0.0, -1.0)} {is(pitch.apply(y), 0.0, 1.0, 0.0)} {is(pitch.apply(z), 1.0, 0.0, 0.0)}")
+    let yaw = Arm.on(Body, 0m, 0m, 0m, 0deg, 0deg, 90deg)
+    print("{is(yaw.apply(x), 0.0, 1.0, 0.0)} {is(yaw.apply(y), -1.0, 0.0, 0.0)} {is(yaw.apply(z), 0.0, 0.0, 1.0)}")
+}
+--- out
+true true true
+true true true
+true true true
+=== roll comes first, then pitch, then yaw
+frame Arm
+frame Body
+fn is(v: float in Body, x: float, y: float, z: float) -> bool {
+    (v - Body.vec(x, y, z)).length < 0.000001
+}
+fn main() {
+    // as in a robot description: about x, then about the y and the z of the frame it sits on
+    let w = Arm.on(Body, 0m, 0m, 0m, 90deg, 0deg, 90deg)
+    print("{is(w.apply(Arm.vec(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0)} {is(w.apply(Arm.vec(0.0, 1.0, 0.0)), 0.0, 0.0, 1.0)} {is(w.apply(Arm.vec(0.0, 0.0, 1.0)), 1.0, 0.0, 0.0)}")
+    let v = Arm.on(Body, 0m, 0m, 0m, 0deg, 90deg, 90deg)
+    print("{is(v.apply(Arm.vec(1.0, 0.0, 0.0)), 0.0, 0.0, -1.0)} {is(v.apply(Arm.vec(0.0, 0.0, 1.0)), 0.0, 1.0, 0.0)}")
+}
+--- out
+true true true
+true true
+=== a camera that looks down
+frame Base
+frame Camera
+// 10 cm in front of the base, 30 cm up, and tilted 30 degrees down
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 30deg, 0deg)
+fn main() {
+    let p = CAMERA.apply(Camera.point(50cm, 0cm, 0cm))
+    // half a metre along the line of sight: forward by cos 30, down by sin 30
+    print((p - Base.point(53.30127cm, 0cm, 5cm)).length < 0.001mm)
+    // a direction is turned, and not shifted
+    let v = CAMERA.apply(Camera.vec(2m/s, 0m/s, 0m/s))
+    print((v - Base.vec(1.7320508m/s, 0m/s, -1m/s)).length < 0.000001m/s)
+    print(abs(v.length - 2m/s) < 0.000001m/s)
+}
+--- out
+true
+true
+true
+=== back and then
+frame Base
+frame Arm
+frame Hand
+fn main() {
+    let arm = Arm.on(Base, 0cm, 10cm, 40cm, 0deg, 0deg, 45deg)
+    let hand = Hand.on(Arm, 30cm, 0cm, 0cm, 20deg, -30deg, 10deg)
+    let p = Hand.point(1cm, 2cm, 3cm)
+    let one = hand.then(arm).apply(p)
+    let two = arm.apply(hand.apply(p))
+    print((one - two).length < 0.001mm)
+    let home = hand.then(arm).back().apply(one)
+    print((home - p).length < 0.001mm)
+    let round = arm.back().then(arm).apply(Base.point(5cm, 6cm, 7cm))
+    print((round - Base.point(5cm, 6cm, 7cm)).length < 0.001mm)
+    // the hand sits 30 cm along the x of the arm, and the arm is turned by 45 degrees
+    let at = hand.then(arm).apply(Hand.point(0cm, 0cm, 0cm))
+    print((at - Base.point(21.2132cm, 31.2132cm, 40cm)).length < 0.001mm)
+}
+--- out
+true
+true
+true
+true
+=== constants
+frame Base
+frame Camera
+const REST = Base.point(0cm, 0cm, 25cm)
+const UP = Base.vec(0.0, 0.0, 1.0)
+const CAMERA = Camera.on(Base, 10cm, 0cm, 75cm)
+const HIGH = (CAMERA.apply(Camera.point(0m, 0m, 0m)) - REST).dot(UP)
+const FAR = (Base.point(30cm, 40cm, 25cm) - REST).length
+fn main() {
+    print(REST)
+    print(HIGH)
+    print(FAR)
+    print(REST + UP * 5cm)
+}
+--- out
+Base.point(0 m, 0 m, 0.25 m)
+0.5 m
+0.5 m
+Base.point(0 m, 0 m, 0.3 m)
+=== in structs, lists and values that may be missing
+frame Camera
+struct Seen { at: point in Camera, speed: m/s in Camera }
+fn later(s: Seen, t: s) -> point in Camera { s.at + s.speed * t }
+fn first(all: [point in Camera]) -> point in Camera? {
+    if all.len == 0 { return none }
+    all[0]
+}
+fn main() {
+    var s = Seen { at: Camera.point(1m, 0m, 0m), speed: Camera.vec(0m/s, 1m/s, 0m/s) }
+    s.at = later(s, 500ms)
+    s.speed.y = 3m/s
+    print(s)
+    var all: [point in Camera] = []
+    print(first(all) else Camera.point(0m, 0m, 0m))
+    all.push(s.at)
+    all.push(later(s, 1s))
+    print(all)
+    if let p = first(all) { print(p.y) }
+}
+--- out
+Seen { at: Camera.point(1 m, 0.5 m, 0 m), speed: Camera.vec(0 m/s, 3 m/s, 0 m/s) }
+Camera.point(0 m, 0 m, 0 m)
+[Camera.point(1 m, 0.5 m, 0 m), Camera.point(1 m, 3.5 m, 0 m)]
+0.5 m
+=== a function for any unit
+frame Base
+fn twice<U>(v: U in Base) -> U in Base { v + v }
+fn main() {
+    print(twice(Base.vec(1m, 2m, 3m)))
+    print(twice(Base.vec(1N, 0N, 0N)).length)
+}
+--- out
+Base.vec(2 m, 4 m, 6 m)
+2 N
+=== a sensor gives a point
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 0cm, 0cm, 50cm)
+sensor fn hw_seen() -> point in Camera? fresh 100ms
+sensor fn hw_down() -> m/s^2 in Camera
+extern fn hw_sum(v: m in Base) -> m
+extern fn hw_middle(a: point in Base, b: point in Base) -> point in Base
+extern fn hw_scaled(v: m/s in Base, by: float) -> m/s in Base?
+fn main() {
+    let seen = hw_seen() else { return }
+    print(seen)
+    let there = CAMERA.apply(seen)
+    print(there)
+    print(hw_down())
+    print(hw_sum(there - Base.point(0m, 0m, 0m)))
+    print(hw_middle(there, Base.point(1.5m, 2m, 0.25m)))
+    print(hw_scaled(Base.vec(1m/s, 2m/s, 3m/s), 2.0) else Base.vec(0m/s, 0m/s, 0m/s))
+    if let v = hw_scaled(Base.vec(1m/s, 2m/s, 3m/s), -1.0) { print(v) } else { print("nothing") }
+}
+--- out
+Camera.point(0.5 m, 0 m, 0.25 m)
+Base.point(0.5 m, 0 m, 0.75 m)
+Camera.vec(0 m/s^2, 0 m/s^2, -9.81 m/s^2)
+1.25 m
+Base.point(1 m, 1 m, 0.5 m)
+Base.vec(2 m/s, 4 m/s, 6 m/s)
+nothing
+=== a rule with a point in it
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 0cm, 0cm, 50cm, 0deg, 90deg, 0deg)
+type Speed = -10cm/s..=10cm/s
+sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn height() -> m? fresh 50ms
+// how far the hand is above what the camera sees, straight below it
+fn room() -> m? {
+    let it = CAMERA.apply(seen() else { return none })
+    some((height() else { return none }) - it.z)
+}
+motor fn lower(v: Speed) when v <= 0cm/s || (room() else 0cm) > 2cm off 0cm/s
+test "stops above it" {
+    given seen() = Camera.point(40cm, 0cm, 0cm)
+    given height() = 30cm
+    assert lower(5cm/s)
+    given height() = 13cm
+    sleep(10ms)
+    assert sent(lower) == 5cm/s
+    given height() = 11cm
+    sleep(10ms)
+    assert sent(lower) == 0cm/s
+    assert !lower(5cm/s)
+    assert lower(-5cm/s)
+}
+test "stops when it sees nothing" {
+    given seen() = Camera.point(40cm, 0cm, 0cm)
+    given height() = 30cm
+    assert lower(5cm/s)
+    given seen() = none
+    sleep(150ms)
+    assert sent(lower) == 5cm/s
+    sleep(100ms)
+    assert sent(lower) == 0cm/s
+}
+--- tests
+=== two frames don't mix
+frame Base
+frame Camera
+fn main() { print(Base.point(1m, 0m, 0m) - Camera.point(1m, 0m, 0m)) }
+--- error D063 left is in `Base`, right is in `Camera`
+=== a way from the wrong frame
+frame Base
+frame Camera
+const CAMERA = Camera.on(Base, 0m, 0m, 1m)
+fn main() { print(CAMERA.apply(Base.point(1m, 0m, 0m))) }
+--- error D063 The way back is `.back()`
+=== two ways that don't meet
+frame Base
+frame Camera
+frame Hand
+fn main() {
+    let a = Camera.on(Base, 0m, 0m, 1m)
+    let b = Hand.on(Camera, 0m, 0m, 1m)
+    print(a.then(b))
+}
+--- error D063 this way ends in `Base`, and the next one starts in `Hand`
+=== dot across frames
+frame Base
+frame Camera
+fn main() { print(Base.vec(1m, 0m, 0m).dot(Camera.vec(1m, 0m, 0m))) }
+--- error D063 the same frame
+=== the wrong frame for a function
+frame Base
+frame Camera
+fn reach(p: point in Base) {}
+fn main() { reach(Camera.point(1m, 0m, 0m)) }
+--- error D010 with a `Camera to Base`
+=== two points can't be added
+frame Base
+fn main() { print(Base.point(1m, 0m, 0m) + Base.point(1m, 0m, 0m)) }
+--- error D063 `b - a`
+=== a point moves by a length
+frame Base
+fn main() { print(Base.point(1m, 0m, 0m) + Base.vec(1m/s, 0m/s, 0m/s)) }
+--- error D011 a speed times a time is a length
+=== vectors in different units
+frame Base
+fn main() { print(Base.vec(1m, 0m, 0m) + Base.vec(1m/s, 0m/s, 0m/s)) }
+--- error D011 left is in `m`, right is in `m/s`
+=== a point needs lengths
+frame Base
+fn main() { print(Base.point(1, 0, 0)) }
+--- error D011 Write one, for example `1m`
+=== one unit for a vector
+frame Base
+fn main() { print(Base.vec(1m, 0s, 0m)) }
+--- error D011 expected `m`, found `s`
+=== a vector of whole numbers
+frame Base
+fn main() { print(Base.vec(1, 0, 0)) }
+--- error D062 measurements or `float`s
+=== a vector times a vector
+frame Base
+fn main() {
+    let v = Base.vec(1m, 0m, 0m)
+    print(v * v)
+}
+--- error D063 `a.dot(b)` or `a.cross(b)`
+=== a point can't be scaled
+frame Base
+fn main() { print(Base.point(1m, 0m, 0m) * 2) }
+--- error D063 only a vector can
+=== a point has no direction
+frame Base
+fn main() { print(-Base.point(1m, 0m, 0m)) }
+--- error D063 only a vector has a direction
+=== vectors have no order
+frame Base
+fn main() { print(Base.vec(1m, 0m, 0m) < Base.vec(2m, 0m, 0m)) }
+--- error D010 `a.length < b.length`
+=== length has no brackets
+frame Base
+fn main() { print(Base.vec(1m, 0m, 0m).length()) }
+--- error D017 `v.length`
+=== a point has no length
+frame Base
+fn main() { print(Base.point(1m, 0m, 0m).length) }
+--- error D017 `(a - b).length`
+=== the way back is called back
+frame Base
+frame Camera
+fn main() { print(Camera.on(Base, 0m, 0m, 1m).inverse()) }
+--- error D017 `.back()`
+=== a way keeps its numbers
+frame Base
+frame Camera
+fn main() { print(Camera.on(Base, 0m, 0m, 1m).xx) }
+--- error D017 `apply`, `then` and `back`
+=== a way takes what is there
+frame Base
+frame Camera
+sensor fn seen() -> point in Camera? fresh 100ms
+fn main() { print(Camera.on(Base, 0m, 0m, 1m).apply(seen())) }
+--- error D010 take the value out first
+=== a frame on itself
+frame Base
+fn main() { print(Base.on(Base, 0m, 0m, 0m)) }
+--- error D062 can't sit on itself
+=== a turn needs three angles
+frame Base
+frame Camera
+fn main() { print(Camera.on(Base, 0m, 0m, 0m, 90deg)) }
+--- error D018 roll, pitch and yaw
+=== angles have a unit
+frame Base
+frame Camera
+fn main() { print(Camera.on(Base, 0m, 0m, 0m, 0, 0, 1.57)) }
+--- error D011 expected `rad`
+=== a frame is not a type
+frame Base
+fn reach(p: Base) {}
+fn main() {}
+--- error D062 `point in Base`
+=== a frame is not a value
+frame Base
+fn main() { let b = Base }
+--- error D062 `Base.point(x, y, z)`
+=== a frame that was never declared
+frame Base
+fn reach(p: point in World) {}
+fn main() {}
+--- error D062 `frame World`
+=== a struct is not a frame
+struct Base { x: m }
+fn reach(p: point in Base) {}
+fn main() {}
+--- error D062 `Base` is not a frame
+=== a point without its frame
+fn reach(p: point) {}
+fn main() {}
+--- error D062 `point in Base`
+=== a frame with the name of a struct
+frame Base
+struct Base { x: m }
+fn main() {}
+--- error D005 `Base` is declared twice
+=== a frame with the name of a unit
+frame A
+fn main() {}
+--- error D004 `A` is already a unit
+=== a frame starts with a capital letter
+frame base
+fn main() {}
+--- error D004 `Base`
+=== what a frame has
+frame Base
+fn main() { print(Base.vector(1m, 0m, 0m)) }
+--- error D017 `Base.vec(x, y, z)`
+=== a motor takes one number
+frame Base
+motor fn drive(v: m/s in Base) when true off 0m/s
+fn main() {}
+--- error D055 its own motor
+=== a sensor is asked with numbers
+frame Base
+sensor fn free(at: point in Base) -> bool
+fn main() {}
+--- error D054 a sensor can't be asked with a `point in Base`
+=== a way stays in the program
+frame Base
+frame Camera
+extern fn mount() -> Camera to Base
+fn main() {}
+--- error D054 can't come back from C
+=== an export takes numbers
+frame Base
+export fn reach(p: point in Base) -> bool { p.z > 0m }
+--- error D054 `Base.point(x, y, z)`
