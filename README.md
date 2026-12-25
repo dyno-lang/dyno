@@ -269,29 +269,31 @@ On an M4 Pro, one core, compared with C and Rust programs doing the same work:
 
 | | C | C, tuned by hand | Rust | Dyno |
 |---|---|---|---|---|
-| fannkuch | 123 ms | | 114 ms | 122 ms |
-| matrix | 93 ms | | 93 ms | 94 ms |
-| nbody | 91 ms | | 164 ms | 92 ms |
-| particles | 146 ms | 28 ms | 147 ms | 31 ms |
-| sieve | 99 ms | | 99 ms | 99 ms |
-| spectral | 184 ms | | 149 ms | 187 ms |
-| trees | 194 ms | 30 ms | 219 ms | 32 ms |
-| words | 279 ms | | 329 ms | 279 ms |
+| fannkuch | 122 ms | | 115 ms | 123 ms |
+| matrix | 93 ms | | 95 ms | 95 ms |
+| nbody | 90 ms | | 163 ms | 164 ms |
+| particles | 150 ms | 29 ms | 150 ms | 32 ms |
+| sieve | 101 ms | | 100 ms | 101 ms |
+| spectral | 184 ms | | 145 ms | 151 ms |
+| trees | 205 ms | 32 ms | 232 ms | 38 ms |
+| words | 276 ms | | 332 ms | 276 ms |
 
 `particles` uses `columns` and `trees` uses `arena`. You can get the same speed
-in C or Rust, it just takes more than one word. Rust is faster in `spectral` and
-`fannkuch`. The programs are in [bench](bench), run them with `bench/run.py`.
+in C or Rust, it just takes more than one word. Rust is a little faster in
+`spectral` and `fannkuch`. The programs are in [bench](bench), run them with
+`bench/run.py`.
+
+C is well ahead in `nbody`. Dyno has the C compiler round every `*` and `+` by
+itself, as Rust does, so that a program gives the same numbers on every
+machine. The C program is built without that rule, and where the processor can
+do `a * b + c` in one step it uses it. `--native` drops the rule, and `nbody`
+then takes 90 ms.
 
 That is with clang. With GCC on Linux, on the ARM and x86 machines GitHub
 lends, Dyno is level with C or ahead of it except in these: the hand-tuned C is
 about four times faster in `trees`. On x86 C is ahead in `spectral` by a half
 and in `matrix` by a fifth. On ARM it is ahead in `nbody` by a quarter and in
-`matrix` by a seventh.
-
-Those two on ARM have one cause. Dyno has the C compiler round every `*` and
-`+` by itself, so that a program gives the same numbers on every machine, and
-the C programs here are built without that rule. Where the processor can do
-`a * b + c` in one step, they use it.
+`matrix` by a seventh, both from the same rule.
 
 ## A bit more code
 
