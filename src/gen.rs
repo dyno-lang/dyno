@@ -340,7 +340,8 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             continue;
         }
         writeln!(protos, "{sig};").unwrap();
-        if g.ck.reach(i).contains(&i) {
+        // a list helper only gets back to itself through a function of the program, which looks
+        if g.ck.reach(i).contains(&i) && !f.name.ends_with("'list") {
             // One that never stops calling itself ends with a message, not with a crash.
             // It looks at the stack before the first statement that can lead back to
             // it, so a call that returns before that costs nothing.
@@ -366,8 +367,6 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             }
             let title = g.ck_title(&insts, i);
             let (k, at) = first.unwrap_or((0, c_text(&title)));
-            // a list helper has no line of the program to point at
-            let at = if f.name.ends_with("'list") { c_text(&title) } else { at };
             g.deep = Some((&f.body, k, format!("DY_DEEP({at}, {});", c_text(&format!("`{title}` called itself too deeply, the stack is full")))));
             deep = true;
             if g.motors {
