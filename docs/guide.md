@@ -1034,6 +1034,10 @@ A file is read and written whole. There is nothing to open and nothing to close:
   `the read failed` or `the write failed`.
 - `write_file` writes into the file itself. A program that is stopped in the
   middle leaves the part it got to.
+- A read or a write is one step, and nothing looks at the motors in it. One
+  that takes a tenth of a second while a motor is on stops the program as
+  stuck, as any long step does: a file of a gigabyte did that here. Read large
+  files before a motor starts, and keep what is written in a loop short.
 - These six wait for the disk, so a `steady` round refuses them, and so do a
   motor's rule and a `parallel for`: read before the loop, write after it. The
   helpers of a text can stand in all three. Only a `steady` round refuses those
