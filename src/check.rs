@@ -904,7 +904,7 @@ impl Checker {
             });
         }
         for (name, span) in found {
-            self.errors.push(*diag_hint("D081", span, format!("`{name}` can say no, and the answer is ignored"), format!("when its rule doesn't hold the motor gets its `off` value and the call gives `false`. Use the answer, as in `if !{name}(...) {{ ... }}`, or write `let _ = {name}(...)` where a no doesn't matter")));
+            self.errors.push(*diag_hint("D081", span, format!("`{name}` can say no, and the answer is ignored"), format!("use the answer, as in `if !{name}(...) {{ ... }}`, or write `let _ = {name}(...)` where a no doesn't matter")));
         }
     }
 
