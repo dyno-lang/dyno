@@ -24,6 +24,7 @@ struct Family {
 
 const STS: Family = Family { name: "sts", middle: 2048.0, per_rad: 4096.0 / TAU, other_mode: "1" };
 const DXL: Family = Family { name: "dxl", middle: 2048.0, per_rad: 4096.0 / TAU, other_mode: "4" };
+const LX: Family = Family { name: "lx", middle: 500.0, per_rad: 1000.0 / (TAU * 240.0 / 360.0), other_mode: "1" };
 
 /// What the README promises, in seconds and radians.
 const OLD: f64 = 0.050;
@@ -575,3 +576,4 @@ macro_rules! family {
 
 family!(sts, STS);
 family!(dxl, DXL);
+family!(lx, LX);
