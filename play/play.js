@@ -202,7 +202,11 @@
         for (const b of picks.querySelectorAll('button')) b.classList.toggle('on', b.dataset.file === e.file);
         changed();
         mark(e.press);
-        if (run) press(e.press);
+        if (!run) return;
+        press(e.press);
+        // on a small screen the editor is under the list, out of sight
+        const editor = code.closest('figure') || code;
+        if (editor.getBoundingClientRect().top > innerHeight / 2) editor.scrollIntoView();
     }
 
     for (const e of dynoExamples) {
