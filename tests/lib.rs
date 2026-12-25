@@ -97,7 +97,8 @@ fn library() {
 }
 
 /// The program around the library calls it from a second thread and gets Ctrl+C on
-/// its first. It has to go on from there, with the motor off.
+/// its first. It has to go on from there, with the motor off. The same when the
+/// thread of the library is gone by then.
 #[test]
 fn interrupted_on_another_thread() {
     if windows() {
@@ -113,22 +114,28 @@ fn interrupted_on_another_thread() {
     c.arg("-I").arg(&dir).arg(here.join("threads.c")).arg("-L").arg(&dir).args(["-lpump", "-lm", "-pthread", "-o"]).arg(&exe);
     let o = c.output().unwrap();
     assert!(o.status.success(), "the host doesn't build:\n{}", String::from_utf8_lossy(&o.stderr));
-    let mut p = Command::new(&exe).stdout(std::process::Stdio::piped()).spawn().unwrap();
-    let began = std::time::Instant::now();
-    let ended = loop {
-        if let Some(s) = p.try_wait().unwrap() {
-            break s.code();
-        }
-        if began.elapsed().as_secs() > 20 {
-            let _ = p.kill();
-            panic!("the program never ended after Ctrl+C");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    let mut out = String::new();
-    std::io::Read::read_to_string(&mut p.stdout.take().unwrap(), &mut out).unwrap();
-    let want = "pump 100\nasked for 250: 1\npump 0\nasked after Ctrl+C: 0\nthe program ends in its own way\nasked again: 1\n";
-    assert!(ended == Some(0) && out == want, "ended with {ended:?}\n{out}");
+    // the motor goes off at Ctrl+C in the first run, and at `dyno_stop` in the second
+    let runs = [
+        ("", "pump 100\nasked for 250: 1\npump 0\nasked at the end: 0\nthe program heard it: 1, and ends in its own way\n"),
+        ("after", "pump 100\nasked for 250: 1\npump 40\nasked at the end: 1\npump 0\nthe program heard it: 1, and ends in its own way\n"),
+    ];
+    for (when, want) in runs {
+        let mut p = Command::new(&exe).arg(when).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let began = std::time::Instant::now();
+        let ended = loop {
+            if let Some(s) = p.try_wait().unwrap() {
+                break s.code();
+            }
+            if began.elapsed().as_secs() > 20 {
+                let _ = p.kill();
+                panic!("`{when}`: the program never ended after Ctrl+C");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let mut out = String::new();
+        std::io::Read::read_to_string(&mut p.stdout.take().unwrap(), &mut out).unwrap();
+        assert!(ended == Some(0) && out == want, "`{when}` ended with {ended:?}\n{out}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

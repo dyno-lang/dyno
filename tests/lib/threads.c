@@ -1,13 +1,16 @@
 // The library is called from a thread that is not the first one, as in a
 // program that keeps its first thread for something else. Ctrl+C comes to the
-// first thread, and the program has its own way to end.
+// first thread, and the program has its own way to end. With `after` as the
+// argument it comes when the thread of the library is gone already.
 #include "pump.h"
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 static volatile sig_atomic_t asked, called;
+static bool after;
 static void on_int(int s) { (void)s; asked = 1; }
 
 bool lid_closed(void) { return true; }
@@ -23,27 +26,25 @@ static void wait_ms(int ms) {
 static void *calls(void *a) {
     printf("asked for 250: %d\n", (int)pump_run(250));
     called = 1;
-    while (!asked) {
+    while (!asked && !after) {
         wait_ms(10);
         dyno_look();
     }
-    printf("asked after Ctrl+C: %d\n", (int)pump_run(40));
+    printf("asked at the end: %d\n", (int)pump_run(40));
     dyno_stop();
     return a;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     pthread_t t;
     setvbuf(stdout, NULL, _IONBF, 0);
+    after = argc > 1 && !strcmp(argv[1], "after");
     signal(SIGINT, on_int);
     pthread_create(&t, NULL, calls, NULL);
+    if (after) pthread_join(t, NULL);
     while (!called) wait_ms(1);
     raise(SIGINT); // to this thread, not to the one that calls the library
-    pthread_join(t, NULL);
-    printf("the program ends in its own way\n");
-    // and a second one, now that the thread of the library is gone
-    asked = 0;
-    raise(SIGINT);
-    printf("asked again: %d\n", (int)asked);
+    if (!after) pthread_join(t, NULL);
+    printf("the program heard it: %d, and ends in its own way\n", (int)asked);
     return 0;
 }
