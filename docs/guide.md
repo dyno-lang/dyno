@@ -665,7 +665,8 @@ fn main() {
 
 A `match` has to handle every case, `_ => ...` takes the rest. Lists also have
 `pop`, `clear`, `swap`, `reserve` and `copy`. `[int; 5]` has a fixed length and
-`[0; n]` repeats a value.
+`[0; n]` repeats a value. `map`, `filter` and the other helpers that take a
+function are under Functions.
 
 An array with a fixed length stands in the function that has it, so it can take
 1 MB. More than that is for a list. A value can hold lists of its own type, as a
@@ -724,6 +725,62 @@ a plain number. `asin`, `acos` and `atan` take a plain number and give an angle.
 These words can't be names: `fn let var const struct enum type machine test if
 else match while for in return break continue true false mut own within every to
 assert use unit fail`.
+
+A function can be a value. Its type is written `fn(int, m) -> bool`, and
+`fn(int)` when nothing comes back.
+
+```
+fn double(x: int) -> int { x * 2 }
+
+fn adder(n: int) -> fn(int) -> int {
+    fn(x) { x + n }
+}
+
+fn main() {
+    let f = double
+    let add5 = adder(5)
+    let half = fn(x: float) -> float { x / 2.0 }
+    print("{f(3)} {add5(1)} {half(3.0)}")
+
+    var xs = [3, 1, 2]
+    xs.sort_by(fn(a, b) { a < b })
+    print(xs.map(fn(x) { x * 10 }).filter(fn(x) { x > 10 }))
+}
+```
+
+`fn(x) { x + n }` is a function without a name. Its types come from where it is
+used: a parameter, a field, a variable or a result whose type is written. Where
+nothing says them, write them: `fn(x: float) -> float { ... }`.
+
+It can use what is around it. It takes its own copy when it is made and keeps
+it, so a later change outside doesn't reach it. It can't change that copy
+either: give the new value back as the result. A function value borrows its
+arguments, so a function with a `mut` or `own` parameter can't be one.
+
+A motor, a sensor, an `extern fn`, an `export fn` and a method are not values by
+their name. Wrap the call, which keeps it where every check can see it:
+`fn(p) { set_pump(p) }`.
+
+Function values can be passed, returned, and kept in variables, struct fields,
+lists and enum values. A field that holds one is called like a method,
+`task.done(3)`, when the struct has no method of that name. `.copy()` copies
+what the function holds. They can't be compared with `==`, can't go to C or come
+from it, and a machine can't hold or use one. Printing one prints its type.
+
+A call through a value may reach every function of that type that is used as a
+value somewhere in the program, so the checks take all of them. A motor's rule,
+a `steady` round, a `parallel for` and a time limit refuse the call when one of
+those functions does what is not allowed there, and the error names the
+function and where it became a value. Making one that holds something asks for
+memory, so make it before a `steady` loop and call it inside. One made in an
+`arena` can't leave the block.
+
+Lists have helpers that take a function. `xs.map(f)` gives a new list of what
+`f` gives for each item, and `xs.filter(f)` a new list of the items for which
+`f` is true. `xs.any(f)` and `xs.all(f)` give a `bool`. `xs.find(f)` gives the
+first item for which `f` is true, or `none`. `xs.sort_by(fn(a, b) { a.x < b.x })`
+sorts the list in place, with `a` before `b` where the function says so, and
+items that are equal keep their order.
 
 ## Rules that must always hold
 
@@ -1058,6 +1115,8 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 - A plain number has no unit: `let d: m = 2.5` is refused, write `2.5m`.
 - `if` and `while` need no brackets around the test, and always need `{ }`.
 - A function gives back its last line. `return` is for leaving early.
+- An anonymous function is `fn(x) { x + n }`, not `|x|` or `=>`. It holds its
+  own copy of `n` and can't change anything outside.
 
 ## Commands
 
