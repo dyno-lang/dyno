@@ -9,8 +9,8 @@ in `src` puts three topics around it:
 - `cmd` (std_msgs/Float64, m/s), in: the speed somebody wants
 - `motor` (std_msgs/Float64, m/s), out: what the motor gets
 
-I haven't run this in ROS 2 yet. What ran so far is `dyno test base.dy`, and
-the library under a plain C++ program that calls it the way the node does.
+The tests below run in the `ros:jazzy` container on GitHub after every push.
+I haven't tried it on a robot, or with another ROS 2 release.
 
 ## What is where
 
