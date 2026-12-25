@@ -343,3 +343,26 @@ fn main() {
 enum Result { A, B }
 fn main() {}
 --- error D005 `Result` is built in
+=== an array too big for a function
+fn total(a: [float; 2000000]) -> float { a[1999999] }
+fn main() {}
+--- error D003 this array takes 16 MB, and an array can take 1 MB
+=== an array too big, inside a struct
+struct Grid { cells: [float; 300000] }
+fn main() {}
+--- error D003 a list has its room elsewhere: `[float]`, made with `[value; 300000]`
+=== an array of arrays too big
+struct Cell { at: [float; 3], seen: bool }
+fn main() {
+    let cells: [[Cell; 200]; 300] = [[Cell { at: [0.0; 3], seen: false }; 200]; 300]
+}
+--- error D003 this array takes 2 MB
+=== an array that fits, and a list that is larger
+struct Grid { cells: [float; 100000], rows: [[u8; 64]; 1000] }
+fn main() {
+    let g = Grid { cells: [0.5; 100000], rows: [[1; 64]; 1000] }
+    let big = [1.0; 2000000]
+    print(g.cells[5] + float(g.rows[3][2]) + big[1999999])
+}
+--- out
+2.5
