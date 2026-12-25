@@ -1403,3 +1403,269 @@ fn udp_open(port: int) -> int { port + 1 }
 fn main() { print(udp_open(1)) }
 --- out
 2
+=== serial: a made-up servo answers
+struct Bus { port: Serial, asked: int }
+fn ask(mut bus: Bus, id: int) -> int ! str {
+    bus.port.clear()
+    bus.port.send([255, 255, u8(id), 2, 1])?
+    bus.asked += 1
+    let got = bus.port.receive(8, 20ms)?
+    if got.len < 6 {
+        fail "servo {id} is quiet"
+    }
+    int(got[5])
+}
+fn main() ! str {
+    var bus = Bus { port: serial_open("/dev/ttyUSB0", 1000000)?, asked: 0 }
+    print(ask(mut bus, 1)?)
+}
+test "it answers" {
+    given serial("/dev/ttyUSB0") = fn(sent: [u8]) -> [u8] { [255, 255, sent[2], 2, 0, 40] }
+    var bus = Bus { port: serial_open("/dev/ttyUSB0", 1000000) else panic("no port"), asked: 0 }
+    assert (ask(mut bus, 1) else 0) == 40
+    assert sent_to("/dev/ttyUSB0") == [255, 255, 1, 2, 1]
+    assert bus.asked == 1 && now() < 1ms
+    print("{bus.port}")
+}
+test "it is quiet" {
+    given serial("/dev/ttyUSB0") = fn(sent) { [] }
+    var bus = Bus { port: serial_open("/dev/ttyUSB0", 115200) else panic("no port"), asked: 0 }
+    let t0 = now()
+    match ask(mut bus, 7) {
+        ok(v) => panic("{v}")
+        err(e) => print(e)
+    }
+    assert now() - t0 >= 20ms && now() - t0 < 21ms
+}
+test "what waits is dropped" {
+    given serial("/dev/ttyACM0") = fn(sent) { sent.copy() }
+    let port = serial_open("/dev/ttyACM0", 9600) else panic("no port")
+    port.send("old, ") else panic("no")
+    port.send("older") else panic("no")
+    let a = port.receive(3, 1s) else panic("no")
+    port.clear()
+    port.send("new") else panic("no")
+    let b = port.receive(64, 1s) else panic("no")
+    let c = port.receive(0, 1s) else panic("no")
+    assert a.text() == some("old") && b.text() == some("new") && c.len == 0
+    port.close()
+    let again = serial_open("/dev/ttyACM0", 9600) else panic("no port")
+    let d = again.receive(64, 1s) else panic("no")
+    assert d.len == 0 && now() >= 1s
+    assert sent_to("/dev/ttyACM0").text() == some("old, oldernew")
+}
+test "a speed that was worked out" {
+    given serial("/dev/ttyUSB0") = fn(sent) { [] }
+    let speed = 9600 + 1
+    match serial_open("/dev/ttyUSB0", speed) {
+        ok(_) => panic("a speed")
+        err(e) => print(e)
+    }
+}
+--- tests
+Serial
+ok    it answers
+servo 7 is quiet
+ok    it is quiet
+ok    what waits is dropped
+can't open /dev/ttyUSB0: no such speed
+ok    a speed that was worked out
+
+4 passed, 0 failed
+=== serial: a port without a stand-in fails the test
+test "the port" {
+    let port = serial_open("/dev/ttyUSB1", 115200) else panic("an error")
+}
+--- fails this test gave `/dev/ttyUSB1` no stand-in. Write `given serial("/dev/ttyUSB1") = fn(sent: [u8]) -> [u8] { ... }` first
+=== serial: the rules of a motor hold while a test waits for a port
+type Power = 0..=100
+sensor fn lid_closed() -> bool
+motor fn set_pump(p: Power) when lid_closed() off 0
+test "the lid opens during the wait" {
+    given lid_closed() = true
+    given lid_closed() = false after 20ms
+    given serial("/dev/ttyUSB0") = fn(sent) { [] }
+    let port = serial_open("/dev/ttyUSB0", 115200) else panic("no port")
+    assert set_pump(60)
+    let got = port.receive(8, 1s) else panic("an error")
+    assert got.len == 0 && all_sent(set_pump) == [60, 0] && now() >= 1s
+}
+test "within" {
+    given serial("/dev/ttyUSB0") = fn(sent) { [] }
+    let port = serial_open("/dev/ttyUSB0", 115200) else panic("no port")
+    var late = false
+    within 100ms {
+        let got = port.receive(8, 5s) else panic("an error")
+        panic("the receive came back")
+    } else {
+        late = true
+    }
+    assert late && now() >= 100ms && now() < 101ms
+}
+--- tests
+ok    the lid opens during the wait
+ok    within
+
+2 passed, 0 failed
+=== serial: a speed that no port has
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115000)?
+}
+--- error D093 115000 is not a speed that a serial port has
+=== serial: the port and its speed
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0")?
+}
+--- error D018 it takes the port and its speed: `serial_open("/dev/ttyUSB0", 115200)?`
+=== serial: a speed is a whole number
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200Hz)?
+}
+--- error D010 expected `int`, found `Hz`
+=== serial: an open that is dropped
+fn main() {
+    serial_open("/dev/ttyUSB0", 115200)
+}
+--- error D045 this can fail
+=== serial: a send that is dropped
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.send([1, 2])
+    print("sent")
+}
+--- error D045 this can fail
+=== serial: a receive without a time
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    let got = port.receive(8)?
+}
+--- error D087 say how long at most: `port.receive(8, 20ms)`
+=== serial: a port can't be copied
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    let other = port.copy()
+}
+--- error D088 a `Serial` can't be copied
+=== serial: a port that was closed
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.close()
+    port.clear()
+}
+--- error D040 `port` was given away earlier
+=== serial: no port by hand
+fn main() { let p = Serial { id: 1 } }
+--- error D091 it comes from `serial_open("/dev/ttyUSB0", 115200)?`
+=== serial: ports can't be compared
+fn same(a: Serial, b: Serial) -> bool { a == b }
+fn main() { }
+--- error D091 a `Serial` can't be compared
+=== serial: no list of ports
+fn main() {
+    var all: [Serial] = []
+}
+--- error D091 a list or a map can't hold a `Serial` yet
+=== serial: a method of another library
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.reset_input_buffer()
+}
+--- error D017 it is called `clear`
+=== serial: nothing waits to be written
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.flush()
+}
+--- error D017 `send` hands the bytes to the system at once
+=== serial: a port reads with receive
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    let got = port.read(8, 20ms)?
+}
+--- error D017 it is called `receive`
+=== serial: clear takes nothing
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.clear(8)
+}
+--- error D018 `clear` takes 0 values, found 1
+=== serial: a port has its other side
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    port.send("/dev/ttyUSB0", [1])?
+}
+--- error D018 it takes the bytes: `port.send(bytes)?`
+=== serial: a name that is built in
+enum Serial { A, B }
+fn main() { }
+--- error D005 `Serial` is built in
+=== serial: a port can't go to C
+extern fn hw_take(p: Serial)
+fn main() { }
+--- error D054 `p` can't be passed to C
+=== serial: a stand-in is a function
+test "t" { given serial("/dev/ttyUSB0") = "ok\n" }
+--- error D090 the stand-in of a port is a `fn([u8]) -> [u8]`
+=== serial: a stand-in takes one port
+test "t" { given serial("/dev/ttyUSB0", 115200) = fn(sent) { [] } }
+--- error D090 `given serial` takes one port
+=== serial: not in a steady round
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    every 10ms steady {
+        let got = port.receive(8, 1ms) else { break }
+    }
+}
+--- error D066 `receive` waits for the port, and a `steady` round can't wait
+=== serial: no clear in a steady round
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    every 10ms steady {
+        port.clear()
+    }
+}
+--- error D066 `clear` goes through the system, which can make it wait, and a `steady` round can't wait
+=== serial: not opened in a steady round
+fn main() {
+    every 10ms steady {
+        let port = serial_open("/dev/ttyUSB0", 115200) else { break }
+    }
+}
+--- error D066 `serial_open` goes through the system, which can make it wait, and a `steady` round can't wait
+=== serial: not in the rule of a motor
+type Power = 0..=100
+fn there() -> bool {
+    match serial_open("/dev/ttyUSB0", 115200) {
+        ok(_) => true
+        err(_) => false
+    }
+}
+motor fn set_pump(p: Power) when there() off 0
+fn main() { let _ = set_pump(60) }
+--- error D067 the rule of `set_pump` can't use a serial port, and `there` calls `serial_open`
+=== serial: not in a parallel loop
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)?
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        port.send([u8(x)]) else { }
+    }
+}
+--- error D053 a parallel loop can't use `send`, a port belongs to one thread
+=== serial: not in a function that a parallel loop calls
+fn ask(n: int) -> int {
+    let port = serial_open("/dev/ttyUSB0", 115200) else { return 0 }
+    n
+}
+fn main() {
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        x = ask(x)
+    }
+}
+--- error D053 a parallel loop can't use `serial_open`, a port belongs to one thread
+=== serial: a function of the program with the same name
+fn serial_open(path: str, speed: int) -> str { "{path} at {speed}" }
+fn main() { print(serial_open("a", 5)) }
+--- out
+a at 5
