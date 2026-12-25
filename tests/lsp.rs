@@ -487,7 +487,7 @@ fn definition() {
 fn not_ascii() {
     let mut e = Editor::start("not_ascii");
     // é is one unit for the editor and two bytes, 🙂 is two units and four bytes
-    let good = "fn main() {\n    let gap = 3m\n    print(\"çok hızlı 🙂 é {gap to m}\") // ağ 🙂 gap\n}\n";
+    let good = "fn main() {\n    let gap = 3m\n    print(\"très vite 🙂 é {gap to m}\") // aé 🙂 gap\n}\n";
     e.open("a.dy", good);
     assert_eq!(e.mistakes("a.dy").unwrap(), "[]");
     // `gap` in the text is at 27: counted in bytes it would be at 33, in characters at 26
@@ -505,13 +505,13 @@ fn not_ascii() {
     let list = e.mistakes("a.dy").unwrap();
     assert!(list.contains("\"range\":{\"start\":{\"line\":2,\"character\":27},\"end\":{\"line\":2,\"character\":35}}"), "{list}");
     // the same text with the characters written as numbers, the way some editors send them
-    let numbers = quote(good).replace("🙂", "\\ud83d\\ude42").replace('ç', "\\u00e7").replace('ı', "\\u0131");
+    let numbers = quote(good).replace("🙂", "\\ud83d\\ude42").replace('è', "\\u00e8");
     e.tell("textDocument/didChange", &format!("{{\"textDocument\":{{\"uri\":\"{}\",\"version\":3}},\"contentChanges\":[{{\"text\":{numbers}}}]}}", e.uri("a.dy")));
     assert_eq!(e.mistakes("a.dy").unwrap(), "[]");
     assert!(e.hover("a.dy", good, "{gap to m}", 1).contains("gap: m\\n"));
     // a file whose name isn't ASCII, and has a space in it
-    e.save("ölçü 1.dy", LIMITS);
-    let name = format!("{}/%C3%B6l%C3%A7%C3%BC%201.dy", uri(&e.dir));
+    e.save("mètre 1.dy", LIMITS);
+    let name = format!("{}/m%C3%A8tre%201.dy", uri(&e.dir));
     e.tell("textDocument/didOpen", &format!("{{\"textDocument\":{{\"uri\":\"{name}\",\"languageId\":\"dyno\",\"version\":1,\"text\":{}}}}}", quote(&LIMITS.replace("gap / 2s", "gap / 2m"))));
     e.ask("dyno/nothing", "{}");
     assert!(e.lists[&name].contains("D011"), "{:?}", e.lists);

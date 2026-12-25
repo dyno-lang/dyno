@@ -239,21 +239,21 @@ const hw = path.join(dir, 'hw.dy');
     assert.ok(shown.get(bad)[0].message.includes('left is in `m`, right is in `s`'));
 
     // mended in the editor and not saved: it is gone while the file on the disk is as it was
-    type(b, 'fn main() {\n    let d = 5m + 3m // ağ 🙂\n    print(d)\n}\n');
+    type(b, 'fn main() {\n    let d = 5m + 3m // aé 🙂\n    print(d)\n}\n');
     await soon(() => shown.get(bad).length === 0);
     assert.ok(fs.readFileSync(bad, 'utf8').includes('5m + 3s'));
     // and back, behind text that is longer in bytes than in characters
-    type(b, 'fn main() {\n    let d = 5m\n    print("ağ 🙂 {d + 3s}")\n}\n');
+    type(b, 'fn main() {\n    let d = 5m\n    print("aé 🙂 {d + 3s}")\n}\n');
     await soon(() => shown.get(bad).length === 1);
     assert.deepStrictEqual({ ...shown.get(bad)[0].range }, { a: 2, b: 18, c: 2, d: 24 });
-    type(b, 'fn main() {\n    let d = 5m\n    print("ağ 🙂 {d + 3m}")\n}\n');
+    type(b, 'fn main() {\n    let d = 5m\n    print("aé 🙂 {d + 3m}")\n}\n');
     await soon(() => shown.get(bad).length === 0);
 
     // what is under the mouse, and where it is declared
     let h = await calls.hover(b, at(b, '{d + 3m}', 1));
     assert.ok(h.contents.value.includes('d: m'), h.contents.value);
     assert.deepStrictEqual({ ...h.range }, { a: 2, b: 18, c: 2, d: 19 });
-    assert.strictEqual(await calls.hover(b, at(b, 'ağ')), null);
+    assert.strictEqual(await calls.hover(b, at(b, 'aé')), null);
     let where = await calls.definition(b, at(b, '{d + 3m}', 1));
     assert.strictEqual(where.uri.fsPath, bad);
     assert.deepStrictEqual({ ...where.range }, { a: 1, b: 8, c: 1, d: 9 });
