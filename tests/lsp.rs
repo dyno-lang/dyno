@@ -111,9 +111,18 @@ fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
 
+/// A path the way an editor names a file.
 fn uri(path: &Path) -> String {
     let p = path.to_string_lossy().replace('\\', "/");
-    format!("file://{}{p}", if p.starts_with('/') { "" } else { "/" })
+    let mut u = String::from(if p.starts_with('/') { "file://" } else { "file:///" });
+    for b in p.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) || (b == b':' && cfg!(windows)) {
+            u.push(b as char);
+        } else {
+            u += &format!("%{b:02X}");
+        }
+    }
+    u
 }
 
 /// Where `word` is in `text` the way an editor counts: lines from 0, and in
