@@ -950,3 +950,85 @@ fn main() {
 power 7
 power 0
 
+=== motor: a rule that runs another motor
+type Speed = -1m/s..=1m/s
+motor fn hw_brake(on: bool) when true off true
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || hw_brake(false)
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't run a motor, and this runs `hw_brake`
+=== motor: a rule that runs another motor, a call away
+type Speed = -1m/s..=1m/s
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn warm() -> bool { hw_power(100) }
+fn sure() -> bool { warm() }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || sure()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't run a motor, and `warm` runs `hw_power`
+=== motor: a rule that runs its own motor
+type Speed = -1m/s..=1m/s
+fn again() -> bool { hw_speed(0m/s) }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || again()
+    off 0m/s
+fn main() {}
+--- error D067 `again` runs `hw_speed`
+=== motor: a rule that calls C
+type Speed = -1m/s..=1m/s
+extern fn hw_never() -> bool
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || hw_never()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't call C code, and this calls `hw_never`
+=== motor: a rule that waits
+type Speed = -1m/s..=1m/s
+fn slow() -> bool { sleep(300ms)
+    true }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || slow()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't wait, and `slow` calls `sleep`
+=== motor: a rule that waits in a limit
+type Speed = -1m/s..=1m/s
+fn slow() -> bool { within 1ms { true } else { false } }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || slow()
+    off 0m/s
+fn main() {}
+--- error D067 can't wait, and `slow` has a `within`
+=== motor: a rule that prints
+type Speed = -1m/s..=1m/s
+fn loud() -> bool { print("asked")
+    true }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || loud()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't print, and `loud` does
+=== motor: a rule that asks through functions
+type Speed = -1m/s..=1m/s
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn most(xs: [float]) -> float {
+    var m = 0.0
+    var i = 0
+    while i < xs.len { m = max(m, xs[i])
+        i += 1 }
+    m
+}
+fn calm(v: m/s) -> bool { sent(hw_power) == 0 && hw_lid() && most([abs(v / 1m/s), 0.5]) < 2.0 }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || calm(v)
+    off 0m/s
+fn main() { print(hw_speed(0.5m/s)) }
+--- out
+speed 0.5
+true
+speed 0
