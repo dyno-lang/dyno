@@ -17,9 +17,10 @@ root = pathlib.Path(__file__).resolve().parents[2]
 here = root / "tests" / "mcu"
 dyno = root / "target" / "release" / "dyno"
 # The first two are NOT_BARE in tests/cases.rs. Then: `labs` takes a `long`, which
-# has 32 bits there, and two cases want more memory than the board has.
+# has 32 bits there, and three cases want more memory than the board has: the
+# million links of the last one take 88 MB.
 SKIP = ["C code that ends the program", "a stuck one goes last", "extern: math from C", "arena: nested, large and growing",
-        "a chain too deep to let go of"]
+        "a chain too deep to let go of", "a chain of maps too deep to let go of"]
 CC = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-std=gnu11", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing",
       "-nostartfiles", "--specs=nosys.specs", "-T", str(here / "chip.ld")]
 QEMU = ["qemu-system-arm", "-M", "mps2-an385", "-cpu", "cortex-m3", "-display", "none", "-monitor", "none",
