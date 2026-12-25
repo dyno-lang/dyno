@@ -18,7 +18,7 @@ const RUNTIME: &str = include_str!("../runtime/dyno.h");
 const GUIDE: &str = include_str!("../docs/guide.md");
 
 const HELP: &str = "\
-dyno 0.1.0
+dyno 0.1.1
 
   dyno run file.dy            build a program and run it
   dyno build file.dy          build a program
