@@ -559,6 +559,21 @@ fn main() {
 }
 --- panic called itself too deeply
 start
+=== only an anonymous function comes back to itself
+fn acts() -> [str: fn(int) -> int] {
+    ["again": fn(n) {
+        if n < 0 { return 0 }
+        let all = acts()
+        all["again"](n + 1) + all["again"](n + 2)
+    }]
+}
+fn main() {
+    print("start")
+    let all = acts()
+    print(all["again"](0))
+}
+--- panic `fn(n)` called itself too deeply
+start
 === not a value: a motor
 type Power = 0.0..=1.0
 motor fn hw_speed(p: Power) when true off 0.0
