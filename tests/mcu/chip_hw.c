@@ -20,3 +20,9 @@ bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; }
 bool hw_side(int64_t side, double *out) { *out = 0.3; return side == 0; }
 void hw_stuck(void) { for (;;) {} }
 void hw_jam(int64_t v) { printf("jam %lld\n", (long long)v); if (v == 0) hw_stuck(); }
+// a point and a vector are three numbers here
+bool hw_seen(double out[3]) { out[0] = 0.5; out[1] = 0; out[2] = 0.25; return true; }
+void hw_down(double out[3]) { out[0] = 0; out[1] = 0; out[2] = -9.81; }
+double hw_sum(const double v[3]) { return v[0] + v[1] + v[2]; }
+void hw_middle(const double a[3], const double b[3], double out[3]) { for (int i = 0; i < 3; i++) out[i] = (a[i] + b[i]) / 2; }
+bool hw_scaled(const double v[3], double k, double out[3]) { for (int i = 0; i < 3; i++) out[i] = v[i] * k; return k > 0; }
