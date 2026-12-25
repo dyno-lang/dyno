@@ -722,3 +722,29 @@ fn main() {
 10
 10
 0
+=== a counted loop that calls a function value
+fn main() {
+    var xs = [1, 2, 3, 4]
+    let base = xs.copy()
+    let more = fn(i: int) -> int {
+        var mine = base.copy()
+        for k in 0..i { mine.push(k) }
+        mine.len
+    }
+    var total = 0
+    for i in 0..xs.len {
+        total += xs[i] * more(i)
+    }
+    print(total)
+    let n = xs.len
+    for i in 0..n {
+        if more(i) > 5 { xs.push(i) }
+        total += xs[i]
+    }
+    print(total)
+    print(xs)
+}
+--- out
+60
+70
+[1, 2, 3, 4, 2, 3]
