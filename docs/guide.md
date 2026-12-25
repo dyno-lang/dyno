@@ -467,6 +467,108 @@ at Ctrl+C the library calls it from a signal handler. Let a sensor function
 give each message of its topic once. `examples/pincer1` is such a node on a
 real robot, with what was measured there.
 
+## Against a simulator
+
+```sh
+dyno sim lift.dy        # writes lift.py and liblift.so, liblift.dylib or lift.dll
+```
+
+`dyno sim` builds a program so that it runs against a simulator before it runs
+a robot. Its motors, its sensors and its clock are Python functions, so it
+needs no C file, and it is the file that `dyno run lift.dy lift.c` builds for
+the robot: nothing in it knows about the simulator. With MuJoCo:
+
+```python
+import mujoco
+import lift                              # made by `dyno sim lift.dy`
+
+model = mujoco.MjModel.from_xml_path("lift.xml")
+data = mujoco.MjData(model)
+
+def wait(seconds):                       # the program waits, so the world moves on
+    until = data.time + seconds
+    while data.time < until:
+        mujoco.mj_step(model, data)
+
+lift.time(now=lambda: data.time, sleep=wait)
+lift.sensor("height", lambda: data.qpos[0])         # metres, and None is no reading
+lift.sensor("guard_closed", lambda: True)
+lift.sensor("asked", lambda: 0.6 if data.time < 4 else None)
+lift.motor("lift", lambda v: data.ctrl.__setitem__(0, v))    # m/s
+lift.main()                              # runs `main`, and comes back when it does
+```
+
+- A number crosses in the units of the table in "The C side". A sensor's
+  function gives its reading, or `None` when it has none. A point or a vector
+  is three numbers, and a `Camera to Base` is seven. A sensor that is asked
+  with values gets them. A motor's function gets every value of the motor, its
+  `off` value too.
+- Every number that a sensor's function gives is a new reading. For a camera
+  with thirty pictures a second, give `None` in between, and `fresh` covers the
+  time from one picture to the next.
+- The first call into the program wants the clock and every sensor and motor
+  that the program declares. What is missing is an error in Python that names
+  it: `the program has no function for these yet: lift.motor("lift", ...)`. A
+  name that the program doesn't have is an error with the names it has.
+- The rules of the motors are the ones of the robot, from the same code. A rule
+  that refuses answers `false`. A rule that stops a motor gives its function
+  the `off` value, at the next look, and with a motor on the rules are looked
+  at every 5 ms, also in the middle of a wait.
+- `lift.main()` runs `main`, once. An `export fn` is called as in a library
+  for Python, with `lift.dyno_look()` and `lift.dyno_stop()`. Call all of it
+  from one thread. A function that you gave can't call back into the program.
+- C code for an `extern fn` goes after the program: `dyno sim arm.dy arm.c`.
+- The tests are as before and need no simulator: `dyno test lift.dy`.
+
+Time is the simulator's. `now()`, `sleep`, `every`, `within` and `fresh` go by
+the `now` that you gave, and while the program is at work the simulator only
+runs inside your `sleep`. It may come back early, after one step, and is asked
+again until the time is over. If the clock has not moved when it comes back,
+that is an error and not a loop without end. The clock of the computer is never
+asked: a step that takes a second to work out is still 2 ms long.
+
+On a robot a program is stuck when it doesn't come round to the rules of its
+motors for a tenth of a second, and it is ended. Here that tenth of a second
+is counted on the simulator's clock, and it can pass in two places with a
+motor on: in one `sleep` that lets the simulator run for longer than that,
+and between two calls from Python into a program without `main`. Both raise
+`lift.Stuck`. A slow computer never does. What a robot would catch and this
+doesn't is a function of yours that never comes back: no time of the
+simulator passes in it.
+
+What stops the program doesn't end Python:
+
+- After a panic every motor gets its `off` value, and then the call that
+  Python made raises `lift.Panic` with the place and the message. A `main`
+  that gives back an error does the same.
+- What one of your functions raises stops the program where it is. Every
+  motor gets its `off` value, and then the same exception comes out of the
+  call into the program. If a motor's function raises while it gets its `off`
+  value, the other motors still get theirs.
+- Ctrl+C is Python's `KeyboardInterrupt`, in the next function of yours that
+  the program calls, so it takes the same way. The module takes no signals
+  itself.
+- After any of these the program is over, and every later call says so. A
+  program runs once in one Python, and a simulator that is set back to its
+  start takes the clock back, which is a panic. Start Python again for the
+  next run.
+- When Python ends with a motor on, the motors get their `off` values on its
+  way out. `kill`, or a crash inside C code, ends Python as it would without
+  Dyno, and nothing is called.
+
+A `parallel for` takes its turns one after the other here, as on a
+microcontroller. A recording is of a run on the computer's clock, so
+`dyno sim` takes no `--record`.
+
+The module is Python and `ctypes`, and nothing in it knows MuJoCo: any
+simulator with a clock and a step that Python can call should fit, and only
+MuJoCo was tried. `examples/mujoco` has `lift.dy` and the model. There the
+rules stop the drive at the top and when the guard opens, and asserts look at
+every step of the run. This part is new. The example ran with MuJoCo 4.2.0 on
+a Mac, and runs on Linux after every push. It follows the simulator's clock
+and not real time: to watch a run at the speed of the world, wait in your
+`sleep`.
+
 ## On a microcontroller
 
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
@@ -1066,8 +1168,8 @@ can't know what.
 - The clock of a recorded run starts at zero and counts whole nanoseconds.
 - Calls to C from a `parallel for` aren't on a recording, and a replay stops at
   one. `now()` in there isn't either.
-- A program with `fn main()` only: not a library, a ROS 2 node or a
-  microcontroller, and not with `--host-clock`.
+- A program with `fn main()` only: not a library, a ROS 2 node, a
+  microcontroller or a simulator, and not with `--host-clock`.
 - On Windows a run that was stopped from outside or stuck ends on the recording
   where it was cut off.
 
@@ -1195,6 +1297,7 @@ dyno lib file.dy              build a library for C and C++
 dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno mcu file.dy              write C code for a microcontroller
 dyno ros2 file.dy             write a ROS 2 package with the program as a node
+dyno sim file.dy              build it for a simulator: motors, sensors and clock from Python
 dyno fmt file.dy              put a file into the layout of this page
 dyno lsp                      a language server, for an editor
 dyno guide                    print this page
