@@ -2245,7 +2245,7 @@ impl Gen<'_> {
         let mut found: Vec<(Span, TE, TE)> = vec![];
         walk(body, &mut |n| {
             match n {
-                crate::hir::Node::Stmt(HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::Every(..)) => plain = false,
+                crate::hir::Node::Stmt(HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::ForPairs(..) | HS::Every(..)) => plain = false,
                 crate::hir::Node::Stmt(HS::Let(u, _)) => {
                     set.insert(*u);
                 }
