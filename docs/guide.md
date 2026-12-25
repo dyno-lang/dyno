@@ -762,6 +762,12 @@ fn half(n: int) -> int ! str {      // an `int`, or an error with a text
     n / 2
 }
 fn quarter(n: int) -> int ! str { half(half(n)?)? }    // `?` passes the error on
+
+let a = half(3) else 0              // a value instead
+match half(3) {                     // or a look at the error
+    ok(h) => print(h)
+    err(why) => print("no half: {why}")
+}
 ```
 
 `panic("...")` stops the program. A function that never stops calling itself
