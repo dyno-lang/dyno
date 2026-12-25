@@ -366,3 +366,54 @@ fn main() {
 }
 --- out
 2.5
+=== generic: a method of whatever type it is used with
+struct Wheel { at: rad, v: rad/s }
+struct Lift { at: m, v: m/s }
+fn Wheel.step(mut self, dt: s) { self.at += self.v * dt }
+fn Lift.step(mut self, dt: s) { self.at += self.v * dt }
+fn step_all<T>(mut xs: [T], dt: s) {
+    for mut x in xs { x.step(dt) }
+}
+fn main() {
+    var ws = [Wheel { at: 0rad, v: 2rad/s }]
+    var ls = [Lift { at: 0m, v: 0.5m/s }]
+    step_all(mut ws, 100ms)
+    step_all(mut ls, 100ms)
+    print("{ws[0].at} {ls[0].at}")
+}
+--- out
+0.2 rad 0.05 m
+=== generic: a type that lacks the method
+struct Wheel { at: rad }
+fn step_all<T>(mut xs: [T], dt: s) {
+    for mut x in xs { x.step(dt) }
+}
+fn main() {
+    var ws = [Wheel { at: 0rad }]
+    step_all(mut ws, 1s)
+}
+--- error D017 `Wheel` has no method `step`
+=== generic: a point in a frame, a length and a time
+frame Base
+fn mid<T>(a: T, b: T) -> T { a + (b - a) * 0.5 }
+fn main() {
+    print("{mid(2m, 4m)} {mid(1s, 2s)}")
+    print(mid(Base.point(0m, 0m, 0m), Base.point(2m, 0m, 0m)))
+}
+--- out
+3 m 1.5 s
+Base.point(1 m, 0 m, 0 m)
+=== generic: a key and a count for each
+fn count_by<K, T>(xs: [T], key: fn(T) -> K) -> [K: int] {
+    var m: [K: int] = [:]
+    for x in xs {
+        let k = key(x)
+        if m.has(k) { m[k] += 1 } else { m[k] = 1 }
+    }
+    m
+}
+fn main() {
+    print(count_by(["a", "bb", "cc", "d"], fn(w) { w.len }))
+}
+--- out
+[1: 2, 2: 2]
