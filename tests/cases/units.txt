@@ -110,6 +110,32 @@ fn main() {
 }
 --- out
 2.5 m/s 6 1000.0 5 m
+=== a whole number comes back whole
+fn main() {
+    var off = 0
+    for i in 0..=2000 {
+        if int(float(i) * 1deg to deg) != i { off += 1 }
+        if int(float(i) * 1cm to cm) != i { off += 1 }
+        if int(float(i) * 1ft to ft) != i { off += 1 }
+        if int(float(-i) * 1us to us) != -i { off += 1 }
+    }
+    print(off)
+    print("{int(30deg to deg)} {30deg to deg} {int(29cm to cm)} {(15deg + 15deg) to deg}")
+    print("{0.1deg to deg} {2.9999999cm to cm} {int(2.9999999cm to cm)} {0m to mm}")
+}
+--- out
+0
+30 30.0 29 30.0
+0.1 2.9999999 2 0.0
+=== a whole number comes back whole in a constant too
+type Turn = 0.0..=360.0
+const HALF = 180deg to deg
+fn main() {
+    let t: Turn = 360deg to deg
+    print("{t} {HALF}")
+}
+--- out
+360.0 180.0
 === rpm
 fn main() { print(round(60rpm to rev/s)) }
 --- out
