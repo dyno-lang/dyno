@@ -1,0 +1,17 @@
+type Speed = -1m/s..=1m/s
+
+sensor fn wall() -> m? fresh 200ms
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || (wall() else 0m) > 50cm
+    off 0m/s
+
+fn main() {
+    var rounds = 0
+    every 10ms {
+        rounds += 1
+        drive(0.5m/s)
+        if rounds == 100 { break }
+    }
+    print("{rounds} rounds")
+}
