@@ -91,6 +91,9 @@ fn main() {
         print(g)
     }
     if let near = first(gaps) { print(near) }
+    var sizes = [\"door\": 1m]
+    sizes[\"gate\"] = 3m
+    for name, wide in sizes { print(\"{name} {wide}\") }
     let n = first([1, 2]) else 0
     print(\"{width(Shape.Box(float(n) * 1m, 2m))} {door.open}\")
 }
@@ -399,6 +402,12 @@ fn hover() {
     says("if let near", 7, "near: m\\n");
     says("Shape.Box(w, h) =>", 13, "h: m\\n");
     says("let n = first", 4, "n: int\\n");
+    // a map, and the two names of a loop over it
+    says("sizes[", 0, "sizes: [str: m]\\n");
+    says("for name, wide in sizes", 4, "name: str\\n");
+    says("for name, wide in sizes", 10, "wide: m\\n");
+    says("for name, wide in sizes", 18, "sizes: [str: m]\\n");
+    says("{name} {wide}", 9, "wide: m\\n");
     // in a generic function a variable has a type for each way the function is used
     says("let found", 4, "```dyno\\nfound: m\\nfound: int\\n```");
     says("first(gaps)", 0, "fn first<T>(xs: [T]) -> T?\\n");

@@ -281,6 +281,43 @@ fn main() {
     ("no line end", "fn main() {}", "fn main() {}\n"),
     ("nothing", "\n\n  \n", ""),
     (
+        "maps",
+        r#"
+struct Arm{joints:[ str:deg ],seen : [int :[str]]}
+fn count(m:[str :int])->int{m.len}
+fn main(){
+    var m:[str:int]=[ : ]
+    m=["left" :1,"right":2 ]
+    let far=[ 1:[ "a" :true ],2 : [:] ]
+    m [ "up" ]=3
+    for k ,v in m{print("{k} {v}")}
+    for _,v in far{print(v.len)}
+    let big=[
+        "shoulder":10deg ,
+        "elbow" : 90deg,
+    ]
+    let x=m.get( "up" )else 0
+}
+"#,
+        r#"
+struct Arm { joints: [str: deg], seen: [int: [str]] }
+fn count(m: [str: int]) -> int { m.len }
+fn main() {
+    var m: [str: int] = [:]
+    m = ["left": 1, "right": 2]
+    let far = [1: ["a": true], 2: [:]]
+    m["up"] = 3
+    for k, v in m { print("{k} {v}") }
+    for _, v in far { print(v.len) }
+    let big = [
+        "shoulder": 10deg,
+        "elbow": 90deg,
+    ]
+    let x = m.get("up") else 0
+}
+"#,
+    ),
+    (
         // which files a program loads is read from how a `use` line starts,
         // so one that would start to load a file, or stop, is left as it is
         "use",
