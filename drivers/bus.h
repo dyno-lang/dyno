@@ -114,6 +114,10 @@ static void bus_put(struct bus *b, const uint8_t *p, int n) {
 
 static bool bus_hurry(struct bus *b) { return atomic_load(&b->stops) != b->seen; }
 
+// Milliseconds since the port was opened. After 49 days the count starts
+// again from 0, and the difference of two of them is still right.
+static unsigned bus_ms(const struct bus *b, double t) { return (unsigned)(uint64_t)((t - b->began) * 1000); }
+
 // A servo can stand a little past the ends of its turn. It is not sent there.
 static double bus_inside(const struct kind *k, double step) { return fmin(fmax(step, k->low), k->high); }
 
@@ -208,7 +212,7 @@ static void *bus_run(void *arg) {
                 s->read = bus_now();
                 atomic_fetch_add(&s->turn, 1);
                 atomic_store(&s->at, at);
-                atomic_store(&s->at_ms, (unsigned)((s->read - b->began) * 1000));
+                atomic_store(&s->at_ms, bus_ms(b, s->read));
                 atomic_fetch_add(&s->turn, 1);
             } else if (!bus_hurry(b) && ++s->missed >= 3) {
                 s->again = bus_now() + 0.5; // a servo that is not there doesn't hold up the others
@@ -331,7 +335,7 @@ static bool bus_angle(struct bus **bus, const struct kind *k, const char *port, 
     unsigned ms = atomic_load(&s->at_ms);
     if (atomic_load(&s->turn) != turn) return false; // the thread was writing it: the next call has it
     s->given = turn;
-    if ((unsigned)((bus_now() - b->began) * 1000) - ms > (unsigned)(BUS_OLD * 1000)) return false;
+    if (bus_ms(b, bus_now()) - ms > (unsigned)(BUS_OLD * 1000)) return false;
     *out = (step - k->zero) / k->per_rad;
     return true;
 }
