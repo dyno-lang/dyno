@@ -429,11 +429,12 @@ units of the table in "The C side".
   A `false` is a warning in the log of the node.
 - A motor's topic gets a message with every call of the motor, at most one in
   5 ms, and its `off`
-  value when a rule stops it, at Ctrl+C, when `main` comes back, and when the
-  program is stuck, panics or crashes: the node sends that last value before
-  the process ends. Somebody who starts to listen later is told what the motor
-  has now.
-- If the process is killed outright, or the computer dies, no message says so.
+  value when a rule stops it, at Ctrl+C, at `kill`, when its terminal closes,
+  when `main` comes back, and when the program is stuck, panics or crashes: the
+  node sends that last value before the process ends. Somebody who starts to
+  listen later is told what the motor has now.
+- If the process is killed outright (`kill -9`), paused with Ctrl+Z, or the
+  computer dies, no message says so.
   Whatever listens to a motor's topic needs a time limit of its own.
 - C code for an `extern fn` goes after the program, `dyno ros2 arm.dy arm.c`,
   and is built with the package. `package.xml` is written once and is yours
