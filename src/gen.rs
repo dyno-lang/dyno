@@ -2716,11 +2716,17 @@ impl Gen<'_> {
                 let end = self.temp(&Ty::F64, &format!("dy_now() + {d}"));
                 let r = self.result(&e.ty);
                 let id = self.name();
-                self.push(Kind::Within { end, label: format!("late_{id}") });
+                self.push(Kind::Within { end: end.clone(), label: format!("late_{id}") });
                 ln!(self, "{{");
                 self.block(a, r.as_deref());
                 ln!(self, "}}");
                 self.pop();
+                // the block may have spent its time where nothing looks at the clock, in C
+                let free = match &r {
+                    Some(r) if self.drops(&e.ty) => self.drop_call(&e.ty, r),
+                    _ => String::new(),
+                };
+                ln!(self, "if (dy_now() >= {end}) {{\n{free}\ngoto late_{id};\n}}");
                 ln!(self, "goto done_{id};\nlate_{id}:;\n{{");
                 self.block(b, r.as_deref());
                 ln!(self, "}}\ndone_{id}:;");
