@@ -635,9 +635,10 @@ int main(void) {
   above that address free for turning the motors off. If your motor functions
   need more stack than that, name a higher address.
 - There is one thread, so a `parallel for` takes its turns one after the other.
-- There are no files. A program that calls `read_file` or one of the others
-  doesn't build for a chip, and the error names the call. `split`, `to_int`
-  and the other helpers of a text are there.
+- There are no files and there is no network. A program that calls
+  `read_file`, `tcp_connect` or one of the others doesn't build for a chip, and
+  the error names the call. `split`, `to_int` and the other helpers of a text
+  are there.
 - Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
   is a `double`. A small chip works those out in software, which is slow.
 - A list or a text that grows uses `malloc`. Apart from that the code takes
@@ -846,8 +847,8 @@ Built in: `print panic now sleep abs min max sqrt exp ln floor ceil round`, and
 a plain number. `asin`, `acos` and `atan` take a plain number and give an angle.
 `atan2(y, x)` takes two values with the same unit and gives an angle. `abs`,
 `min` and `max` keep the unit, and `sqrt` of an area is a length:
-`sqrt(3m * 3m)` is `3 m`. `read_file` and the other functions for files are
-under "Texts and files", with what a text can do.
+`sqrt(3m * 3m)` is `3 m`. `read_file`, `udp_open`, `tcp_connect` and the others
+that reach outside are under "Files and the network", with what a text can do.
 
 These words can't be names: `fn let var const struct enum type machine test if
 else match while for in return break continue true false mut own within every to
@@ -960,7 +961,7 @@ goes to has to: `let x: int? = pick()`.
 - The built program has one copy of the function for each type. One that calls
   itself with a type that grows each time, such as `grow([x])`, doesn't build.
 
-## Texts and files
+## Files and the network
 
 ```
 fn limit(path: str) -> int ! str {
@@ -1067,6 +1068,129 @@ Windows, in a built program and inside `dyno`, and both give the same. Not
 tried: `not allowed` on Windows, a full disk on any system, and a path of more
 than 260 characters on Windows. A file whose name is not UTF-8 can't be named.
 
+The network is UDP and TCP:
+
+```
+fn speed(conn: Tcp) -> int ! str {
+    conn.send([1, 3, 0, 0, 0, 2])?                  // bytes, or a text
+    let got = conn.receive(64, 200ms)?              // `[u8] ! str`: up to 64 bytes
+    if got.len < 2 {
+        fail "no answer"
+    }
+    int(got[0]) * 256 + int(got[1])
+}
+
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)? // `Tcp ! str`, after 1 s at most
+    print(speed(conn)?)
+
+    let sock = udp_open(9000)?                      // `Udp ! str`
+    sock.send("192.168.1.30:9000", "hello")?
+    if let p = sock.receive(50ms) {                 // `Packet?`: `none` when nothing came
+        print("{p.from} sent {p.data.len} bytes")
+    }
+
+    let server = tcp_listen(8080)?                  // `Listener ! str`
+    if let caller = server.accept(1s) {             // `Tcp?`
+        caller.send("hello\n")?
+    }
+}
+```
+
+- `udp_open(port)` gives a `Udp` that gets the packets for that port. Port `0`
+  takes any free one, and `sock.port` says which. `sock.send(address, bytes)`
+  sends one packet. `sock.receive(wait)` gives the next one, or `none` when
+  none came in that time: `struct Packet { from: str, data: [u8] }`, and
+  `p.from` is an address to answer to.
+- `tcp_connect(address, wait)` gives a `Tcp`. `conn.send(bytes)` sends all of
+  them. `conn.receive(most, wait)` gives what has come, up to `most` bytes and
+  never more than 65536: an empty list when nothing came in that time, and an
+  error when the other side has closed.
+- `tcp_listen(port)` gives a `Listener`, with `server.port`.
+  `server.accept(wait)` gives the next caller as a `Tcp`, or `none`.
+- `send` takes a `[u8]` or a `str`. A UDP packet holds 65507 bytes at most,
+  and a system can take less: macOS as it comes takes 9216. More than that is
+  the error `too large`.
+- An address is `"host:port"`, and the host is four numbers: `192.168.1.20:502`.
+  `tcp_connect` takes a name too, as in `"robot.local:502"`. Looking the name up
+  is part of its wait. When the answer doesn't come in that time the error is
+  `no answer in time`, and the lookup goes on behind the program until the
+  system gives up on it. `sock.send` takes numbers only: a lookup is a wait,
+  and `send` has none. There is no IPv6.
+- `receive`, `accept` and `tcp_connect` wait, and their last value is the
+  longest wait. A call without one doesn't build. `0s` only looks at what is
+  there. While one waits the rules of the motors are looked at, as in `sleep`,
+  the program doesn't count as stuck, and the wait ends at the limit of a
+  `within` around it.
+- `send` doesn't wait. When the other side of a connection has stopped reading
+  and the system holds all it can, the error is `the other side is not
+  reading`. If a part of the bytes went out before that, nothing more can
+  follow in order, so every later call on that connection gives `closed`.
+- What is sent on a connection goes out at once, small pieces too.
+- A `Udp`, a `Tcp` and a `Listener` close by themselves where their variable
+  ends. `conn.close()` closes earlier, and `conn` can't be used after it. One
+  can be a field of a struct, a result, and a parameter: borrowed as always,
+  or `own` to keep it.
+- There is one of each. It can't be copied or compared, a function value can't
+  take it along, a list or a map can't hold it yet, and it can't go to C.
+  Printing one prints `Tcp`.
+- An error is a short text, the same on every system:
+  `can't connect to 192.168.1.20:502: refused`, and in the place of the last
+  word `no answer in time`, `no such host`, `no way there` or `not allowed`.
+  `can't open port 9000: taken`, or `not a port`.
+  `can't listen on port 8080: taken`.
+  `can't send to 192.168.1.30:9000: too large`.
+  `can't send: the other side closed` and `can't receive: the other side
+  closed`. Everything else ends in `failed`. Which of them a network gives can
+  differ: a computer that is there and has nothing on that port says `refused`
+  at once on Linux and macOS, and on Windows after two seconds, so with a
+  shorter wait it is `no answer in time` there.
+- All of them go through the system, so a `steady` round refuses them, and so
+  do a motor's rule and a `parallel for`: receive in the program, keep what
+  came, and work with that.
+- `tcp_listen` and `udp_open` take the port on every network the computer is
+  on. A `Listener` on Linux and macOS gets its port back at once when the
+  program is started again.
+
+A test opens nothing. A function stands in for what is at an address:
+
+```
+test "the speed comes from the pump" {
+    given tcp("192.168.1.20:502") = fn(sent: [u8]) -> [u8] { [1, 4] }
+    let conn = tcp_connect("192.168.1.20:502", 1s) else panic("no connection")
+    assert (speed(conn) else 0) == 260
+    assert sent_to("192.168.1.20:502") == [1, 3, 0, 0, 0, 2]
+}
+```
+
+- `given tcp(address) = fn(sent: [u8]) -> [u8] { ... }` is called with each
+  thing the program sends to that address, and what it gives is what the
+  program receives next. `given udp(address) = ...` is the same for packets,
+  and an empty answer is no packet. The types can be left out: `fn(sent) { [] }`.
+- The function is a function value: it can use what stands before it in the
+  test, and keeps nothing from one call to the next.
+- `sent_to(address)` is every byte the program sent there in this test, in
+  order, as a `[u8]`.
+- An address that the test gave no stand-in for fails the test where the
+  program connects or sends to it. What no network takes is an error in a test
+  too: a packet to a name, one of more than 65507 bytes, an address without a
+  port.
+- `udp_open` and `tcp_listen` always work in a test, and port `0` gets a
+  made-up number. Nobody calls a `Listener` there: `accept` waits its time and
+  gives `none`. So a test can't try the side of a program that takes callers,
+  a packet that nobody asked for, or a connection that fails or closes.
+- A wait moves the clock of the test, as `sleep` does: `receive` with nothing
+  there takes its whole wait, and the rules of the motors are looked at in it.
+
+The tests of the compiler send and receive over UDP and TCP on the computer
+itself, at `127.0.0.1`, in a built program and inside `dyno`, and both give the
+same. Inside `dyno` a wait looks every millisecond, so what came in is noticed
+up to a millisecond later than in a built program. Not tried: another computer
+on the other side, a network that loses packets, a name that takes longer to
+look up than the wait, and more than a few connections at a time. A library
+can use the network inside its functions. The program that links one on
+Windows adds `-lws2_32`.
+
 ## Rules that must always hold
 
 A `machine` is a struct that only its own actions can change. The compiler tries
@@ -1171,8 +1295,10 @@ test "the pump stops when the lid opens" {
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
 - A test touches no disk: `given file("limits.txt") = "max 40\n"` says what a
-  file holds, and `written("log.txt")` is what the program wrote. "Texts and
-  files" has the rest.
+  file holds, and `written("log.txt")` is what the program wrote. It opens no
+  socket either: `given tcp("192.168.1.20:502") = fn(sent) { ... }` answers
+  for an address, and `sent_to` is what the program sent there. "Files and the
+  network" has the rest.
 - `program_ends()` and `program_crashes()` give every motor what it gets at that
   moment, so a test can look at the `off` values with `sent`. After that every
   motor answers `false`, so they come last in a test.
@@ -1258,9 +1384,10 @@ dyno replay cart.dy run-20261225-140312.rec
 
 `--record` builds a program that writes down everything that reaches it from
 outside, in the order it came: every look at the clock, every reading of a
-sensor, every answer of an `extern fn`, everything it read from a file, and each
-time it was told to look at the rules of its motors. What the motors got is in
-it too, and what the program wrote to a file. `DYNO_RECORD=path` names
+sensor, every answer of an `extern fn`, everything it read from a file or
+received from the network, and each time it was told to look at the rules of
+its motors. What the motors got is in it too, and what the program wrote to a
+file or sent. `DYNO_RECORD=path` names
 the file, and without it the name has the date and the time.
 `dyno build cart.dy cart.c --record` builds the program for the robot.
 
@@ -1293,6 +1420,10 @@ can't know what.
   an error too, and what the program writes is compared with what it wrote
   then, like the value of a motor. A file is on the recording whole, each time
   it is read, so a program that reads a large one makes a large recording.
+- A replay opens no socket and sends nothing. `receive`, `accept` and
+  `tcp_connect` give what they gave then, as late as then, and what the
+  program sends has to be what it sent then. So a run against a device is
+  played again without the device.
 - A loop at 100 Hz with a motor on writes about 15 KB a second. A program that is
   killed outright loses the last twentieth of a second.
 - A run that is paused with Ctrl+Z is on the recording up to the pause.
@@ -1327,7 +1458,9 @@ This is not the same run again: the test asks when it likes. It is the same
 world, for a program that may have changed, so it is where a mistake that the
 robot found becomes a test. The file is looked for next to the program. A sensor
 that is asked with values isn't given by it, and a `given` for one sensor after
-it takes that sensor back.
+it takes that sensor back. Only the sensors come from the recording. What the
+run read from a file or received from the network is given by the test itself,
+with `given file` and `given tcp`.
 
 ## A whole program
 
@@ -1410,6 +1543,10 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
   a value in. `s.len` counts bytes, and `s[i]` is a byte.
 - A file has no handle and nothing is closed: `read_file(path)?` gives all of
   it, `write_file` and `append_file` take the text.
+- A socket has no `bind`, `listen` or `select`, and nothing blocks:
+  `udp_open(9000)?`, `tcp_connect("192.168.1.20:502", 1s)?` and
+  `tcp_listen(8080)?` give something that closes by itself, and every
+  `receive` and `accept` says how long it may wait.
 - A map is `["a": 1]` with the type `[str: int]`, and `[:]` when it is empty.
   It keeps the order in which its keys came. `m["a"]` panics when the key is
   not there, `m.get("a")` gives `int?`.
