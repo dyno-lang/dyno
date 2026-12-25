@@ -86,9 +86,11 @@ impl Sources {
 
     pub fn json(&self, d: &Diag) -> String {
         let (line, col) = self.line_col(d.span);
+        // where it ends, for an editor that underlines it
+        let (end_line, end_col) = self.line_col(Span { lo: d.span.hi.max(d.span.lo), ..d.span });
         let notes: Vec<String> = d.notes.iter().map(|n| quote(n)).collect();
         format!(
-            "{{\"code\":{},\"message\":{},\"file\":{},\"line\":{line},\"col\":{col},\"fix\":{},\"notes\":[{}]}}",
+            "{{\"code\":{},\"message\":{},\"file\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"fix\":{},\"notes\":[{}]}}",
             quote(d.code),
             quote(&d.msg),
             quote(&self.files[d.span.file as usize].0),

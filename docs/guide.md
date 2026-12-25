@@ -719,6 +719,6 @@ dyno guide                    print this page
 ```
 
 `--json` prints every mistake as one line with `code`, `message`, `file`, `line`,
-`col` and `fix`. `--release` optimises, and no longer checks whole numbers for
+`col`, where it ends (`end_line`, `end_col`) and `fix`. `--release` optimises, and no longer checks whole numbers for
 overflow. `--host-clock` takes the time from two C functions, `dyno_now` and
 `dyno_sleep`.
