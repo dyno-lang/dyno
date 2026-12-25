@@ -260,6 +260,12 @@ simulator was tried.
 [examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
 program and as a ROS 2 node, and says what was measured there.
 
+[drivers](drivers) has the C side for three kinds of bus servos, Feetech STS,
+Dynamixel with Protocol 2.0 and Hiwonder, so that a joint is two lines of C,
+and [examples/arm2](examples/arm2) is an arm that uses one. They are written
+from the makers' documents and tried against a stand-in that speaks the
+protocols. None of them has run on a real servo.
+
 ## Making it fast
 
 Put one word in front of a struct and lists of it are stored field by field. A
