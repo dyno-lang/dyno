@@ -31,6 +31,8 @@ jobs:
       - run: ./target/release/dyno run examples/servo.dy examples/servo.c
       - run: ./target/release/dyno test examples/reach.dy
       - run: ./target/release/dyno run examples/reach.dy examples/reach.c
+      - run: node editors/vscode/test.js target/release/dyno
+        if: runner.os != 'Windows'
   chip:
     runs-on: ubuntu-latest
     timeout-minutes: 20
