@@ -70,7 +70,9 @@ to see it move against the stand-in.
 A thread of the driver talks to the bus, and the functions that Dyno calls only
 hand numbers over. A round of the thread takes 10 ms, or as long as the servos
 need to answer if that is more: first every servo that is driven is sent the
-next place to go, in one packet, then each servo is asked where it is.
+next place to go, then each servo is asked where it is. A round has to stay
+well under 50 ms, because a joint is only sent on while its reading is younger
+than that.
 
 **How long a call takes.** Asking for an angle never waits, with one exception:
 the first time a servo is asked about, the call waits for its first answer, at
@@ -226,8 +228,9 @@ Check this on a real servo first:
   thrown away: lower the timer of the adapter by hand, or expect "no reading"
   much of the time.
 - At 57,600 baud a question and its answer are 29 bytes, which is 5 ms on the
-  wire. By that count a round with six servos takes about 40 ms. A higher
-  rate, set in the servos with the maker's tool, makes the rounds shorter.
+  wire. By that count a round with six servos takes about 40 ms, and that is
+  as many as this rate carries. A higher rate, set in the servos with the
+  maker's tool, makes the rounds shorter.
 - An answer that says an error (any number but 0 in its error byte) is no
   reading. The top bit of that byte, which a servo sets when it has shut
   itself down, is not looked at.
@@ -271,7 +274,8 @@ Check this on a real servo first:
 - Whether the count of 1000 over 240 degrees holds for your model. The
   quarter turn by hand shows it.
 - With many servos a round gets long, because each gets its own move: a move
-  is 1 ms on the wire and a question with its answer a little more.
+  is 1 ms on the wire and a question with its answer a little more. By that
+  count a bus carries about fifteen of them.
 - The one robot around here with these servos, Pincer1, drives them through
   its own board and its ROS nodes, not with this file. What was measured there
   says nothing about this driver.
