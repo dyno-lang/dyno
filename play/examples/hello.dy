@@ -1,0 +1,6 @@
+// A place for a program of your own. Press Run.
+
+fn main() {
+    let reach = 40cm + 5mm
+    print("the arm reaches {reach}")
+}
