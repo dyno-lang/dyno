@@ -185,8 +185,11 @@ With `--python` you get a shared library and a Python module, as in
 do can be anything, a trained policy too, and what reaches the motors still
 goes through the rules you wrote.
 
-[examples/ros2](examples/ros2) is a ROS 2 node around such a library. Its tests
-run in a ROS 2 container after every push.
+`dyno ros2 base.dy` writes a ROS 2 package with the program as a node: its
+sensors, motors and exported functions are the topics, and a motor's topic gets
+the `off` value also when the program is stuck or crashes.
+[examples/ros2](examples/ros2) is one, and it is built and tried in a ROS 2
+container after every push.
 
 [examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
 program and as a ROS 2 node, and says what was measured there.
