@@ -284,8 +284,14 @@ in C or Rust, it just takes more than one word. Rust is faster in `spectral` and
 
 That is with clang. With GCC on Linux, on the ARM and x86 machines GitHub
 lends, Dyno is level with C or ahead of it except in these: the hand-tuned C is
-about four times faster in `trees`, and on x86 C is also ahead in `spectral` and
-`matrix`, by a half and a quarter.
+about four times faster in `trees`. On x86 C is ahead in `spectral` by a half
+and in `matrix` by a fifth. On ARM it is ahead in `nbody` by a quarter and in
+`matrix` by a seventh.
+
+Those two on ARM have one cause. Dyno has the C compiler round every `*` and
+`+` by itself, so that a program gives the same numbers on every machine, and
+the C programs here are built without that rule. Where the processor can do
+`a * b + c` in one step, they use it.
 
 ## A bit more code
 
