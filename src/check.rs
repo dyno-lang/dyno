@@ -2987,9 +2987,18 @@ impl Checker {
                 }
             };
             k.get_or_insert_with(|| key.ty.clone());
-            // a text that is the key is read after its value is worked out
+            // a text that is the key is read after its value is worked out. A value
+            // that is only a name goes into the map as it is, and the key can still
+            // be read from there: `[k: k]`
+            fn name(e: &Expr) -> bool {
+                match &e.kind {
+                    EK::Ident(_) => true,
+                    EK::Field(b, _) => name(b),
+                    _ => false,
+                }
+            }
             let mark = self.cx.frozen.len();
-            if let (Some((r, p)), false) = (root(&key).filter(|_| is_place(&key)), self.is_scalar(&key.ty)) {
+            if let (Some((r, p)), false, false) = (root(&key).filter(|_| is_place(&key)), self.is_scalar(&key.ty), name(b)) {
                 self.cx.frozen.push((r, p, "it is being read in the same expression"));
             }
             let val = match &v {
