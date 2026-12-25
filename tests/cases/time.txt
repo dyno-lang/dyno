@@ -320,3 +320,261 @@ test "the lid opens between two rounds" {
     assert sent(hw_power) == 0
 }
 --- tests
+=== steady: a round with a sensor, a motor, a method and a limit
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+struct Mean { last: [float; 4], at: int }
+fn Mean.add(mut self, x: float) -> float {
+    self.last[self.at] = x
+    self.at = (self.at + 1) % 4
+    var sum = 0.0
+    for v in self.last { sum += v }
+    sum / 4.0
+}
+fn first<T>(xs: [T]) -> T { xs[0] }
+fn main() {
+    let gains = [2.0, 3.0]
+    var m = Mean { last: [0.0; 4], at: 0 }
+    var n = 0
+    var mean = 0.0
+    every 1ms steady {
+        n += 1
+        let three: [float; 3] = [1.0, 2.0, 3.0]
+        mean = m.add(first(gains) * three[1])
+        if n % 2 == 0 { continue }
+        let ok = within 1ms { hw_power(50) } else { false }
+        if n >= 5 || !ok { break }
+    }
+    print("{n} {mean}")
+}
+--- out
+power 50
+power 50
+power 50
+5 4.0
+power 0
+=== steady: break, continue and return leave the round
+fn odd() -> int {
+    var n = 0
+    var odd = 0
+    every 1ms steady {
+        n += 1
+        if n == 7 { return odd }
+        if n % 2 == 0 { continue }
+        odd += 1
+    }
+}
+fn main() { print(odd()) }
+--- out
+3
+=== steady: one loop of several
+fn main() {
+    var n = 0
+    var slow = 0
+    together {
+        every 1ms steady {
+            n += 1
+            if n == 20 { break }
+        }
+        every 5ms {
+            slow += 1
+            if slow == 2 { print("the other loop may print and wait") }
+            sleep(1ms)
+        }
+    }
+    print("{n} {slow > 1}")
+}
+--- out
+the other loop may print and wait
+20 true
+=== steady: only the loop that says so
+fn main() {
+    together {
+        every 5ms { break }
+        every 1ms steady { sleep(1ms) }
+    }
+}
+--- error D066 `sleep` waits, and a `steady` round can't wait
+=== steady: still a name
+fn main() {
+    let steady = 2ms
+    var n = 0
+    every steady { n += 1
+        if n == 2 { break } }
+    every steady steady { break }
+    print(n)
+}
+--- out
+2
+=== steady: needs its block
+fn main() { every 1ms steady }
+--- error D003 expected `{`
+=== steady: no print
+fn main() { every 1ms steady { print(1)
+    break } }
+--- error D066 `print` can wait for whoever reads it
+=== steady: no while
+fn main() {
+    var n = 0
+    every 1ms steady {
+        while n < 3 { n += 1 }
+        break
+    }
+}
+--- error D066 a `while` can go on forever, and a `steady` round has to end
+=== steady: a for ends
+fn main() {
+    var n = 0
+    let xs = [1, 2, 3]
+    every 1ms steady {
+        for i in 0..3 { n += i }
+        for x in xs { n += x }
+        break
+    }
+    print(n)
+}
+--- out
+9
+=== steady: no loop of its own inside
+fn main() { every 1ms steady { every 2ms { break }
+    break } }
+--- error D066 an `every` never ends by itself
+=== steady: no together inside
+fn main() { every 1ms steady { together { every 2ms { break } }
+    break } }
+--- error D066 a `together` never ends by itself
+=== steady: no threads
+fn main() {
+    var xs = [1, 2, 3]
+    every 1ms steady {
+        parallel for mut x in xs { x += 1 }
+        break
+    }
+}
+--- error D066 a `parallel for` waits for its threads
+=== steady: no new list
+fn main() { every 1ms steady { let xs = [1, 2, 3]
+    break } }
+--- error D066 a new list needs memory, and a `steady` round can't ask for memory
+=== steady: no list of a length known later
+fn main() {
+    var n = 3
+    every 1ms steady { let xs = [0; n]
+        break }
+}
+--- error D066 a new list needs memory
+=== steady: no text put together
+fn main() {
+    var n = 3
+    var s = ""
+    every 1ms steady { s = "round {n}"
+        break }
+}
+--- error D066 a text that is put together needs memory
+=== steady: a text that is there already
+fn main() {
+    var s = ""
+    every 1ms steady { s = "done"
+        break }
+    print(s)
+}
+--- out
+done
+=== steady: no push
+fn main() {
+    var xs = [1]
+    every 1ms steady { xs.push(2)
+        break }
+}
+--- error D066 `push` can need more memory for its list
+=== steady: pop, clear and swap need no memory
+fn main() {
+    var xs = [1, 2, 3]
+    every 1ms steady {
+        xs.swap(0, 2)
+        let last = xs.pop() else { 0 }
+        xs.clear()
+        print_later(last)
+        break
+    }
+}
+fn print_later(x: int) {}
+--- out
+=== steady: no copy
+fn main() {
+    let xs = [1]
+    every 1ms steady { let ys = xs.copy()
+        break }
+}
+--- error D066 a copy of a list needs memory
+=== steady: no arena
+fn main() { every 1ms steady { arena { let x = 1 }
+    break } }
+--- error D066 an `arena` asks for memory
+=== steady: what it calls counts too
+fn search(n: int) -> int {
+    var i = 0
+    while i * i < n { i += 1 }
+    i
+}
+fn plan(n: int) -> int { search(n) + 1 }
+fn main() { every 1ms steady { let p = plan(9)
+    break } }
+--- error D066 `plan` has a `while` in it, and a `steady` round has to end
+=== steady: and it says where
+fn search(n: int) -> int {
+    var i = 0
+    while i * i < n { i += 1 }
+    i
+}
+fn plan(n: int) -> int { search(n) + 1 }
+fn main() { every 1ms steady { let p = plan(9)
+    break } }
+--- error D066 .dy:3, in `search`
+=== steady: a function that calls itself
+fn deep(n: int) -> int { if n < 2 { 1 } else { deep(n - 1) + deep(n - 2) } }
+fn main() { every 1ms steady { let d = deep(5)
+    break } }
+--- error D066 `deep` calls itself, and a `steady` round has to end
+=== steady: two functions that call each other
+fn a(n: int) -> int { if n == 0 { 0 } else { b(n - 1) } }
+fn b(n: int) -> int { a(n) }
+fn outer(n: int) -> int { b(n) }
+fn main() { every 1ms steady { let d = outer(5)
+    break } }
+--- error D066 `outer` gets to `b`, which calls itself
+=== steady: the function with the loop calls itself
+fn tick(n: int) {
+    every 1ms steady {
+        if n > 3 { tick(n - 1) }
+        break
+    }
+}
+fn main() { tick(1) }
+--- error D066 `tick` calls itself here
+=== steady: the same function is fine in a loop that is not steady
+fn search(n: int) -> int {
+    var i = 0
+    while i * i < n { i += 1 }
+    i
+}
+fn main() {
+    every 1ms { print(search(9))
+        break }
+}
+--- out
+3
+=== steady: a function that was found once is found again
+fn search(n: int) -> int {
+    var i = 0
+    while i * i < n { i += 1 }
+    i
+}
+fn main() {
+    every 1ms steady { let p = search(9)
+        break }
+    every 2ms steady { let p = search(4)
+        break }
+}
+--- error D066 2 mistakes
