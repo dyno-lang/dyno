@@ -93,6 +93,24 @@ test "the pump stops when the lid opens" {
 }
 ```
 
+A robot has more than one set of axes, and a point that the camera reports is
+not a point the arm can go to. Dyno keeps them apart, the way it keeps metres
+and seconds apart:
+
+```
+frame Base
+frame Camera
+
+// where the camera sits on the base, and how it is turned
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg, 0deg)
+
+fn reach(target: point in Base) { ... }
+
+let seen = Camera.point(50cm, 0cm, 0cm)
+reach(seen)                  // error: expected `point in Base`, found `point in Camera`
+reach(CAMERA.apply(seen))    // fine
+```
+
 You can say how long something may take. You also have to say what happens when
 it takes too long, otherwise it won't build:
 
