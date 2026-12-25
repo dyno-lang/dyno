@@ -8,6 +8,7 @@ mod lexer;
 mod lsp;
 mod machine;
 mod parser;
+mod run;
 mod tape;
 mod units;
 
@@ -50,6 +51,9 @@ options
                file: the one that DYNO_RECORD names, or run-DATE-TIME.rec
   --host-clock take the time from `double dyno_now(void)` and
                `void dyno_sleep(double seconds)` in the linked C code
+  --built      let `test` build the tests into a program first, as it does
+               by itself when they need C code
+  --direct     let `test` run the tests without building, or say why it can't
   --tests      let `emit` print the test program
   --lib        let `emit` print the library
   --mcu        let `emit` print the code for a microcontroller
@@ -173,7 +177,25 @@ ament_package()
     }
 }
 
+/// Whether `dyno test` runs the tests itself when nothing in them needs C.
+/// With `false` it builds them every time, and `--direct` asks for this way.
+const TESTS_RUN_DIRECTLY: bool = true;
+
 fn main() {
+    // A program that runs in here and calls itself deeply needs a deep stack.
+    if std::env::args().any(|a| a == "test" || a == "--direct") {
+        for mb in [4096, 1024, 64] {
+            run::STACK.store(mb << 20, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(t) = std::thread::Builder::new().stack_size(mb << 20).spawn(start) {
+                exit(if t.join().is_ok() { 0 } else { 101 });
+            }
+        }
+        run::STACK.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    start()
+}
+
+fn start() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "fmt") {
         fmt::main(&args[1..]);
@@ -185,7 +207,7 @@ fn main() {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" | "--record" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--shared" | "--python" | "--record" | "--built" | "--direct" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -330,9 +352,35 @@ fn main() {
         println!("{file} has no tests");
         return;
     }
+    // Tests run right here when nothing in them needs C. `--built` builds them
+    // as a program, and `--direct` says why when a file has to be built.
+    let direct = flags.contains("--direct");
+    if (direct && cmd != "test" && cmd != "run") || (flags.contains("--built") && cmd != "test") {
+        fail("`--built` and `--direct` go with `test`");
+    }
+    if direct && flags.contains("--built") {
+        fail("`--built` and `--direct` are the two ways to run tests, so only one of them goes with `test`");
+    }
+    if direct || (cmd == "test" && TESTS_RUN_DIRECTLY && !flags.contains("--built")) {
+        let able = if !linked.is_empty() {
+            Err("C code is linked into it".to_string())
+        } else if let Some(f) = flags.iter().find(|f| !["--direct", "--json"].contains(&f.as_str())) {
+            Err(format!("`{f}` is about the built program"))
+        } else {
+            run::able(&ck, testing)
+        };
+        match able {
+            Ok(()) => exit(if testing { run::tests(&mut ck, &src) } else { run::main(&mut ck, &src) }),
+            Err(why) if direct => {
+                eprintln!("{file} is not run directly: {why}");
+                exit(4)
+            }
+            Err(_) => {}
+        }
+    }
     let release = flags.contains("--release");
     let use_ = if mcu { gen::For::Mcu } else if ros { gen::For::Ros2 } else { gen::For::C };
-    let gen::Made { tape: has, wrong, settings, body, header, python, node } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_, tape);
+    let gen::Made { tape: has, wrong, settings, body, header, python, node, .. } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_, tape);
     if let Some(r) = &recording {
         same_program(r, file, &has);
     }
