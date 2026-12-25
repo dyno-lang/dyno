@@ -331,6 +331,13 @@ void failed(int s) {{
     raise(s);
 }}
 
+// A terminal that closed, a pipe that broke and their kind would end the
+// process at once, with the last value of every motor still on its topic. The
+// node ends as `kill` ends it instead: the motors off, and that said.
+void ended(int) {{
+    raise(SIGTERM);
+}}
+
 // The program ended the process, with a `panic` or a check that failed.
 void at_exit() {{
     if (ended_well) return;
@@ -357,6 +364,12 @@ int main(int argc, char **argv) {{
     struct sigaction a = {{}};
     a.sa_handler = failed;
     for (int s : {{SIGXCPU, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}}) sigaction(s, &a, nullptr);
+    a.sa_handler = ended;
+    for (int s : {{SIGHUP, SIGQUIT, SIGPIPE, SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM, SIGPROF, SIGXFSZ}}) {{
+        // only where nothing else was done with it, such as `nohup`
+        struct sigaction was;
+        if (sigaction(s, nullptr, &was) == 0 && was.sa_handler == SIG_DFL) sigaction(s, &a, nullptr);
+    }}
     std::atexit(at_exit);
     spinning = true;
 
