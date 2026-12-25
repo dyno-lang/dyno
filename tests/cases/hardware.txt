@@ -575,6 +575,93 @@ test "t" { given hw_distance() = 2s }
 sensor fn turn(joint: int) -> deg
 test "t" { given turn() = 2deg }
 --- error D018 `turn` takes 1 value, found 0
+=== changing by: a motor moves what a sensor reads
+type Speed = -10cm/s..=10cm/s
+sensor fn height() -> cm? fresh 200ms
+motor fn lift(v: Speed)
+    when v <= 0cm/s || height() < 60cm
+    off 0cm/s
+fn go_to(target: cm) -> bool {
+    within 30s {
+        every 10ms {
+            let h = height() else { return false }
+            if abs(target - h) < 2mm { break }
+            if !lift(Speed.clamp((target - h) / 0.5s)) { return false }
+        }
+        lift(0cm/s)
+        true
+    } else {
+        false
+    }
+}
+test "there" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to(40cm)
+    assert abs((height() else 0cm) - 40cm) < 2mm && sent(lift) == 0cm/s
+    assert now() > 3s && now() < 6s
+}
+test "the rule stops it at the top" {
+    given height() = 55cm changing by sent(lift)
+    assert !go_to(80cm)
+    let h = height() else { 0cm }
+    assert h >= 60cm && h < 60.2cm
+}
+--- tests
+=== changing by: a rate that reads sensors, and a reading given by hand
+sensor fn height() -> cm
+sensor fn load() -> kg
+sensor fn warmth() -> float
+test "sinks" {
+    given load() = 40kg
+    given height() = 30cm changing by -load() * 0.01cm/s/1kg
+    sleep(10s)
+    assert abs(height() - 26cm) < 0.01mm
+    given load() = 0kg
+    sleep(10s)
+    assert abs(height() - 26cm) < 0.01mm
+    given height() = 50cm
+    sleep(2s)
+    assert height() == 50cm
+}
+test "towards nothing" {
+    // every second it loses a tenth of what is left
+    given warmth() = 1.0 changing by -warmth() / 10s
+    sleep(10s)
+    assert abs(warmth() - 0.3679) < 0.001
+}
+--- tests
+=== changing by: the next test starts without it
+sensor fn height() -> cm
+test "first" {
+    given height() = 5cm changing by 1cm/s
+    sleep(1s)
+    assert abs(height() - 6cm) < 0.01mm
+}
+test "second" { assert height() == 6cm }
+--- fails gave it no reading. Write `given height() = ...`
+=== changing by: the rate is the reading's unit in a second
+sensor fn height() -> cm
+test "t" { given height() = 10cm changing by 2kg/s }
+--- error D011 so it changes by `m` in a second
+=== changing by: not with a variable of the test
+sensor fn height() -> cm
+test "t" {
+    let k = 2cm/s
+    given height() = 10cm changing by k
+}
+--- error D007 nothing called `k` here
+=== changing by: only a measurement or a float
+sensor fn lid() -> bool
+test "t" { given lid() = true changing by 1/1s }
+--- error D065 can't change by a rate
+=== changing by: not a sensor with values
+sensor fn angle(joint: int) -> deg
+test "t" { given angle(2) = 10deg changing by 1deg/s }
+--- error D003 asked with values
+=== changing by: something to start from
+sensor fn height() -> cm? fresh 1s
+test "t" { given height() = none changing by 1cm/s }
+--- fails needs one to start from
 === given and sent can still be names
 fn main() {
     var given = 1
