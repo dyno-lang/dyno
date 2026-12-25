@@ -69,6 +69,9 @@ pub struct Gen<'a> {
     deep: Option<(*const HB, usize, String)>,
     /// What is known about whole numbers that never change after they are set.
     known: HashMap<usize, (i128, i128)>,
+    /// Places where a list is read or written inside a loop that was shown,
+    /// before its first round, to stay inside that list.
+    sure: HashSet<(u32, u32, u32)>,
     /// The fields a function uses of a parameter, if it doesn't use all.
     touched: HashMap<(usize, usize), Option<HashSet<String>>>,
     /// Programs that drive motors look at the rules in every round of a loop.
@@ -86,6 +89,32 @@ pub struct Gen<'a> {
     wrong: Vec<String>,
     /// A test gave a reading a rate, so the tests have a world that moves on with their clock.
     world: bool,
+}
+
+/// `v`, `v + k`, `k + v` or `v - k`: it goes up by one when `v` does.
+fn steps_with(e: &TE, v: usize, fixed: &dyn Fn(usize) -> bool) -> bool {
+    if e.ty != Ty::Int(INT) {
+        return false;
+    }
+    match &e.kind {
+        E::Var(x) => *x == v,
+        E::Bin("+", a, b) => steps_with(a, v, fixed) && still(b, v, fixed) || still(a, v, fixed) && steps_with(b, v, fixed),
+        E::Bin("-", a, b) => steps_with(a, v, fixed) && still(b, v, fixed),
+        _ => false,
+    }
+}
+
+/// Whole numbers and variables that the loop over `v` leaves alone.
+fn still(e: &TE, v: usize, fixed: &dyn Fn(usize) -> bool) -> bool {
+    if e.ty != Ty::Int(INT) {
+        return false;
+    }
+    match &e.kind {
+        E::Int(_) => true,
+        E::Var(x) => *x != v && fixed(*x),
+        E::Bin("+" | "-" | "*", a, b) => still(a, v, fixed) && still(b, v, fixed),
+        _ => false,
+    }
 }
 
 macro_rules! ln {
@@ -242,6 +271,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         lent: HashSet::new(),
         deep: None,
         known: HashMap::new(),
+        sure: HashSet::new(),
         touched: HashMap::new(),
         motors: false,
         costs: vec![],
@@ -2070,6 +2100,74 @@ impl Gen<'_> {
         Some(format!("}}\nif ({n} < {end}) break;"))
     }
 
+    /// The places in the body of a loop over `v` where a list is asked for item
+    /// `v`, `v + k` or `v - k`, with a `k` that the loop doesn't change, while
+    /// nothing in the body can change how long that list is. Each comes with
+    /// its list, and is known by the span of its index.
+    fn sure_of(&self, v: usize, body: &HB) -> Vec<(TE, TE)> {
+        const QUIET: &[&str] = &["len", "sqrt", "abs", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "floor", "ceil", "round", "clamp", "in_range", "byte"];
+        let mut plain = true;
+        // variables that the body makes, gives away or assigns to
+        let mut set: HashSet<usize> = HashSet::new();
+        // how often a variable is named, and how often as the list of an index or of `.len`
+        let mut named: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut found: Vec<(Span, TE, TE)> = vec![];
+        walk(body, &mut |n| {
+            match n {
+                crate::hir::Node::Stmt(HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::Every(..)) => plain = false,
+                crate::hir::Node::Stmt(HS::Let(u, _)) => {
+                    set.insert(*u);
+                }
+                // `xs[i] = x` leaves the length of `xs` alone, and `xs = ys` names it outside an index
+                crate::hir::Node::Stmt(HS::Assign(TE { kind: E::Var(u), .. }, _, _)) => {
+                    set.insert(*u);
+                }
+                crate::hir::Node::Stmt(_) => {}
+                crate::hir::Node::Expr(e) => match &e.kind {
+                    // what a function does is not looked at here: it may wait, and in a
+                    // `together` another loop then has its turn with the same lists
+                    E::Call(..) | E::Within(..) | E::Arena(..) => plain = false,
+                    E::Prim(p, _) if !QUIET.contains(p) => plain = false,
+                    E::Move(u) => {
+                        set.insert(*u);
+                    }
+                    E::Var(u) => named.entry(*u).or_default().0 += 1,
+                    E::Index(l, i) => {
+                        if let E::Var(u) = l.kind {
+                            named.entry(u).or_default().1 += 1;
+                            found.push((e.span, (**l).clone(), (**i).clone()));
+                        }
+                    }
+                    E::Prim("len", a) => {
+                        if let E::Var(u) = a[0].kind {
+                            named.entry(u).or_default().1 += 1;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            true
+        });
+        if !plain || set.contains(&v) {
+            return vec![];
+        }
+        let fixed = |u: usize| !set.contains(&u);
+        let mut out = vec![];
+        for (place, l, mut i) in found {
+            let E::Var(u) = l.kind else { continue };
+            if !matches!(l.ty, Ty::List(_)) || self.in_columns(&l.ty) || self.cells.contains_key(&u) || set.contains(&u) {
+                continue;
+            }
+            if named[&u].0 != named[&u].1 || !steps_with(&i, v, &fixed) {
+                continue;
+            }
+            // the place is known by where its index stands
+            i.span = place;
+            out.push((l, i));
+        }
+        out
+    }
+
     fn checkpoint(&mut self) {
         for i in 0..self.scopes.len() {
             if let Kind::Within { end, label } = self.scopes[i].kind.clone() {
@@ -2151,15 +2249,46 @@ impl Gen<'_> {
                 }
                 let hi = if *closed { self.temp(&b.ty, &format!("{hi} + 1")) } else { hi };
                 let rounds = self.rounds(*v, a, b, *closed);
-                let rest = self.open_loop((&t, &n, &lo, &hi), rounds, body);
-                self.push(Kind::Loop);
-                self.checkpoint();
-                self.block(body, None);
-                self.pop();
-                if let Some(r) = rest {
-                    ln!(self, "{r}");
+                // A C compiler that can't move the look at an index out of a loop
+                // leaves the loop slow. So the loop is written twice: if the first
+                // and the last round are inside their lists, the rounds between are
+                // too, and it runs without looking. Otherwise it runs as written,
+                // and stops in the round where it has to.
+                let sites = if self.release && a.ty == Ty::Int(INT) { self.sure_of(*v, body) } else { vec![] };
+                let mut ways = vec![false];
+                if !sites.is_empty() {
+                    let ok = self.name();
+                    ln!(self, "bool {ok} = {lo} < {hi};\nif ({ok}) {{\n{t} {n} = {lo};");
+                    for (list, at) in &sites {
+                        let c = self.val(list);
+                        let i = self.val(at);
+                        let first = self.temp(&at.ty, &i);
+                        ln!(self, "{ok} = {ok} && (uint64_t){first} < (uint64_t){c}.len && (uint64_t){hi} - 1 - (uint64_t){lo} < (uint64_t){c}.len - (uint64_t){first};");
+                    }
+                    ln!(self, "}}\nif ({ok}) {{");
+                    ways = vec![true, false];
                 }
-                ln!(self, "}}");
+                for fast in ways {
+                    let keys: Vec<(u32, u32, u32)> = if fast { sites.iter().map(|(_, at)| at.span).map(|s| (s.file, s.lo, s.hi)).collect() } else { vec![] };
+                    let new: Vec<(u32, u32, u32)> = keys.into_iter().filter(|k| self.sure.insert(*k)).collect();
+                    let rest = self.open_loop((&t, &n, &lo, &hi), rounds, body);
+                    self.push(Kind::Loop);
+                    self.checkpoint();
+                    self.block(body, None);
+                    self.pop();
+                    if let Some(r) = rest {
+                        ln!(self, "{r}");
+                    }
+                    ln!(self, "}}");
+                    for k in new {
+                        self.sure.remove(&k);
+                    }
+                    if fast {
+                        ln!(self, "}} else {{");
+                    } else if !sites.is_empty() {
+                        ln!(self, "}}");
+                    }
+                }
             }
             HS::ForItems(v, e, body, parallel) => {
                 let x = match &e.ty {
@@ -2525,6 +2654,7 @@ impl Gen<'_> {
                         _ if self.limits(i).map_or(false, |(lo, hi)| lo >= 0 && hi < *n as i128) => format!("{c}.a[{i2}]"),
                         _ => format!("{c}.a[dy_ix({i2}, {n}, {loc})]"),
                     },
+                    _ if self.sure.contains(&(e.span.file, e.span.lo, e.span.hi)) => format!("{c}.p[{i2}]"),
                     _ => format!("{c}.p[dy_ix({i2}, {c}.len, {loc})]"),
                 }
             }
