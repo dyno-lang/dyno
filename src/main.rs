@@ -200,10 +200,12 @@ fn main() {
     }
     // WebAssembly has no threads. Its one stack starts at the address it was
     // linked with and ends at zero, so a place on it says how much there is.
+    // A program gets 1 MB of it to call itself in: the browser keeps a stack
+    // of its own next to this one, and that one must not be the first to fill.
     #[cfg(target_family = "wasm")]
     {
         let here = 0u8;
-        run::STACK.store(&here as *const u8 as usize, std::sync::atomic::Ordering::Relaxed);
+        run::STACK.store((&here as *const u8 as usize).min(1 << 20), std::sync::atomic::Ordering::Relaxed);
     }
     start()
 }
