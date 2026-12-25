@@ -387,7 +387,10 @@ def main():
         if opt.pieces:
             for i in range(0, len(data), 3):
                 os.write(ours, data[i:i + 3])
-                time.sleep(0.0004)
+                # no sleep: the shortest one is longer on some machines than a servo may take to answer
+                until = time.monotonic() + 0.0002
+                while time.monotonic() < until:
+                    pass
         else:
             os.write(ours, data)
 
