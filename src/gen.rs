@@ -7,6 +7,9 @@ use crate::hir::*;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+mod ros2;
+pub use ros2::Node;
+
 #[derive(Clone)]
 struct Drop {
     c: String,
@@ -168,7 +171,25 @@ fn c_name(i: usize, f: &FnInst) -> String {
 }
 
 /// Gives the settings that go above the runtime, and the program itself.
-pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, mcu: bool) -> (String, String, String, String) {
+/// What a library is for: C code that calls it, the firmware of a
+/// microcontroller, or a ROS 2 node.
+#[derive(Clone, Copy, PartialEq)]
+pub enum For {
+    C,
+    Mcu,
+    Ros2,
+}
+
+pub struct Made {
+    pub settings: String,
+    pub body: String,
+    pub header: String,
+    pub python: String,
+    pub node: Option<Result<Node, Vec<String>>>,
+}
+
+pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib: Option<&str>, use_: For) -> Made {
+    let mcu = use_ == For::Mcu;
     let mut g = Gen {
         ck,
         src,
@@ -279,13 +300,14 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             let name = format!("{}_{}", c_word(lib.unwrap()), f.name);
             write!(end, "{line} DY_SYMBOL({name});\n{line} {{\ndy_enter({});\n{body}}}\n", c_text(&name)).unwrap();
         }
-        // on a microcontroller the firmware starts the program
-        if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| mcu && f.name == "main" && !f.test) {
+        // on a microcontroller the firmware starts the program, and in a ROS 2 node the node
+        if let Some((i, f)) = insts.iter().enumerate().find(|(_, f)| use_ != For::C && f.name == "main" && !f.test) {
             let name = format!("{}_main", c_word(lib.unwrap()));
             write!(end, "void e_main(void) DY_SYMBOL({name});\nvoid e_main(void) {{\ndy_enter({});\n", c_text(&name)).unwrap();
             if let Some((_, e)) = f.ret.as_result() {
                 let show = g.show(e, "&b", "r.u.v1.a0", false);
-                write!(end, "{} r = f{i}_main();\nif (r.tag == 1) {{\ndy_str b = {{0}};\n{show}\ndy_shut_down(true);\ndy_say(\"error: \");\ndy_put(b.p, b.len);\ndy_say(\"\\n\");\ndy_stop();\n}}\n", g.cty(&f.ret)).unwrap();
+                let say = if mcu { "dy_say(\"error: \");\ndy_put(b.p, b.len);\ndy_say(\"\\n\");" } else { "fflush(stdout);\nfprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);" };
+                write!(end, "{} r = f{i}_main();\nif (r.tag == 1) {{\ndy_str b = {{0}};\n{show}\ndy_shut_down(true);\n{say}\ndy_stop();\n}}\n", g.cty(&f.ret)).unwrap();
             } else {
                 writeln!(end, "f{i}_main();").unwrap();
             }
@@ -390,16 +412,19 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         }
         code.push_str("}\n");
     }
-    let (mut header, mut python) = (String::new(), String::new());
+    let (mut header, mut python, mut node) = (String::new(), String::new(), None);
     if let Some(name) = lib {
         settings.push_str("#define DY_LIB\n");
         if !mcu {
             writeln!(settings, "#define DY_API(name) {}_dyno_##name", c_word(name)).unwrap();
         }
-        header = g.header(name, !motors.is_empty(), mcu);
+        header = g.header(name, !motors.is_empty(), use_);
         python = g.python(name, !motors.is_empty());
+        if use_ == For::Ros2 {
+            node = Some(g.ros2(name));
+        }
     }
-    (settings, format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python)
+    Made { settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node }
 }
 
 /// The name of a library as the first part of the names of its functions.
@@ -1161,7 +1186,8 @@ impl Gen<'_> {
     }
 
     /// The header of a library: what C can call, and what it has to bring.
-    fn header(&mut self, lib: &str, motors: bool, mcu: bool) -> String {
+    fn header(&mut self, lib: &str, motors: bool, use_: For) -> String {
+        let mcu = use_ == For::Mcu;
         let insts = std::mem::take(&mut self.ck.insts);
         let guard = c_word(lib).to_ascii_uppercase();
         let file = &self.src.files[0];
@@ -1181,10 +1207,10 @@ impl Gen<'_> {
             }
             writeln!(h, "// {sig}\n{};", self.export(i, f, &c_word(lib)).0).unwrap();
         }
+        if use_ != For::C && insts.iter().any(|f| f.name == "main" && !f.test) {
+            write!(h, "\n// Runs `main`. When it comes back, every motor has its `off` value.\nvoid {}_main(void);\n", c_word(lib)).unwrap();
+        }
         if mcu {
-            if insts.iter().any(|f| f.name == "main" && !f.test) {
-                write!(h, "\n// Runs `main`. When it comes back, every motor has its `off` value.\nvoid {}_main(void);\n", c_word(lib)).unwrap();
-            }
             h.push_str("\n// Call this from a timer interrupt, every millisecond or so. It says when the\n// rules of the motors are due. If a motor is on and the program doesn't come\n// round to them for a tenth of a second, it gives every motor its `off` value\n// from inside the interrupt and calls `dyno_halt`.\nvoid dyno_tick(void);\n// Says where the stack of the program ends: its lowest address. Then a function\n// that never stops calling itself ends with a message before the stack is full.\nvoid dyno_stack(void *lowest);\n");
         }
         if mcu {

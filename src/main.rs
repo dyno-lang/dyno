@@ -11,6 +11,7 @@ mod units;
 use ast::Program;
 use diag::*;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
@@ -27,14 +28,15 @@ dyno 0.1.1
   dyno emit file.dy           print the C code
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
+  dyno ros2 file.dy           write a ROS 2 package with the program as a node
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
 `extern fn`.
 
 options
-  -o name      name of the program that `build` writes, of the library, or of
-               the files for a microcontroller
+  -o name      name of the program that `build` writes, of the library, of
+               the files for a microcontroller, or of the ROS 2 package
   --release    optimise, and stop checking whole numbers for overflow
   --native     use every instruction this computer has
   --sanitize   build with the address and undefined behaviour sanitizers
@@ -75,6 +77,93 @@ fn load(path: &Path, src: &mut Sources, units: &mut parser::Units, out: &mut Pro
 
 static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+/// Writes the package: the program as C, the node around it, and what colcon
+/// needs to build them.
+#[allow(clippy::too_many_arguments)]
+fn ros2(at: &Path, name: &str, file: &str, linked: &[String], release: bool, code: &str, header: &str, node: &gen::Node) {
+    let write = |to: PathBuf, text: &str| std::fs::write(&to, text).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", to.display())));
+    let src = at.join("src");
+    std::fs::create_dir_all(&src).unwrap_or_else(|e| fail(&format!("can't make the folder {}: {e}", src.display())));
+    let mut sources = format!("src/{name}_node.cpp src/{name}.dy.c");
+    for l in linked {
+        let to = Path::new(l).file_name().unwrap_or_else(|| fail(&format!("{l} is not a file")));
+        if [format!("{name}.dy.c"), format!("{name}_node.cpp"), format!("{name}.h")].iter().any(|taken| to.to_string_lossy() == *taken) {
+            fail(&format!("the package has a {} of its own. Give {l} another name", to.to_string_lossy()));
+        }
+        std::fs::copy(l, src.join(to)).unwrap_or_else(|e| fail(&format!("can't read {l}: {e}")));
+        write!(sources, " src/{}", to.to_string_lossy()).unwrap();
+    }
+    let from = Path::new(file).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+    let mut packages: Vec<&str> = node.topics.iter().filter_map(|t| t[2].split('/').next()).collect();
+    packages.sort();
+    packages.dedup();
+    let find: String = packages.iter().map(|p| format!("find_package({p} REQUIRED)\n")).collect();
+    let targets: String = packages.iter().map(|p| format!(" ${{{p}_TARGETS}}")).collect();
+    write(src.join(format!("{name}.dy.c")), code);
+    write(src.join(format!("{name}.h")), header);
+    write(src.join(format!("{name}_node.cpp")), &node.cpp);
+    write(
+        at.join("CMakeLists.txt"),
+        &format!(
+            "# Written by `dyno ros2 {from}`. Change {from} and run it again.
+cmake_minimum_required(VERSION 3.8)
+project({name} C CXX)
+
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_C_STANDARD 11)
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+{find}find_package(Threads REQUIRED)
+
+add_executable({name}_node {sources})
+# {name}.dy.c is the program as C. Dyno has checked it, and it counts on these flags.
+set_source_files_properties(src/{name}.dy.c PROPERTIES COMPILE_OPTIONS \"-w;-fwrapv;-fno-strict-aliasing{}\")
+target_link_libraries({name}_node m Threads::Threads rclcpp::rclcpp{targets})
+
+install(TARGETS {name}_node DESTINATION lib/${{PROJECT_NAME}})
+
+ament_package()
+",
+            if release { ";-O3" } else { "" }
+        ),
+    );
+    // this one is yours: who looks after the package, and its licence
+    let package = at.join("package.xml");
+    if !package.exists() {
+        let depends: String = packages.iter().map(|p| format!("  <depend>{p}</depend>\n")).collect();
+        write(
+            package,
+            &format!(
+                "<?xml version=\"1.0\"?>
+<package format=\"3\">
+  <name>{name}</name>
+  <version>0.0.0</version>
+  <description>{from} as a ROS 2 node</description>
+  <maintainer email=\"you@example.com\">you</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+{depends}
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
+"
+            ),
+        );
+    }
+    println!("{} is a ROS 2 package now. Its node is `{name}_node`, with these topics:", at.display());
+    let wide = node.topics.iter().map(|t| t[1].len()).max().unwrap_or(0);
+    for t in &node.topics {
+        println!("  {:<3}  {:<wide$}  {}", t[0], t[1], t[2]);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut flags = HashSet::new();
@@ -102,7 +191,7 @@ fn main() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit", "lib", "mcu"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
     JSON.set(flags.contains("--json")).unwrap();
@@ -116,9 +205,10 @@ fn main() {
     let testing = cmd == "test" || (cmd == "emit" && flags.contains("--tests"));
     ck.program(&program);
     let mcu = cmd == "mcu" || (cmd == "emit" && flags.contains("--mcu"));
-    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build")) {
+    let ros = cmd == "ros2";
+    if ck.errors.is_empty() && (mcu || matches!(cmd.as_str(), "run" | "build" | "ros2")) {
         match program.funcs.iter().find(|f| f.name == "main") {
-            None if mcu => {}
+            None if mcu || ros => {}
             None => fail(&format!("{file} has no `fn main()`")),
             Some(f) if !f.params.is_empty() || !f.generics.is_empty() => {
                 ck.errors.push(*diag("D018", f.span, "`main` takes no values"));
@@ -148,16 +238,16 @@ fn main() {
     if cmd == "check" {
         return;
     }
-    let as_lib = mcu || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
+    let as_lib = mcu || ros || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
     // `-o out/arm` writes out/arm.h and out/libarm.a
     let lib_at = PathBuf::from(output.clone().unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned()));
     let lib_name = lib_at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     if as_lib {
         let mut exported = program.funcs.iter().filter(|f| f.role == ast::Role::Export).peekable();
         let main = program.funcs.iter().any(|f| f.name == "main");
-        if exported.peek().is_none() && !(mcu && main) {
-            if mcu {
-                fail(&format!("{file} has no `fn main()` and exports nothing. The firmware needs one of them to call"));
+        if exported.peek().is_none() && !((mcu || ros) && main) {
+            if mcu || ros {
+                fail(&format!("{file} has no `fn main()` and exports nothing. The {} needs one of them to call", if mcu { "firmware" } else { "node" }));
             }
             fail(&format!("{file} exports nothing. Write `export fn` before the functions that C may call"));
         }
@@ -180,6 +270,19 @@ fn main() {
     if cmd == "lib" && !shared && !linked.is_empty() {
         fail("`dyno lib` takes the program alone. Its C code is linked where the library is used, or goes into the library with `--shared`");
     }
+    if ros {
+        // the name of a ROS 2 package
+        if !lib_name.starts_with(|c: char| c.is_ascii_lowercase()) || !lib_name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+            fail(&format!("`{lib_name}` can't be the name of a ROS 2 package: small letters, digits and `_`, and a letter first. Give it another one with `-o`"));
+        }
+        if let Some(l) = linked.iter().find(|l| ![".c", ".cc", ".cpp"].iter().any(|end| l.ends_with(end))) {
+            fail(&format!("{l} is not C or C++ code. What comes after the program is built with the package"));
+        }
+        // an `extern fn` that is no motor and no sensor isn't a topic
+        if let (true, Some(f)) = (linked.is_empty(), program.funcs.iter().find(|f| f.ext && f.role == ast::Role::Plain)) {
+            fail(&format!("`{}` is an `extern fn`, and the node has no C code for it. Put the C file after the program: `dyno ros2 {file} hw.c`", f.name));
+        }
+    }
     if matches!(cmd.as_str(), "lib" | "mcu") {
         if let Some(dir) = lib_at.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(&format!("can't make the folder {}: {e}", dir.display())));
@@ -190,11 +293,17 @@ fn main() {
         return;
     }
     let release = flags.contains("--release");
-    let (settings, body, header, python) = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), mcu);
+    let use_ = if mcu { gen::For::Mcu } else if ros { gen::For::Ros2 } else { gen::For::C };
+    let gen::Made { settings, body, header, python, node } = gen::generate(&mut ck, &src, testing, release, as_lib.then_some(lib_name.as_str()), use_);
     let settings = format!("{settings}{}{}", if flags.contains("--host-clock") { "#define DY_HOST_CLOCK\n" } else { "" }, if mcu { "#define DY_BARE\n" } else { "" });
     let code = format!("{settings}{}{RUNTIME}\n{body}", if release { "" } else { "#define DY_CHECKED\n" });
     if cmd == "emit" {
         print!("{code}");
+        return;
+    }
+    if let Some(node) = node {
+        let node = node.unwrap_or_else(|wrong| fail(&format!("{}\n{file} can't be a ROS 2 node as it is", wrong.join("\n"))));
+        ros2(&lib_at, &lib_name, file, linked, release, &code, &header, &node);
         return;
     }
     if mcu {
