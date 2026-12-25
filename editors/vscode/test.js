@@ -302,7 +302,8 @@ const hw = path.join(dir, 'hw.dy');
 
     // ---- a server that stops in the middle: the old way from then on ----
     // this one ends its server when the file `stops.now` is there
-    const stops = file('stops', `#!/bin/sh\nif [ "$1" != lsp ]; then exec "${dyno}" "$@"; fi\n"${dyno}" lsp <&0 &\nwhile [ ! -e "$0.now" ]; do sleep 0.05; done\nkill $!\n`);
+    // (a shell gives a program in the background no input, so the input goes in as 3)
+    const stops = file('stops', `#!/bin/sh\nif [ "$1" != lsp ]; then exec "${dyno}" "$@"; fi\nexec 3<&0\n"${dyno}" lsp <&3 &\nwhile [ ! -e "$0.now" ]; do sleep 0.05; done\nkill $!\n`);
     fs.chmodSync(stops, 0o755);
     start(stops);
     b = doc(bad);
