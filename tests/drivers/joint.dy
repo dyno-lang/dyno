@@ -1,0 +1,30 @@
+// One joint on a bus servo, for tests/drivers.rs. It turns until a rule stops
+// it: at 1.2 rad, or when the servo says nothing any more.
+type Speed = -1rad/s..=1rad/s
+
+sensor fn joint_angle() -> rad? fresh 100ms
+
+motor fn joint(v: Speed)
+    when v <= 0rad/s || joint_angle() < 1.2rad
+    off 0rad/s
+
+fn main() {
+    let start = joint_angle() else {
+        print("no reading")
+        return
+    }
+    print("at {round(start / 1rad * 1000.0) / 1000.0}")
+    if !joint(0.5rad/s) {
+        print("refused")
+        return
+    }
+    print("on")
+    while sent(joint) != 0rad/s {
+        sleep(5ms)
+    }
+    if let end = joint_angle() {
+        print("stopped at {round(end / 1rad * 1000.0) / 1000.0}")
+    } else {
+        print("stopped without a reading")
+    }
+}
