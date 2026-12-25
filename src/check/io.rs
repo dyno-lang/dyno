@@ -6,6 +6,10 @@ use super::steady::{slow, Slow};
 use super::*;
 use crate::hir::visit;
 
+mod net;
+pub use net::{is_handle, structs, NET_FNS, TYPES};
+use net::{net_fn, shown};
+
 /// What a text can do. These are written in Dyno below, as the helpers of a
 /// list are. `to_float`, `bytes` and `text` are in the runtime.
 const TEXT_FNS: &[&str] = &["split", "lines", "trim", "starts_with", "ends_with", "contains", "find", "to_int"];
@@ -17,7 +21,7 @@ const OF_TEXT: &[&str] = &["slice", "copy", "split", "lines", "trim", "starts_wi
 pub const FILE_FNS: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists"];
 
 /// The names a program can call, for a hint about a name that is nearly one.
-pub(super) const NAMES: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written"];
+pub(super) const NAMES: &[&str] = &["read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "udp_open", "tcp_connect", "tcp_listen", "sent_to"];
 
 const TEXTS: &str = "
 fn starts_with(s: str, p: str) -> bool {
@@ -206,11 +210,14 @@ impl Checker {
         match t {
             Ty::Str => !matches!(n, "slice" | "copy" | "len"),
             Ty::List(_) => n == "text",
-            _ => false,
+            t => self.is_net_method(t, n),
         }
     }
 
     pub(super) fn text_method(&mut self, recv: TE, n: &str, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
+        if is_handle(&recv.ty).is_some() {
+            return self.net_method(recv, n, args, span);
+        }
         if TEXT_FNS.contains(&n) {
             let d = self.funcs[&format!("{n}'text")].clone();
             return self.call_fn(&d, Some(recv), args, h, span);
@@ -255,6 +262,9 @@ impl Checker {
 
     /// A call of one of the built-in functions of this file, if `n` is one.
     pub(super) fn io_call(&mut self, n: &str, args: &[(bool, Expr)], span: Span) -> Option<Res<TE>> {
+        if let Some(known) = ["udp_open", "tcp_connect", "tcp_listen", "sent_to", "tcp'given", "udp'given"].into_iter().find(|f| *f == n) {
+            return Some(self.net_call(known, args, span));
+        }
         let known = FILE_FNS.iter().chain(&["written", "file'given"]).find(|f| **f == n).copied()?;
         Some(self.io_fn(known, args, span))
     }
@@ -316,7 +326,7 @@ impl Checker {
             .map(|f| {
                 let mut found = None;
                 visit(&f.body, &mut |e| {
-                    found = found.or(file_fn(e));
+                    found = found.or(file_fn(e)).or(net_fn(e));
                     found.is_none()
                 });
                 found
@@ -328,12 +338,17 @@ impl Checker {
                 all.sort();
                 if let Some(f) = all.first() {
                     let n = uses[*f].unwrap();
-                    let mut d = diag_hint("D053", span, format!("a parallel loop can't use `{n}`, a file belongs to one thread"), "read the file before the loop and write after it, and work the values out in the loop");
+                    let mut d = if NET_FNS.contains(&n) {
+                        diag_hint("D053", span, format!("a parallel loop can't use `{}`, a connection belongs to one thread", shown(n)), "do the sending and receiving before the loop or after it, and work the values out in the loop")
+                    } else {
+                        diag_hint("D053", span, format!("a parallel loop can't use `{n}`, a file belongs to one thread"), "read the file before the loop and write after it, and work the values out in the loop")
+                    };
                     d.notes.extend(self.via_note(span, g));
                     self.errors.push(*d);
                 }
             }
         }
+        self.check_net_rows();
     }
 
     /// `dyno mcu`: what the program has that needs an operating system.
@@ -343,6 +358,9 @@ impl Checker {
             visit(&f.body, &mut |e| {
                 if let Some(n) = file_fn(e) {
                     out.push(*diag_hint("D089", e.span, format!("`{n}` needs a file system, and a microcontroller has none"), "keep the values in the program, or let the firmware hand them over through an `extern fn`"));
+                }
+                if let Some(n) = net_fn(e) {
+                    out.push(*diag_hint("D089", e.span, format!("`{}` needs the network of an operating system, and a microcontroller has none", shown(n)), "let the firmware talk to the network, and hand the bytes over through an `extern fn`"));
                 }
                 true
             });
@@ -360,6 +378,10 @@ impl Checker {
             E::Prim("text", _) => slow(e.span, "`text`", "makes a new text, which needs memory", MEMORY, text),
             E::Prim("read_file" | "read_bytes" | "file_exists", _) => slow(e.span, format!("`{}`", file_fn(e).unwrap()), "waits for the disk", WAIT, "read the file before the loop"),
             E::Prim("write_file" | "write_bytes" | "append_file", _) => slow(e.span, format!("`{}`", file_fn(e).unwrap()), "waits for the disk", WAIT, "keep the values, and write them from a loop that is not `steady`"),
+            E::Prim("udp_open" | "tcp_listen" | "tcp_connect", _) => slow(e.span, format!("`{}`", net_fn(e).unwrap()), "waits for the network", WAIT, "open it before the loop"),
+            E::Prim("udp_receive" | "tcp_receive" | "accept", _) => slow(e.span, format!("`{}`", shown(net_fn(e).unwrap())), "waits for the network", WAIT, "receive in a loop that is not `steady`, and hand the values over"),
+            E::Prim("udp_send" | "tcp_send", _) => slow(e.span, "`send`", "goes through the system, which can make it wait", WAIT, "keep the values, and send them from a loop that is not `steady`"),
+            E::Prim("close", _) => slow(e.span, "`close`", "goes through the system, which can make it wait", WAIT, "close it after the loop"),
             E::Call(g, _) => match self.insts[*g].name.strip_suffix("'text")? {
                 n @ ("split" | "lines") => slow(e.span, format!("`{n}`"), "makes a new list, which needs memory", MEMORY, "split the text before the loop"),
                 "trim" => slow(e.span, "`trim`", "makes a new text, which needs memory", MEMORY, text),
@@ -371,6 +393,9 @@ impl Checker {
 
     /// And what the rule of a motor can't have.
     pub(super) fn rule_io(&mut self, e: &TE) -> Option<Slow> {
+        if let Some(n) = net_fn(e) {
+            return slow(e.span, format!("calls `{}`", shown(n)), "", "can't use the network", "a rule is looked at every few milliseconds, also when nobody calls the motor. Receive in the program, keep what came, and give the motor a value that fits");
+        }
         let n = file_fn(e)?;
         slow(e.span, format!("calls `{n}`"), "", "can't use a file", "a rule is looked at every few milliseconds, also when nobody calls the motor. Read the file once in the program, and give the motor a value that fits")
     }

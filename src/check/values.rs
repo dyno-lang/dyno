@@ -355,8 +355,9 @@ impl Checker {
         // its own copies of what it uses from around it, made here
         let held = std::mem::take(&mut cx.held);
         let mut copies = vec![];
-        for (_, _, out) in &held {
+        for (n, _, out) in &held {
             let t = self.cx.vars[*out].ty.clone();
+            self.no_copy(&t, span, Some(n))?;
             let e = te(E::Var(*out), t.clone(), span);
             copies.push(if self.needs_drop(&t) { te(E::Copy(Box::new(e)), t, span) } else { e });
         }

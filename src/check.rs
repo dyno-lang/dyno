@@ -307,7 +307,7 @@ impl Checker {
             mk("Result", &["T", "E"], vec![var("ok", &["T"]), var("err", &["E"])]),
         ]);
         Checker {
-            structs: frames::structs().into_iter().map(|s| (s.name.clone(), Rc::new(s))).collect(),
+            structs: frames::structs().into_iter().chain(io::structs()).map(|s| (s.name.clone(), Rc::new(s))).collect(),
             enums,
             ranges: HashMap::new(),
             consts: HashMap::new(),
@@ -433,11 +433,12 @@ impl Checker {
 
     fn declare(&mut self, p: &Program) -> Res<()> {
         let mut names: HashMap<String, Span> = HashMap::new();
-        for n in ["Option", "Result"] {
-            names.insert(n.into(), Span::default());
+        for n in ["Option", "Result"].iter().chain(io::TYPES) {
+            names.insert(n.to_string(), Span::default());
         }
         let mut claim = |n: &str, s: Span| match names.insert(n.to_string(), s) {
             Some(_) if n == "Option" || n == "Result" => err_hint("D005", s, format!("`{n}` is built in"), "pick another name, such as `Outcome`"),
+            Some(_) if io::TYPES.contains(&n) => err_hint("D005", s, format!("`{n}` is built in"), format!("pick another name, such as `My{n}`")),
             Some(_) => err("D005", s, format!("`{n}` is declared twice")),
             None => Ok(()),
         };
@@ -734,6 +735,7 @@ impl Checker {
         match t {
             Ty::Str | Ty::List(_) | Ty::Map(..) | Ty::Fn(..) => true,
             Ty::Array(t, _) => self.needs_drop(t),
+            Ty::Named(..) if io::is_handle(t).is_some() => true,
             Ty::Named(..) => self.parts(t).unwrap_or_default().iter().any(|p| self.needs_drop(p)),
             _ => false,
         }
@@ -2353,6 +2355,7 @@ impl Checker {
         if let Some(r) = self.frame_field(&b, n, span) {
             return r;
         }
+        self.no_handle_field(&b.ty, n, span)?;
         let fields = self.fields(&b.ty)?;
         if let Some((_, t)) = fields.iter().find(|f| f.0 == n) {
             if !is_place(&b) && self.needs_drop(&b.ty) && self.needs_drop(t) {
@@ -2410,6 +2413,7 @@ impl Checker {
         let Some(s) = self.structs.get(n).cloned() else {
             return self.unknown_type(n, *nspan);
         };
+        self.no_handle_by_hand(n, span)?;
         if s.machine && self.cx.machine.as_deref() != Some(n) {
             return err_hint("D033", span, format!("`{n}` is a machine, so it always starts from its starting values"), format!("write `{n}()`"));
         }
@@ -2599,6 +2603,7 @@ impl Checker {
                 if matches!(a, Ty::Unit | Ty::Never) {
                     return err("D014", span, "there are no values to compare");
                 }
+                self.no_compare(&a, span)?;
                 if self.holds_fn(&a) {
                     let what = if matches!(a, Ty::Fn(..)) { "function values can't be compared".to_string() } else { format!("a `{a}` holds a function value, and those can't be compared") };
                     return err_hint("D079", span, what, "two functions can do the same thing and still be two. Compare what they give, or the other fields");
@@ -2796,6 +2801,7 @@ impl Checker {
                 let recv = self.check(b, H::None)?;
                 if n == "copy" && args.is_empty() {
                     let t = recv.ty.clone();
+                    self.no_copy(&t, span, None)?;
                     if !is_place(&recv) || !self.needs_drop(&t) {
                         return Ok(recv);
                     }
