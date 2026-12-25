@@ -463,7 +463,11 @@ impl Checker {
         let inst = &self.insts[i];
         let takes: Vec<Ty> = inst.params.iter().map(|p| inst.vars[p.0].ty.clone()).collect();
         let t = Ty::Fn(takes.into(), Rc::new(inst.ret.clone()));
-        self.values.entry(t.clone()).or_default().push((i, span));
+        // once is enough, however often it is used: the first place is the one an error shows
+        let known = self.values.entry(t.clone()).or_default();
+        if !known.iter().any(|v| v.0 == i) {
+            known.push((i, span));
+        }
         Ok(te(E::Closure(i, vec![]), t, span))
     }
 

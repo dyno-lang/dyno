@@ -1388,3 +1388,24 @@ fn main() {
 }
 --- out
 [[], [42, 52], [62], [72, 82, 92, 102]]
+=== not replaced while it is called
+fn renew(mut f: fn(int) -> int) -> int {
+    f = fn(x) { x + 100 }
+    1
+}
+fn main() {
+    let k = "k".len
+    var f = fn(x: int) -> int { x + k }
+    print(f(renew(mut f)))
+}
+--- error D042 `f` can't change here: it is being called in the same expression
+=== a list of them is not changed while one is called
+fn swap_in(mut fs: [fn(int) -> int]) -> int {
+    fs[0] = fn(x) { x + 100 }
+    1
+}
+fn main() {
+    var fs = [fn(x: int) -> int { x }]
+    print(fs[0](swap_in(mut fs)))
+}
+--- error D042 `fs` can't change here: it is being called in the same expression
