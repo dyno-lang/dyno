@@ -1,0 +1,20 @@
+// What a program for a simulator can have besides motors and sensors, for
+// tests/sim.rs: C code of its own, a loop that runs in parallel on a robot,
+// and a `main` that fails.
+
+extern fn twice(n: int) -> int
+
+type Tone = 0..=9
+
+motor fn buzz(tone: Tone)
+    when true
+    off 0
+
+fn main() -> int ! str {
+    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    parallel for mut x in xs { x = twice(x) + int(now() / 1s) }
+    print("twice: {xs.sum()}")
+    buzz(5)
+    sleep(50ms)
+    fail "nothing more to do"
+}

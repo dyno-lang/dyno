@@ -1,0 +1,17 @@
+// Ctrl+C that comes while the program is at work, for tests/sim.rs. poke.c
+// raises it, so the next function of Python's that the program calls is
+// interrupted before it has begun.
+
+type Level = 0..=3
+
+extern fn interrupt()
+
+motor fn lamp(level: Level)
+    when true
+    off 0
+
+export fn poke() -> bool {
+    lamp(2)
+    interrupt()
+    lamp(3)
+}

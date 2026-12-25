@@ -1,0 +1,40 @@
+// Exported functions with the names that the Python module has for itself,
+// for tests/sim.rs.
+
+type Level = 0..=3
+
+motor fn lamp(level: Level)
+    when true
+    off 0
+
+export fn stop() -> bool {
+    lamp(0)
+}
+
+export fn look() -> int {
+    7
+}
+
+export fn call() -> bool {
+    lamp(2)
+}
+
+export fn give() -> int {
+    1
+}
+
+export fn main() {
+    print("main ran")
+}
+
+export fn time() -> s {
+    now()
+}
+
+export fn sensor() -> int {
+    3
+}
+
+export fn ran() -> int {
+    4
+}

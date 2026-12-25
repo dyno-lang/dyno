@@ -1,0 +1,112 @@
+// A winch that pays out rope, for tests/sim.rs. Python is its robot there:
+// tests/sim/host.py has the functions, and physics that it makes up.
+
+type Speed = -0.5m/s..=0.5m/s
+type Level = 0..=3
+
+frame Base
+frame Camera
+
+sensor fn rope() -> m? fresh 100ms
+sensor fn door_closed() -> bool
+sensor fn load(side: int) -> kg? fresh 1s
+sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn mount() -> Camera to Base? fresh 1s
+
+motor fn winch(v: Speed)
+    when v == 0m/s || door_closed()
+    when v <= 0m/s || rope() < 2m
+    off 0m/s
+
+motor fn lamp(level: Level)
+    when true
+    off 0
+
+motor fn brake(on: bool)
+    when true
+    off true on crash
+
+enum End {
+    There
+    Refused
+    Blind
+    Late
+}
+
+// Pays rope out until that much is out, or something is in the way.
+fn pay_out(target: m) -> End {
+    let end = within 20s {
+        var end = End.There
+        every 20ms {
+            let out = rope() else {
+                end = End.Blind
+                break
+            }
+            if out >= target { break }
+            if !winch(0.5m/s) {
+                end = End.Refused
+                break
+            }
+        }
+        end
+    } else {
+        End.Late
+    }
+    winch(0m/s)
+    end
+}
+
+fn main() {
+    brake(false)
+    print("to 1 m: {pay_out(1m)}")
+    print("to 3 m: {pay_out(3m)}")
+    // somebody opens the door while the rope comes in
+    if winch(-0.5m/s) { sleep(1s) }
+    print("coming in after a second: {sent(winch)}")
+    // and the sensor of the rope goes quiet while it goes out
+    sleep(1s)
+    if winch(0.1m/s) { sleep(1s) }
+    print("going out after a second: {sent(winch)}")
+}
+
+export fn lower(v: m/s) -> bool {
+    winch(Speed.clamp(v))
+}
+
+export fn length() -> m? {
+    rope()
+}
+
+export fn heavy(side: int) -> kg? {
+    load(side)
+}
+
+// Where the camera sees the hook, from the base.
+export fn spot() -> point in Base? {
+    let way = mount() else { return none }
+    some(way.apply(seen() else { return none }))
+}
+
+export fn light(level: int) -> bool {
+    lamp(Level.clamp(level))
+}
+
+export fn release() {
+    brake(false)
+}
+
+export fn third(i: int) -> int {
+    let xs = [1, 2, 3]
+    xs[i]
+}
+
+export fn wait(t: s) {
+    sleep(t)
+}
+
+test "the rope stops at two metres" {
+    given door_closed() = true
+    given rope() = 1.5m changing by sent(winch)
+    assert pay_out(3m) == End.Refused
+    assert abs((rope() else 0m) - 2m) < 2cm
+}
