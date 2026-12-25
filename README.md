@@ -167,6 +167,9 @@ goes through the rules you wrote.
 [examples/ros2](examples/ros2) is a ROS 2 node around such a library. Its tests
 run in a ROS 2 container after every push.
 
+[examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
+program and as a ROS 2 node, and says what was measured there.
+
 ## Making it fast
 
 Put one word in front of a struct and lists of it are stored field by field. A
@@ -257,6 +260,10 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 ## Not there yet
 
 No files, no network, no maps, no closures.
+
+It has moved one real robot so far: one joint of an arm, slowly, on one day.
+[examples/pincer1](examples/pincer1) has what was measured. More joints, faster
+moves and other robots are not tried.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
 needs no operating system, and the test programs give the same results that way
