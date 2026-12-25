@@ -14,7 +14,7 @@ motor fn drive(v: Speed)
 
 fn step() {
     let far = range_ahead() else { return }
-    drive(Speed.clamp((far - 20cm) / 2s))
+    let _ = drive(Speed.clamp((far - 20cm) / 2s))
 }
 
 fn main() {

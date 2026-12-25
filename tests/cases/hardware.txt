@@ -246,11 +246,11 @@ type Power = 0..=100
 sensor fn hw_lid() -> bool
 motor fn hw_power(p: Power) when hw_lid() off 0
 fn main() {
-    hw_power(7)
+    let _ = hw_power(7)
     let start = now()
     var n = 0
     while now() - start < 200ms { n = (n + 1) % 1000 }
-    hw_power(8)
+    let _ = hw_power(8)
     print("still here")
 }
 --- out
@@ -268,7 +268,7 @@ fn wait(start: s, n: int) -> int {
     wait(start, n - 1) + wait(start, n - 1)
 }
 fn main() {
-    hw_power(7)
+    let _ = hw_power(7)
     let n = wait(now(), 40)
     print("back {n > 0}")
 }
@@ -412,9 +412,9 @@ sensor fn hw_never() -> bool
 motor fn hw_power(p: Power) when p <= 50 || hw_never() off 0
 fn main() {
     print(sent(hw_power))
-    hw_power(40)
+    let _ = hw_power(40)
     print(sent(hw_power))
-    hw_power(90)
+    let _ = hw_power(90)
     print(sent(hw_power))
 }
 --- out
@@ -1084,3 +1084,90 @@ fn main() { print(level() else -1.0) }
 sensor fn level() -> float? fresh -5s
 fn main() { print(level() else -1.0) }
 --- error D009 say how old a reading of `level` may be
+=== motor: an answer that nobody hears
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn main() {
+    hw_power(60)
+}
+--- error D081 `hw_power` can say no, and the answer is ignored
+=== motor: an answer is heard, kept, passed on or let go
+type Power = 0..=100
+type Speed = -1m/s..=1m/s
+const STOP = 0m/s
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+motor fn hw_speed(v: Speed) when v == 0m/s || hw_lid() off 0m/s
+motor fn hw_brake(on: bool) when true off true
+fn ask() -> bool { hw_power(8) }
+fn main() {
+    if !hw_power(7) { print("no") }
+    let ok = hw_power(7)
+    let _ = hw_power(7)
+    print(ok && ask())
+    hw_power(0)
+    hw_speed(0cm/s)
+    hw_speed(STOP)
+    hw_brake(false)
+}
+--- out
+power 7
+power 7
+power 7
+power 8
+true
+power 0
+speed 0
+speed 0
+brake 0
+power 0
+speed 0
+brake 1
+=== motor: an answer dropped at the end of a branch
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn main() {
+    let far = true
+    if far { hw_power(60) } else { hw_power(0) }
+}
+--- error D081 `hw_power` can say no
+=== motor: an answer dropped in a loop, in a match and under a limit
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn main() {
+    for i in 0..3 { hw_power(Power.clamp(i)) }
+}
+--- error D081 `hw_power` can say no
+=== motor: an answer dropped in a match
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn main() {
+    match true {
+        true => hw_power(5)
+        false => hw_power(0)
+    }
+}
+--- error D081 `hw_power` can say no
+=== motor: an answer dropped under a limit
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+fn main() {
+    within 1s { hw_power(5) } else { hw_power(0) }
+}
+--- error D081 `hw_power` can say no
+=== motor: an answer dropped in a test
+type Power = 0..=100
+sensor fn lid() -> bool
+motor fn power(p: Power) when p == 0 || lid() off 0
+test "it runs" {
+    given lid() = true
+    power(60)
+    assert sent(power) == 60
+}
+fn main() { }
+--- error D081 `power` can say no

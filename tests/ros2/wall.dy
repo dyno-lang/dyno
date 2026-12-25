@@ -16,7 +16,7 @@ fn main() {
     while true {
         let v = Speed.clamp(wanted() else 0m/s)
         if v != sent(drive) {
-            drive(v)
+            let _ = drive(v)
         }
         sleep(10ms)
     }

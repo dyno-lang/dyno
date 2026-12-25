@@ -19,7 +19,7 @@ fn main() {
     var sum = 0.0
     every 10ms {
         let far = range_ahead() else { continue }
-        drive(Speed.clamp((far - 20cm) / 1s))
+        let _ = drive(Speed.clamp((far - 20cm) / 1s))
         round += 1
         sum += trim(round, 0.5)
         if let p = seen() { sum += p.x / 1m }

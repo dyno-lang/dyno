@@ -10,7 +10,7 @@ fn main() {
     var rounds = 0
     every 10ms {
         rounds += 1
-        drive(0.5m/s)
+        let _ = drive(0.5m/s)
         if rounds == 100 { break }
     }
     print("{rounds} rounds")
