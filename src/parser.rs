@@ -306,6 +306,9 @@ impl<'a> Parser<'a> {
     fn unit_decl(&mut self) -> Res<()> {
         self.bump();
         let (n, s) = self.ident("a unit name")?;
+        if ["int", "float", "bool", "str", "f32", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "point"].contains(&n.as_str()) {
+            return err_hint("D006", s, format!("`{n}` is a type, and can't be a unit too"), "give the unit a name of its own, as in `unit inch = 2.54cm`");
+        }
         self.need("=")?;
         let e = self.expr()?;
         let EK::Qty(v, d) = e.kind else {
@@ -951,6 +954,14 @@ impl<'a> Parser<'a> {
             }
             if prec == 6 && matches!(self.tok(), Tok::Op(o @ ("|" | "^" | "&")) if *o != op) {
                 return err("D003", s, "mixed bit operators need parentheses");
+            }
+            if op == "^" {
+                // in a unit `^` is a power, as in `m/s^2`, so `3 ^ 2` reads like 9
+                let bits = |e: &Expr| ["0x", "0b"].iter().any(|p| self.src[e.span.lo as usize..].trim_start_matches('-').starts_with(p));
+                let plain = |e: &Expr| matches!(e.kind, EK::Int(_)) && !bits(e);
+                if (plain(&l) || plain(&r)) && !bits(&l) && !bits(&r) {
+                    return err_hint("D010", s, "between whole numbers `^` flips bits, it is not a power", "multiply for a power: `n * n`. To flip bits, write the bits: `n ^ 0b10` or `n ^ 0x2`");
+                }
             }
             l = self.mk(lo, EK::Bin(op, Box::new(l), Box::new(r)));
         }
