@@ -456,7 +456,7 @@ units of the table in "The C side".
   slower or faster is not followed.
 
 `examples/ros2` is a package made this way, with a test that plays the topics
-around it. It is tried in ROS 2 Jazzy, on Linux.
+around it. It is tried in ROS 2 Humble and Jazzy, on Linux.
 
 If you write a node by hand around a `dyno lib` library instead, give the
 library a thread of its own and leave the thread that spins to ROS. On a real
