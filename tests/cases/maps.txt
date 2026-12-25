@@ -1217,3 +1217,17 @@ fn main() {
     print(k)
 }
 --- error D040 `k` was given away earlier
+=== of a map and its key that both stop the program, the map does
+fn main() {
+    let ms: [[str: int]] = [["a": 1]]
+    let ks = ["a"]
+    print(ms[7].get(ks[9]))
+}
+--- panic index 7 is outside a list of 1
+=== and so it is when the map is only asked
+fn main() {
+    let ms: [[str: int]] = [["a": 1]]
+    let ks = ["a"]
+    print(ms[7].has(ks[9]))
+}
+--- panic index 7 is outside a list of 1
