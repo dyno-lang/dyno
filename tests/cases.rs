@@ -196,8 +196,10 @@ fn direct(c: &Case, i: usize, dir: &Path, built: &(i32, String, String)) -> Resu
         let why = got.2.split_once(" is not run directly: ").map_or(got.2.as_str(), |w| w.1);
         return Ok(Some(why.to_string()));
     }
-    if let Some((_, why)) = NOT_DIRECT.iter().find(|n| c.name.contains(n.0)) {
-        return Ok(Some(why.to_string()));
+    // how many calls fit on the stack is up to the C compiler, so a program
+    // that fills it ends somewhere else here, or not at all
+    if got != *built && built.2.contains("the stack is full") {
+        return Ok(Some("the stack is full at another depth".into()));
     }
     if got != *built {
         return Err(format!("run directly it does something else than built
@@ -210,9 +212,6 @@ directly: exit {}
     }
     Ok(None)
 }
-
-/// Cases that run directly and are not held against the built program, each with its reason.
-const NOT_DIRECT: [(&str, &str); 1] = [("a chain too deep to let go of", "the built program runs out of stack where there is still room here")];
 
 fn start(c: &Case, i: usize, dir: &Path) -> Result<Option<String>, String> {
     let (kind, arg) = split(&c.kind);

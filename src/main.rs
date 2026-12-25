@@ -184,7 +184,7 @@ const TESTS_RUN_DIRECTLY: bool = true;
 fn main() {
     // A program that runs in here and calls itself deeply needs a deep stack.
     if std::env::args().any(|a| a == "test" || a == "--direct") {
-        for mb in [4096, 1024, 64] {
+        for mb in [1024, 256, 64] {
             run::STACK.store(mb << 20, std::sync::atomic::Ordering::Relaxed);
             if let Ok(t) = std::thread::Builder::new().stack_size(mb << 20).spawn(start) {
                 exit(if t.join().is_ok() { 0 } else { 101 });
