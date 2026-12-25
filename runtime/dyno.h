@@ -647,7 +647,7 @@ void dyno_tick(void) {
     }
     // the look that the last tick asked for is still open
     double t = dyno_now();
-    if (since < 0) since = t;
+    if (since < 0 || t < since) since = t;
     if (t - since <= 0.08) return;
     dy_shut_down(true);
     dy_say(dy_stuck_text);
@@ -1458,6 +1458,24 @@ static void dy_show_quoted(dy_str *b, dy_str s) {
 #ifdef DY_HOST_CLOCK
 extern double dyno_now(void);
 extern void dyno_sleep(double seconds);
+
+// The clock of the firmware has to count on. After a jump back every wait
+// would be as long as the jump, so the program stops there. A step of less
+// than a millisecond is the clock being unsure, and no time has passed.
+static double dy_host_now(void) {
+    static double last;
+    static bool any;
+    double t = dyno_now();
+    if (any && t < last) {
+        DY_IF_NOT(last - t <= 0.001) {
+            last = t;
+            dy_panic("dyno_now", "the clock went back, and it has to count on");
+        }
+        t = last;
+    }
+    any = true;
+    return last = t;
+}
 #endif
 
 static double dy_now(void) {
@@ -1472,12 +1490,19 @@ static double dy_now(void) {
         return dy_virtual_now += 1e-6;
     }
 #ifdef DY_HOST_CLOCK
-    return dyno_now();
+    return dy_host_now();
 #elif defined(DY_RECORD)
     return dy_rec_clock();
 #else
     return dy_clock();
 #endif
+}
+
+// A reading is good for a while after it was taken. One from later than now
+// was taken by a clock that has gone back since, and is not.
+static bool dy_fresh(double at, double limit) {
+    double age = dy_now() - at;
+    return age >= 0 && age <= limit;
 }
 
 static void dy_wait(double d) {

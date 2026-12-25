@@ -1507,7 +1507,7 @@ impl Gen<'_> {
                 let t = self.cty(&f.ret);
                 write!(proto, "\nstatic struct {{ bool any, held; double at; {t} last; }} s_{name};").unwrap();
                 let limit = at(self, "fresh");
-                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_now() - s_{name}.at <= {limit}()) {{\ns_{name}.held = true;\nreturn s_{name}.last;\n}}\nr.tag = 1;\nreturn r;", args.join(", "))
+                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_fresh(s_{name}.at, {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last;\n}}\nr.tag = 1;\nreturn r;", args.join(", "))
             }
             Role::Sensor(true) => {
                 // a sensor that is asked with values keeps the last reading of each of
@@ -1520,7 +1520,7 @@ impl Gen<'_> {
                 for (k, a) in keys.iter().enumerate() {
                     writeln!(b, "s_{name}.key[i][{k}] = (double)({a});").unwrap();
                 }
-                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_now() - s_{name}.at[i] <= {limit}()) {{\ns_{name}.held = true;\nreturn s_{name}.last[i];\n}}\nr.tag = 1;\nreturn r;").unwrap();
+                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_fresh(s_{name}.at[i], {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last[i];\n}}\nr.tag = 1;\nreturn r;").unwrap();
                 b
             }
             _ => body,
