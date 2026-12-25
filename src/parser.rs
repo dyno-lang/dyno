@@ -586,6 +586,10 @@ impl<'a> Parser<'a> {
     /// Reads `m/s^2`. With `tight` the parts must touch, so `5m / s` divides
     /// by a variable while `5m/s` is a speed.
     fn unit(&mut self, tight: bool) -> Option<(Dim, f64)> {
+        self.unit_parts(tight).map(|(d, k)| (d.settle(), k))
+    }
+
+    fn unit_parts(&mut self, tight: bool) -> Option<(Dim, f64)> {
         let (mut d, mut k) = self.unit_factor()?;
         loop {
             let div = self.is("/");
@@ -607,8 +611,8 @@ impl<'a> Parser<'a> {
                 self.tight.push(n);
             }
             match factor {
-                Some((d2, k2)) if div => (d, k) = (d.div(d2), k / k2),
-                Some((d2, k2)) => (d, k) = (d.mul(d2), k * k2),
+                Some((d2, k2)) if div => (d, k) = (d.over(d2), k / k2),
+                Some((d2, k2)) => (d, k) = (d.times(d2), k * k2),
                 None => {
                     self.p = save;
                     return Some((d, k));

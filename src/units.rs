@@ -10,15 +10,25 @@ impl Dim {
         self.0 == [0; 6]
     }
     pub fn mul(self, o: Dim) -> Dim {
-        Dim(std::array::from_fn(|i| self.0[i].saturating_add(o.0[i]))).settle()
+        self.times(o).settle()
     }
     pub fn div(self, o: Dim) -> Dim {
-        Dim(std::array::from_fn(|i| self.0[i].saturating_sub(o.0[i]))).settle()
+        self.over(o).settle()
+    }
+    /// The steps inside one product, where the angle is still counted:
+    /// `turns * 80cm / 1rev` is a length whichever way it is grouped.
+    pub fn times(self, o: Dim) -> Dim {
+        Dim(std::array::from_fn(|i| self.0[i].saturating_add(o.0[i])))
+    }
+    pub fn over(self, o: Dim) -> Dim {
+        Dim(std::array::from_fn(|i| self.0[i].saturating_sub(o.0[i])))
     }
     /// An angle times a length is the length along the arc, so the angle goes
-    /// away. Without a length it stays, which keeps `rpm` and `Hz` apart.
-    fn settle(mut self) -> Dim {
-        if self.0[0] != 0 {
+    /// away. Without a length it stays, which keeps `rpm` and `Hz` apart, and
+    /// so does an angle below the line: `5mm/rev` is still for each turn until
+    /// it meets an angle.
+    pub fn settle(mut self) -> Dim {
+        if self.0[0] != 0 && self.0[5] > 0 {
             self.0[5] = 0;
         }
         self
@@ -46,6 +56,10 @@ impl Dim {
         ];
         if let Some(k) = KNOWN.iter().find(|k| k.1 == self.0) {
             return k.0.into();
+        }
+        // a known unit for each bit of angle: `J/rad`
+        if let (Some(k), n @ ..=-1) = (KNOWN.iter().find(|k| k.1[..5] == self.0[..5]), self.0[5]) {
+            return if n == -1 { format!("{}/rad", k.0) } else { format!("{}/rad^{}", k.0, -n) };
         }
         let base = ["m", "kg", "s", "A", "K", "rad"];
         let part = |sign: i8| {

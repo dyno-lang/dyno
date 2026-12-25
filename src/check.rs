@@ -130,6 +130,8 @@ pub struct Checker {
     pub seen: Option<Box<Seen>>,
     /// Where the `together` blocks are: after checking they are plain loops.
     together: HashSet<Span>,
+    /// What each product comes to before an angle times a length turns into a length.
+    products: HashMap<(u32, u32, u32), Dim>,
     /// Units written tight behind `/` or `*`, by the start of their expression.
     tight: HashMap<(u32, u32), Vec<(String, Span)>>,
     units: HashSet<String>,
@@ -209,8 +211,14 @@ fn holds(e: &TE, off: &TE) -> Option<bool> {
 
 /// A number of turns has to say how large a turn is.
 fn turn_hint(found: Dim, want: Dim) -> Option<String> {
-    (found.turns_into(want) && found.0[5] == 0)
-        .then(|| "this has no angle in it. Multiply by `1rev` if it counts whole turns, or by `1rad`".into())
+    if !found.turns_into(want) {
+        return None;
+    }
+    if found.0[5] == 0 {
+        return Some("this has no angle in it. Multiply by `1rev` if it counts whole turns, or by `1rad`".into());
+    }
+    // `5mm/rev * 3.0`: the 3.0 is not yet a number of turns
+    (found.0[5] < 0 && want.0[5] == 0).then(|| "this is still for each bit of angle. Multiply by an angle: `lead * 3rev`, `lead * turns * 1rev`, or `power / speed * 1rad` after dividing by one".into())
 }
 
 pub fn fold(e: &TE) -> Option<Const> {
@@ -276,6 +284,7 @@ impl Checker {
             tapes: vec![],
             seen: None,
             together: HashSet::new(),
+            products: HashMap::new(),
             tight: HashMap::new(),
             units: HashSet::new(),
         }
@@ -2292,7 +2301,15 @@ impl Checker {
                 };
                 self.zero(op, &a, &r)?;
                 if let (Some(x), Some(y)) = (dim(&a), dim(&b)) {
-                    let d = if op == "*" { x.mul(y) } else { x.div(y) };
+                    // a product is taken as a whole: the angle counts until its end
+                    let whole = |c: &Self, e: &TE, d: Dim| match e.kind {
+                        E::Bin("*" | "/", ..) => c.products.get(&(e.span.file, e.span.lo, e.span.hi)).copied().unwrap_or(d),
+                        _ => d,
+                    };
+                    let (x, y) = (whole(self, &l, x), whole(self, &r, y));
+                    let d = if op == "*" { x.times(y) } else { x.over(y) };
+                    self.products.insert((span.file, span.lo, span.hi), d);
+                    let d = d.settle();
                     return mk(if d.is_none() { Ty::F64 } else { Ty::Qty(d) }, l, r);
                 }
                 if let (Ty::Qty(_), Ty::Int(_)) | (Ty::Int(_), Ty::Qty(_)) = (&a, &b) {
