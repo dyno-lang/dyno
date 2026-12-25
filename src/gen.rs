@@ -1453,8 +1453,9 @@ impl Gen<'_> {
                 if from > 0 {
                     // roll, pitch and yaw again. Looking straight up or down, roll and yaw are one turn
                     s += "    double roll = 0, pitch = asin(fmax(-1, fmin(1, 0.0 - v->f_zx))), yaw = atan2(-v->f_xy, v->f_yy);\n    if (fabs(v->f_zx) < 0.999999) { roll = atan2(v->f_zy, v->f_zz); yaw = atan2(v->f_yx, v->f_xx); }\n";
+                    // `+ 0.0` makes a zero with a minus in front a plain zero
                     for angle in ["roll", "pitch", "yaw"] {
-                        writeln!(s, "    {} dy_show_qty(b, {angle}, \"rad\");", put(", ")).unwrap();
+                        writeln!(s, "    {} dy_show_qty(b, {angle} + 0.0, \"rad\");", put(", ")).unwrap();
                     }
                 }
                 writeln!(s, "    {}", put(")")).unwrap();

@@ -287,7 +287,7 @@ impl Run<'_> {
                         yaw = yx.atan2(xx);
                     }
                     for angle in [roll, pitch, yaw] {
-                        b.extend(format!(", {} rad", float_text(angle, false)).bytes());
+                        b.extend(format!(", {} rad", float_text(angle + 0.0, false)).bytes());
                     }
                 }
                 b.push(b')');
