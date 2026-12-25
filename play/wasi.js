@@ -69,8 +69,23 @@
         ]);
         let next = 4;
         let printed = 0;
-        // the last thing that went to stderr
-        let last = '';
+        // stderr goes on in whole lines, so that one of them can be kept back:
+        // what a program built from Rust says when there is no more memory,
+        // just before it breaks off. `stopped: 'memory'` says that instead.
+        const DRY = /^memory allocation of \d+ bytes failed$/;
+        let line = '';
+        let dry = false;
+        const complain = (said) => {
+            line += said;
+            const whole = line.slice(0, line.lastIndexOf('\n') + 1);
+            line = line.slice(whole.length);
+            if (dry || !whole) return;
+            const lines = whole.split('\n').slice(0, -1);
+            const at = lines.findIndex((l) => DRY.test(l));
+            dry = at >= 0;
+            const good = dry ? lines.slice(0, at) : lines;
+            if (good.length) write(2, good.join('\n') + '\n');
+        };
         // nanoseconds on the made-up clock
         let clock = 0n;
         let memory = null;
@@ -171,8 +186,8 @@
                     printed += len;
                     // a copy, because the memory under it may be gone before it is read
                     const said = f.text.decode(at(ptr, len).slice(), { stream: true });
-                    if (said) write(fd, said);
-                    if (fd === 2) last = (last + said).slice(-200);
+                    if (fd === 2) complain(said);
+                    else if (said) write(fd, said);
                 }
                 mem().setUint32(done, n, true);
                 if (printed > most) throw new TooMuch();
@@ -279,11 +294,13 @@
             imports[want.module][want.name] = wasi[want.name] || (() => NOSYS);
         }
 
+        // a line that never got its end
         const ending = () => {
-            for (const fd of [1, 2]) {
-                const rest = open.get(fd) && open.get(fd).text.decode();
-                if (rest) write(fd, rest);
-            }
+            const rest = (fd) => (open.has(fd) ? open.get(fd).text.decode() : '');
+            const out = rest(1);
+            if (out) write(1, out);
+            line += rest(2);
+            if (line && !dry) write(2, line);
         };
         try {
             const instance = new WebAssembly.Instance(module, imports);
@@ -295,8 +312,7 @@
             ending();
             if (e instanceof Ended) return { code: e.code };
             if (e instanceof TooMuch) return { code: null, stopped: 'output' };
-            // what a program built from Rust says last when there is no more memory
-            if (/memory allocation of \d+ bytes failed\s*$/.test(last)) return { code: null, stopped: 'memory' };
+            if (dry) return { code: null, stopped: 'memory' };
             // Chrome and Safari say "Maximum call stack size exceeded", Firefox "too much recursion"
             const said = String(e && e.message ? e.message : e);
             return { code: null, stopped: /call stack|recursion/i.test(said) ? 'stack' : 'crash', said };
