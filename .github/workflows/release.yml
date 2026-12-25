@@ -55,6 +55,25 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" || true
           gh release upload "$GITHUB_REF_NAME" dyno-${{ matrix.name }}.* --clobber
 
+  # dyno as WebAssembly, for a browser: one file next to the others
+  wasm:
+    if: ${{ !inputs.download }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-wasip1
+      - run: cargo build --release --target wasm32-wasip1
+      - name: try it
+        run: node play/test.mjs target/wasm32-wasip1/release/dyno.wasm
+      - name: publish
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" || true
+          gh release upload "$GITHUB_REF_NAME" target/wasm32-wasip1/release/dyno.wasm --clobber
+
   # on a machine that has built nothing
   download:
     needs: build
