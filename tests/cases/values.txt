@@ -889,3 +889,351 @@ fn main() {
     print(xs.map(fn(x) { x }))
 }
 --- error D017 `[int; 3]` has no method `map`
+=== rule: a motor through a struct field
+type Speed = -1m/s..=1m/s
+type Power = 0..=100
+struct Plan { ok: fn(int) -> bool }
+motor fn hw_power(p: Power) when true off 0
+fn warm(n: int) -> bool { hw_power(50) }
+fn plan() -> Plan { Plan { ok: warm } }
+fn sure() -> bool {
+    let p = plan()
+    p.ok(100)
+}
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || sure()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't run a motor, and `warm` runs `hw_power`
+=== rule: the error says where it became a value
+type Speed = -1m/s..=1m/s
+type Power = 0..=100
+struct Plan { ok: fn(int) -> bool }
+motor fn hw_power(p: Power) when true off 0
+fn warm(n: int) -> bool { hw_power(50) }
+fn plan() -> Plan { Plan { ok: warm } }
+fn sure() -> bool {
+    let p = plan()
+    p.ok(100)
+}
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || sure()
+    off 0m/s
+fn main() {}
+--- error D067 .dy:6, and a call through a value may reach every function of its type
+=== rule: waiting in a list of functions
+type Speed = -1m/s..=1m/s
+fn checks() -> [fn() -> bool] {
+    [fn() { true }, fn() {
+        sleep(300ms)
+        true
+    }]
+}
+fn sure() -> bool {
+    let cs = checks()
+    cs[0]()
+}
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || sure()
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't wait, and `fn()` calls `sleep`
+=== rule: C code in a function that was returned
+type Speed = -1m/s..=1m/s
+extern fn hw_never() -> bool
+fn asker() -> fn(int) -> bool {
+    fn(n) { n > 0 && hw_never() }
+}
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || asker()(1)
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't call C code, and `fn(n)` calls `hw_never`
+=== rule: printing through two generic functions
+type Speed = -1m/s..=1m/s
+fn loud(x: int) -> int {
+    print("asked")
+    x
+}
+fn one<T>(f: fn(T) -> T, x: T) -> T { two(f, x) }
+fn two<T>(f: fn(T) -> T, x: T) -> T { f(x) }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || one(loud, 1) > 0
+    off 0m/s
+fn main() {}
+--- error D067 the rule of `hw_speed` can't print, and `loud` does
+=== rule: its own motor through a value
+type Speed = -1m/s..=1m/s
+fn sure(v: Speed) -> bool {
+    let again = fn(s: Speed) -> bool { hw_speed(s) }
+    again(v)
+}
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || sure(v)
+    off 0m/s
+fn main() {}
+--- error D067 `fn(s)` runs `hw_speed`
+=== rule: every function of the type counts
+type Speed = -1m/s..=1m/s
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+fn ready(f: fn(int) -> bool) -> bool { f(3) }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || ready(fn(x) { x > 0 })
+    off 0m/s
+fn main() {
+    let warm = fn(n: int) -> bool { hw_power(100) }
+    print(warm(1))
+}
+--- error D067 the rule of `hw_speed` can't run a motor, and `fn(n)` runs `hw_power`
+=== rule: a function value that only asks
+type Speed = -1m/s..=1m/s
+sensor fn hw_lid() -> bool
+fn ready(f: fn(int) -> bool) -> bool { f(3) }
+motor fn hw_speed(v: Speed)
+    when v == 0m/s || ready(fn(x) { x > 0 && hw_lid() })
+    off 0m/s
+fn main() {
+    let other = fn(x: float) -> bool {
+        print("not of that type")
+        x > 0.0
+    }
+    print(other(1.0))
+    print(hw_speed(0.5m/s))
+}
+--- out
+not of that type
+true
+speed 0.5
+true
+speed 0
+=== rule: tried through a function value
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when p == 0 || hw_lid() off 0
+motor fn hw_brake(on: bool) when !on || hw_lid() off false
+test "lid" {
+    let set = fn(p: Power) -> bool { hw_power(p) }
+    given hw_lid() = false
+    assert !set(50)
+}
+--- tests
+ok    lid
+
+1 passed, 0 failed
+
+no test made these rules stop their motor:
+  case.dy:4  when !on || hw_lid()
+=== steady: waiting in a function made before the loop
+fn main() {
+    let slow = fn(x: float) -> float {
+        sleep(1ms)
+        x
+    }
+    var v = 0.0
+    every 1ms steady {
+        v = slow(v)
+        break
+    }
+}
+--- error D066 `fn(x)` has `sleep` in it, and a `steady` round can't wait
+=== steady: every function of the type counts
+fn plain(x: float) -> float { x + 1.0 }
+fn slow(x: float) -> float {
+    sleep(1ms)
+    x
+}
+fn run(f: fn(float) -> float) -> float {
+    var v = 0.0
+    every 1ms steady {
+        v = f(v)
+        if v > 2.0 { break }
+    }
+    v
+}
+fn main() {
+    let unused = slow
+    print(run(plain))
+}
+--- error D066 .dy:15, and a call through a value may reach every function of its type
+=== steady: memory in a function from a struct field
+struct Filter { name: str, step: fn(float) -> [float] }
+fn main() {
+    let f = Filter { name: "f", step: fn(x) { [x, x] } }
+    var n = 0
+    every 1ms steady {
+        n += f.step(1.0).len
+        break
+    }
+}
+--- error D066 `fn(x)` has a new list in it, and a `steady` round can't ask for memory
+=== steady: a while in a function from a list
+fn main() {
+    let steps = [fn(x: int) -> int {
+        var n = x
+        while n > 0 { n -= 1 }
+        n
+    }]
+    var n = 0
+    every 1ms steady {
+        n += steps[0](3)
+        break
+    }
+}
+--- error D066 `fn(x)` has a `while` in it, and a `steady` round has to end
+=== steady: one that calls itself through a value
+fn down(n: int) -> int {
+    if n == 0 { return 0 }
+    let f = down
+    f(n - 1)
+}
+fn main() {
+    var n = 0
+    every 1ms steady {
+        n += down(3)
+        break
+    }
+}
+--- error D066 `down` calls itself, and a `steady` round has to end
+=== steady: making one that holds something
+fn main() {
+    let k = 2.0
+    var v = 1.0
+    every 1ms steady {
+        let f = fn(x: float) -> float { x * k }
+        v = f(v)
+        break
+    }
+}
+--- error D066 a function value that holds something from outside needs memory, and a `steady` round can't ask for memory
+=== steady: a copy of one that holds something
+fn main() {
+    let k = 2.0
+    let f = fn(x: float) -> float { x * k }
+    var v = 1.0
+    every 1ms steady {
+        let g = f.copy()
+        v = g(v)
+        break
+    }
+}
+--- error D066 a copy of a function value needs memory
+=== steady: map makes a list
+fn main() {
+    let xs = [1.0, 2.0]
+    var v = 0.0
+    every 1ms steady {
+        v = xs.map(fn(x) { x * 2.0 }).sum()
+        break
+    }
+}
+--- error D066 a new list needs memory, and a `steady` round can't ask for memory
+=== steady: sort_by needs memory
+fn main() {
+    var xs = [2.0, 1.0]
+    every 1ms steady {
+        xs.sort_by(fn(a, b) { a < b })
+        break
+    }
+}
+--- error D066 a new list needs memory
+=== steady: waiting in what a list helper calls
+fn main() {
+    let xs = [1.0, 2.0]
+    every 1ms steady {
+        let late = xs.any(fn(x) {
+            sleep(1ms)
+            x > 1.0
+        })
+        break
+    }
+}
+--- error D066 `fn(x)` has `sleep` in it, and a `steady` round can't wait
+=== steady: any, all and find with one that holds nothing
+fn big(x: float) -> bool { x > 1.5 }
+fn main() {
+    let xs = [1.0, 2.0, 3.0]
+    let near = fn(x: float) -> bool { x < xs[1] }
+    var n = 0
+    every 1ms steady {
+        if xs.any(big) { n += 1 }
+        if xs.all(fn(x) { x > 0.0 }) { n += 10 }
+        if xs.any(near) { n += 100 }
+        let first = xs.find(big) else 0.0
+        if first == 2.0 { n += 1000 }
+        let twice = fn(x: float) -> float { x * 2.0 }
+        if twice(first) == 4.0 { n += 10000 }
+        break
+    }
+    print(n)
+}
+--- out
+11111
+=== parallel: a sensor through a value
+sensor fn hw_lid() -> bool
+fn main() {
+    var xs = [1, 2, 3]
+    let ask = fn(x: int) -> int { if hw_lid() { x } else { 0 } }
+    parallel for mut x in xs { x = ask(x) }
+}
+--- error D053 a parallel loop can't use `hw_lid`
+=== parallel: a motor through a struct field
+type Power = 0..=100
+motor fn hw_power(p: Power) when true off 0
+struct Job { run: fn(int) -> bool }
+fn job() -> Job { Job { run: fn(x) { hw_power(50) } } }
+fn main() {
+    var xs = [1, 2, 3]
+    let j = job()
+    parallel for mut x in xs {
+        if j.run(x) { x = 0 }
+    }
+}
+--- error D053 a parallel loop can't use `hw_power`
+=== parallel: a sensor in what map calls
+sensor fn hw_lid() -> bool
+fn main() {
+    var rows = [[1, 2], [3]]
+    parallel for mut r in rows {
+        r = r.map(fn(v) { if hw_lid() { v } else { 0 } })
+    }
+}
+--- error D053 a parallel loop can't use `hw_lid`
+=== parallel: the list that changes can't be held
+fn main() {
+    var xs = [1.0, 2.0, 3.0]
+    parallel for mut x in xs {
+        let first = fn() -> float { xs[0] }
+        x = first()
+    }
+}
+--- error D053 other threads are changing this list
+=== a time limit and a loop through a value
+fn spin(n: int) -> int {
+    var k = n
+    while k != 0 { k += 1 }
+    k
+}
+fn main() {
+    let g = spin
+    let v = within 50ms { g(3) } else { -1 }
+    print(v)
+}
+--- error D032 `spin` can loop forever, so this time limit can't stop it
+=== given away in a loop
+fn keep(own f: fn(int) -> int) {}
+fn main() {
+    let n = "n".len
+    let f = fn(x: int) -> int { x + n }
+    for i in 0..3 { keep(f) }
+}
+--- error D040 the loop needs it again
+=== used after it was given away
+fn keep(own f: fn(int) -> int) {}
+fn main() {
+    let n = "n".len
+    let f = fn(x: int) -> int { x + n }
+    keep(f)
+    print(f(1))
+}
+--- error D040 `f` was given away earlier
