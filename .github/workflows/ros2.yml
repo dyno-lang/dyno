@@ -1,4 +1,5 @@
-# Builds examples/ros2 in a ROS 2 container and runs its tests.
+# Lets `dyno ros2` write its packages in a ROS 2 container, builds them with
+# colcon and tries the nodes on their topics.
 name: ros2
 on:
   push:
@@ -23,13 +24,25 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo build --release
-      - name: build the package
-        working-directory: examples/ros2
+      - name: write the packages
+        run: |
+          mkdir -p ws/src
+          target/release/dyno ros2 examples/ros2/base.dy -o ws/src/base
+          target/release/dyno ros2 tests/ros2/wall.dy -o ws/src/wall
+          target/release/dyno ros2 tests/ros2/blink.dy -o ws/src/blink
+          target/release/dyno ros2 tests/ros2/trouble.dy tests/ros2/trouble.c -o ws/src/trouble
+      - name: build them
+        working-directory: ws
         run: |
           source /opt/ros/jazzy/setup.bash
-          colcon build --event-handlers console_direct+ --cmake-args -DDYNO="$GITHUB_WORKSPACE/target/release/dyno"
-      - name: test
-        working-directory: examples/ros2
+          colcon build --event-handlers console_direct+
+      - name: the rules of the example
+        run: target/release/dyno test examples/ros2/base.dy
+      - name: the example on its topics
         run: |
           source /opt/ros/jazzy/setup.bash
-          colcon test --event-handlers console_direct+ --return-code-on-test-failure
+          python3 examples/ros2/test/topics.py ws/install/base/lib/base/base_node
+      - name: the other nodes
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          python3 tests/ros2/nodes.py ws/install
