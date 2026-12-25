@@ -605,6 +605,10 @@ impl<'a> Run<'a> {
             // two rounds that are due together would come out a hair apart.
             return 4096.0 + self.start.elapsed().as_secs_f64();
         }
+        // a rate is worked out at one moment: looking at the clock in it moves nothing
+        if self.world.moving {
+            return self.now;
+        }
         if self.has_motors && (self.now < self.looked || self.now >= self.looked + 0.005) {
             self.looked = self.now;
             self.due = true;

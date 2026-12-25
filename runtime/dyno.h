@@ -101,6 +101,7 @@ static void dy_nap(double d) {
 
 static bool dy_testing, dy_virtual;
 DY_LOCAL double dy_virtual_now;
+static bool dy_world_busy; // the readings of a test are being moved on
 #ifndef DY_BARE
 static jmp_buf dy_test_exit;
 DY_LOCAL jmp_buf *dy_catch; // set while this thread works on a parallel loop
@@ -1845,6 +1846,8 @@ static double dy_now(void) {
     return dy_tape_mine ? dy_tape_clock() : dy_tape_time;
 #endif
     if (dy_virtual) {
+        // a rate is worked out at one moment: looking at the clock in it moves nothing
+        if (dy_world_busy) return dy_virtual_now;
 #if defined(DY_MOTORS) && !defined(DY_HOST_CLOCK)
         DY_LOCAL double looked;
         if (dy_virtual_now < looked || dy_virtual_now >= looked + 0.005) looked = dy_virtual_now, dy_due = true;

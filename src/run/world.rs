@@ -79,7 +79,7 @@ pub struct World {
     /// Some test gives a reading that changes.
     moves: bool,
     moved_to: f64,
-    moving: bool,
+    pub moving: bool,
     ended: bool,
     finished: bool,
     checking: bool,
@@ -354,10 +354,12 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         self.world.moving = true;
-        let behind = self.now - self.world.moved_to;
+        // up to the time it is now: a rate that waits can't keep this going
+        let until = self.now;
+        let behind = until - self.world.moved_to;
         let most = if behind > 20.0 { behind / 20000.0 } else { 0.001 };
-        while self.world.moved_to < self.now {
-            let mut dt = self.now - self.world.moved_to;
+        while self.world.moved_to < until {
+            let mut dt = until - self.world.moved_to;
             if dt > most {
                 dt = most;
             }

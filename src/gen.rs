@@ -329,7 +329,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     }
     let bare: Vec<String> = bare.iter().map(|f| f.name.clone()).collect();
     if g.world {
-        protos.push_str("static void dy_world(void);\nstatic double dy_world_at;\nstatic bool dy_world_busy;\n");
+        protos.push_str("static void dy_world(void);\nstatic double dy_world_at;\n");
     }
     for (i, f) in insts.iter().enumerate() {
         let sig = g.signature(i, f);
@@ -403,7 +403,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             write!(next, "__typeof__(w_{n}.v) n_{n} = w_{n}.v;\nif (w_{n}.on) switch (w_{n}.rate) {{\n{cases}}}\n").unwrap();
             writeln!(set, "w_{n}.v = n_{n};").unwrap();
         }
-        write!(end, "static void dy_world(void) {{\nif (dy_world_busy) return;\ndy_world_busy = true;\ndouble most = dy_virtual_now - dy_world_at > 20 ? (dy_virtual_now - dy_world_at) / 20000 : 0.001;\nwhile (dy_world_at < dy_virtual_now) {{\ndouble dt = dy_virtual_now - dy_world_at;\nif (dt > most) dt = most;\n{next}{set}dy_world_at += dt;\n}}\ndy_world_busy = false;\n}}\n").unwrap();
+        write!(end, "static void dy_world(void) {{\nif (dy_world_busy) return;\ndy_world_busy = true;\ndouble until = dy_virtual_now;\ndouble most = until - dy_world_at > 20 ? (until - dy_world_at) / 20000 : 0.001;\nwhile (dy_world_at < until) {{\ndouble dt = until - dy_world_at;\nif (dt > most) dt = most;\n{next}{set}dy_world_at += dt;\n}}\ndy_world_busy = false;\n}}\n").unwrap();
     }
     if tests {
         let t: Vec<String> = insts
