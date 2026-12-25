@@ -18,7 +18,8 @@ A value that never changes can stand outside the functions: `const REACH = 40cm`
 
 `int` is a whole number of 64 bits, `float` has 64 bits. There are also `i8` to
 `i64`, `u8` to `u64` and `f32`. `int(x)` and `float(x)` convert, nothing converts
-by itself. `/` on whole numbers drops the rest, `%` gives it.
+by itself. `/` on whole numbers drops the rest, `%` gives it. A whole number
+that is written out and doesn't fit 64 bits doesn't build.
 
 `&`, `|`, `^`, `<<` and `>>` work on the bits of whole numbers, which `0xff` and
 `0b1010` write out. `^` is a power only inside a unit, as in `m/s^2`. Between
@@ -194,7 +195,8 @@ motor fn set_pump(power: Power)
   is such a joint.
 - `fresh` belongs to a sensor that can miss a reading (`T?`). You get the last
   reading until it is that old, and `none` after that. So `none` means that you
-  are blind, and there is no need to remember old readings yourself.
+  are blind, and there is no need to remember old readings yourself. The time
+  has to be longer than zero.
 - A rule sees a reading that may be as old as `fresh` says, and the robot went
   on moving in that time. Leave that much room in the rule: a joint that turns
   1 rad/s with `fresh 200ms` may be 0.2 rad further than its last reading, so
@@ -526,7 +528,8 @@ for mut x in list { x += 1 }        // changes the items
 ```
 
 `&&`, `||` and `!` work on `bool`. `break` and `continue` do what you expect.
-A block gives back its last line.
+A block gives back its last line. Inside `for mut x in list` the list itself
+can't be used: the loop has it.
 
 ## Time
 
