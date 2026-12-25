@@ -1220,14 +1220,20 @@ static void dy_arena_out(dy_mark m) {
     dy_arenas--;
 }
 
-static void *dy_alloc(int64_t n, int64_t size) {
-    if (n <= 0) return NULL;
-    DY_IF_NOT(n <= INT64_MAX / (size ? size : 1)) dy_panic("memory", "the list is too large");
-    if (dy_arenas) return dy_bump(n * size + !size);
-    void *p = malloc((size_t)(n * size) + !size);
+// The heap is kept out of the function that asks, which stays small: GCC
+// measures a function before it copies it into another, or into itself.
+static __attribute__((noinline)) void *dy_alloc_heap(int64_t bytes) {
+    void *p = malloc((size_t)bytes);
     DY_IF_NOT(p) dy_panic("memory", "out of memory");
     dy_live++;
     return p;
+}
+
+static inline void *dy_alloc(int64_t n, int64_t size) {
+    if (n <= 0) return NULL;
+    DY_IF_NOT(n <= INT64_MAX / (size ? size : 1)) dy_panic("memory", "the list is too large");
+    if (dy_arenas) return dy_bump(n * size + !size);
+    return dy_alloc_heap(n * size + !size);
 }
 
 static void *dy_zeroed(int64_t n, int64_t size) {
