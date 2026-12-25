@@ -1409,3 +1409,63 @@ fn main() {
     print(fs[0](swap_in(mut fs)))
 }
 --- error D042 `fs` can't change here: it is being called in the same expression
+=== kept in a map
+fn double(x: int) -> int { x * 2 }
+fn main() {
+    let k = 10
+    var ops: [str: fn(int) -> int] = ["double": double, "add": fn(x) { x + k }]
+    ops["square"] = fn(x) { x * x }
+    print(ops["double"](4) + ops["add"](1) + ops["square"](3))
+    for name, f in ops { print("{name} {f(2)}") }
+    if let f = ops.get("add") { print(f(5)) }
+    let other = ops.copy()
+    ops.remove("add")
+    print("{ops.len} {other.len}")
+    print(ops)
+}
+--- out
+28
+double 4
+add 12
+square 4
+15
+2 3
+["double": fn(int) -> int, "square": fn(int) -> int]
+=== the keys of a map go through the helpers
+fn main() {
+    let ages = ["ada": 36, "bob": 41]
+    let k = 10
+    print(ages.keys().map(fn(n) { ages[n] + k }))
+    print(ages.keys().filter(fn(n) { n < "b" }))
+    print(ages.keys().any(fn(n) { ages[n] > 40 }))
+}
+--- out
+[46, 51]
+["ada"]
+true
+=== not a key of a map
+fn main() {
+    let m: [fn(int) -> int: int] = [:]
+}
+--- error D072 a key of a map is a whole number, a text or a `bool`, found `fn(int) -> int`
+=== a map of them is not compared
+fn main() {
+    let a: [str: fn(int) -> int] = ["a": fn(x) { x }]
+    print(a == a)
+}
+--- error D079 holds a function value
+=== held in a for mut loop, it is a copy of the item
+fn main() {
+    var xs = [1, 2, 3]
+    for mut x in xs {
+        let seen = fn() -> int { x * 100 }
+        x = x + 1
+        print(seen())
+    }
+    print(xs)
+}
+--- out
+100
+200
+300
+[2, 3, 4]
