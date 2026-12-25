@@ -1185,3 +1185,35 @@ fn main() {
     print(n[0])
 }
 --- error D010 only a list or a map can be indexed, found `int`
+=== a key and its value from one name
+struct Tag { name: str, n: int }
+fn label(i: int) -> str { "side {i}" }
+fn main() {
+    let k = "left"
+    print([k: k])
+    let a = label(1)
+    let b = label(2)
+    let two = [a: a, b: b]
+    for key, v in two { print("{key} = {v} {key == v}") }
+    let t = Tag { name: label(3), n: 3 }
+    print([t.name: t])
+}
+--- out
+["left": "left"]
+side 1 = side 1 true
+side 2 = side 2 true
+["side 3": Tag { name: "side 3", n: 3 }]
+=== but not a value that uses the key up
+fn eat(own s: str) -> str { "ate {s}" }
+fn main() {
+    let k = "left"
+    print([k: eat(k)])
+}
+--- error D042 it is being read in the same expression
+=== and the name is given away with it
+fn main() {
+    let k = "left"
+    let m = [k: k]
+    print(k)
+}
+--- error D040 `k` was given away earlier
