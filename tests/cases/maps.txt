@@ -697,6 +697,68 @@ fn main() {
 }
 --- panic this map has no key "a"
 2
+=== no such key: a long key is cut between two characters
+fn main() {
+    var k = ""
+    for i in 0..26 { k += "abc" }
+    k += "é and the rest of a long key"
+    let m = ["a": 1]
+    print(m[k])
+}
+--- panic this map has no key "abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabc...
+=== no such key: a push stops before its value is worked out
+fn value() -> int {
+    print("value")
+    5
+}
+fn main() {
+    var m = [1: [0]]
+    m[1].push(value())
+    m[2].push(value())
+}
+--- panic this map has no key 2
+value
+=== no such key: the map inside is looked for before its key is worked out
+fn key(n: int) -> int {
+    print("key {n}")
+    n
+}
+fn main() {
+    var m = ["a": [1: 0]]
+    m["a"][key(1)] = key(2)
+    m["b"][key(3)] = key(4)
+}
+--- panic this map has no key "b"
+key 2
+key 1
+key 4
+=== no such key: the list inside is looked for before its index is worked out
+fn key(n: int) -> int {
+    print("key {n}")
+    n
+}
+fn main() {
+    var grid = ["a": [0, 0]]
+    grid["a"][key(1)] = key(5)
+    grid["b"][key(0)] = key(6)
+}
+--- panic this map has no key "b"
+key 5
+key 1
+key 6
+=== no such key: a value that a function changes is looked for before the next one is worked out
+fn key(n: int) -> int {
+    print("key {n}")
+    n
+}
+fn add(mut xs: [int], n: int) { xs.push(n) }
+fn main() {
+    var m = [1: [0]]
+    add(mut m[1], key(1))
+    add(mut m[2], key(2))
+}
+--- panic this map has no key 2
+key 1
 === key: a float
 fn main() { var m: [float: int] = [:] }
 --- error D072 a key of a map is a whole number, a text or a `bool`, found `float`. A number with a fraction seldom comes out the same twice
