@@ -421,6 +421,11 @@ const C_WORDS: &[&str] = &[
     "switch", "template", "this", "throw", "try", "typedef", "union", "unsigned", "virtual", "void", "volatile", "out",
 ];
 
+/// A point or a vector: three numbers to C.
+fn three(t: &Ty) -> bool {
+    matches!(t, Ty::Named(n, _) if matches!(&**n, "vector" | "point"))
+}
+
 impl Gen<'_> {
     // ---- types ----
 
@@ -986,6 +991,29 @@ impl Gen<'_> {
                 let c = self.show(x, "b", "v->a[i]", true);
                 format!("    {}\n    for (int64_t i = 0; i < {n}; i++) {{ if (i) {} {c} }}\n    {}\n", put("["), put(", "), put("]"))
             }
+            // a point, a vector and a way look the way they are written
+            Ty::Named(n, a) if matches!(&**n, "vector" | "point" | "pose") => {
+                let fields = self.ck.fields(t).unwrap_or_default();
+                let (head, from) = match &**n {
+                    "vector" => (format!("{}.vec(", a[1]), 0),
+                    "point" => (format!("{}.point(", a[0]), 0),
+                    _ => (format!("{}.on({}, ", a[0], a[1]), 9),
+                };
+                let mut s = format!("    {}\n", put(&head));
+                for (i, (f, x)) in fields[from..].iter().enumerate() {
+                    let c = self.show(x, "b", &format!("v->f_{f}"), true);
+                    writeln!(s, "    {} {c}", if i > 0 { put(", ") } else { String::new() }).unwrap();
+                }
+                if from > 0 {
+                    // roll, pitch and yaw again. Looking straight up or down, roll and yaw are one turn
+                    s += "    double roll = 0, pitch = asin(fmax(-1, fmin(1, 0.0 - v->f_zx))), yaw = atan2(-v->f_xy, v->f_yy);\n    if (fabs(v->f_zx) < 0.999999) { roll = atan2(v->f_zy, v->f_zz); yaw = atan2(v->f_yx, v->f_xx); }\n";
+                    for angle in ["roll", "pitch", "yaw"] {
+                        writeln!(s, "    {} dy_show_qty(b, {angle}, \"rad\");", put(", ")).unwrap();
+                    }
+                }
+                writeln!(s, "    {}", put(")")).unwrap();
+                s
+            }
             Ty::Named(n, _) => {
                 let fields = self.ck.fields(t).unwrap_or_default();
                 let vs = self.ck.variants(t).unwrap_or_default();
@@ -1126,6 +1154,8 @@ impl Gen<'_> {
         match t {
             Ty::Qty(d) => format!(" /* {} */", d.name()),
             Ty::Range(n) => self.unit_note(&self.ck.ranges[&**n].base),
+            Ty::Named(n, a) if &**n == "vector" => format!(" /* x, y, z in {}{} */", a[1], if let Ty::Qty(d) = &a[0] { format!(", in {}", d.name()) } else { String::new() }),
+            Ty::Named(n, a) if &**n == "point" => format!(" /* x, y, z in {}, in m */", a[0]),
             _ => String::new(),
         }
     }
@@ -1178,9 +1208,18 @@ impl Gen<'_> {
             let mut ps = vec![];
             for (v, _) in &f.params {
                 let var = &f.vars[*v];
-                ps.push(format!("{} {}{}{}", self.cty(&var.ty), var.name, if C_WORDS.contains(&var.name.as_str()) { "_" } else { "" }, self.unit_note(&var.ty)));
+                let word = if C_WORDS.contains(&var.name.as_str()) { "_" } else { "" };
+                if three(&var.ty) {
+                    ps.push(format!("const double {}{word}[3]{}", var.name, self.unit_note(&var.ty)));
+                    continue;
+                }
+                ps.push(format!("{} {}{word}{}", self.cty(&var.ty), var.name, self.unit_note(&var.ty)));
             }
-            let ret = if let Some(t) = f.ret.as_option() {
+            let back = f.ret.as_option().unwrap_or(&f.ret);
+            let ret = if three(back) {
+                ps.push(format!("double out[3]{}", self.unit_note(back)));
+                if f.ret.as_option().is_some() { "bool" } else { "void" }.to_string()
+            } else if let Some(t) = f.ret.as_option() {
                 ps.push(format!("{} *out{}", self.cty(t), self.unit_note(t)));
                 "bool".to_string()
             } else if f.ret == Ty::Unit || matches!(f.role, Role::Motor(..)) {
@@ -1229,6 +1268,14 @@ impl Gen<'_> {
             _ => {}
         }
         let plain = tys.clone();
+        let shim = self.shim(name, f);
+        if shim.is_some() {
+            for (a, (v, _)) in args.iter_mut().zip(&f.params) {
+                if f.vars[*v].ptr {
+                    *a = format!("*{a}");
+                }
+            }
+        }
         let (ret, body) = if matches!(f.role, Role::Motor(..)) {
             // it says whether the motor got the value
             ("void".into(), format!("x_{name}({});\nreturn true;", args.join(", ")))
@@ -1247,7 +1294,7 @@ impl Gen<'_> {
             (true, Role::Motor(..)) => format!("static struct {{ {tys} *p; int64_t n, room; }} l_{name};\nstatic void x_{name}({tys} v) {{\nif (l_{name}.n == l_{name}.room) {{\nl_{name}.room = l_{name}.room ? l_{name}.room * 2 : 16;\nl_{name}.p = realloc(l_{name}.p, l_{name}.room * sizeof v);\nif (!l_{name}.p) abort();\n}}\nl_{name}.p[l_{name}.n++] = v;\n}}"),
             (true, Role::Stop) => format!("static void x_{name}({tys} v);"),
             (true, Role::Sensor(_)) if f.ret != Ty::Unit => self.reading(name, f, &plain),
-            _ => format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});"),
+            _ => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});")),
         };
         let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
         let body = match f.role {
@@ -1284,6 +1331,55 @@ impl Gen<'_> {
         };
         let _ = i;
         (proto, body)
+    }
+
+    /// A point or a vector crosses to C as three numbers: `const double p[3]` on
+    /// the way there, `double out[3]` on the way back. This is the C function as
+    /// the driver writes it, and one around it that the program calls.
+    fn shim(&mut self, name: &str, f: &FnInst) -> Option<String> {
+        let back = f.ret.as_option().unwrap_or(&f.ret).clone();
+        if !matches!(f.role, Role::Plain | Role::Sensor(_)) || !(three(&back) || f.params.iter().any(|(v, _)| three(&f.vars[*v].ty))) {
+            return None;
+        }
+        let (mut theirs, mut ours, mut pass, mut pre) = (vec![], vec![], vec![], String::new());
+        for (k, (v, _)) in f.params.iter().enumerate() {
+            let t = &f.vars[*v].ty;
+            let c = self.cty(t);
+            ours.push(format!("{c} a{k}"));
+            if three(t) {
+                theirs.push("const double *".to_string());
+                writeln!(pre, "double p{k}[3] = {{a{k}.f_x, a{k}.f_y, a{k}.f_z}};").unwrap();
+                pass.push(format!("p{k}"));
+            } else {
+                theirs.push(c);
+                pass.push(format!("a{k}"));
+            }
+        }
+        let maybe = f.ret.as_option().is_some();
+        let c = self.cty(&back);
+        let set = |to: &str| format!("{to}f_x = o[0];\n{to}f_y = o[1];\n{to}f_z = o[2];\n");
+        let (cret, xret, body) = if three(&back) {
+            theirs.push("double *".into());
+            pass.push("o".into());
+            let call = format!("y_{name}({})", pass.join(", "));
+            if maybe {
+                ours.push(format!("{c} *out"));
+                ("bool".to_string(), "bool".to_string(), format!("{pre}double o[3];\nif (!{call}) return false;\n{}return true;", set("out->")))
+            } else {
+                ("void".to_string(), c.clone(), format!("{pre}double o[3];\n{c} r;\n{call};\n{}return r;", set("r.")))
+            }
+        } else if maybe {
+            theirs.push(format!("{c} *"));
+            ours.push(format!("{c} *out"));
+            pass.push("out".into());
+            ("bool".to_string(), "bool".to_string(), format!("{pre}return y_{name}({});", pass.join(", ")))
+        } else if f.ret == Ty::Unit {
+            ("void".to_string(), "void".to_string(), format!("{pre}y_{name}({});", pass.join(", ")))
+        } else {
+            (c.clone(), c.clone(), format!("{pre}return y_{name}({});", pass.join(", ")))
+        };
+        let list = |v: Vec<String>| if v.is_empty() { "void".to_string() } else { v.join(", ") };
+        Some(format!("extern {cret} y_{name}({}) DY_SYMBOL({name});\nstatic {xret} x_{name}({}) {{\n{body}\n}}", list(theirs), list(ours)))
     }
 
     /// In a test a sensor is a list of readings: what it was asked with, from

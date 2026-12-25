@@ -8,6 +8,9 @@ use crate::units::Dim;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+mod frames;
+use frames::framed;
+
 pub type Subst = HashMap<String, Ty>;
 
 #[derive(Clone, Copy)]
@@ -103,6 +106,7 @@ pub struct Checker {
     pub ranges: HashMap<String, RangeDef>,
     pub consts: HashMap<String, TE>,
     pub funcs: HashMap<String, Rc<Func>>,
+    pub frames: HashMap<String, Span>,
     pub insts: Vec<FnInst>,
     index: HashMap<(String, Vec<Ty>), usize>,
     queue: VecDeque<(usize, Rc<Func>)>,
@@ -236,11 +240,12 @@ impl Checker {
             mk("Result", &["T", "E"], vec![var("ok", &["T"]), var("err", &["E"])]),
         ]);
         Checker {
-            structs: HashMap::new(),
+            structs: frames::structs().into_iter().map(|s| (s.name.clone(), Rc::new(s))).collect(),
             enums,
             ranges: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
+            frames: HashMap::new(),
             insts: vec![],
             index: HashMap::new(),
             queue: VecDeque::new(),
@@ -341,7 +346,16 @@ impl Checker {
         for r in &p.ranges {
             claim(&r.name, r.span)?;
         }
+        for (n, s) in &p.frames {
+            claim(n, *s)?;
+            self.frames.insert(n.clone(), *s);
+        }
         for f in &p.funcs {
+            if let (Role::Motor(..), Some(Param { ty: TyEx::Name(n, ..), span, .. })) = (f.role, f.params.first()) {
+                if n.starts_with('\'') {
+                    return err_hint("D055", *span, "a motor takes one number", "give each direction its own motor, as in `motor fn drive_x(v: Speed)`");
+                }
+            }
             if PRIMS.contains(&f.name.as_str()) || IK::parse(&f.name).is_some() || matches!(f.name.as_str(), "float" | "f32") {
                 return err("D005", f.span, format!("`{}` is built in, so it can't be declared again", f.name));
             }
@@ -366,7 +380,10 @@ impl Checker {
                 (_, Some(Const::I(n))) => E::Int(n),
                 (_, Some(Const::F(n))) => E::Float(n),
                 (_, Some(Const::B(n))) => E::Bool(n),
-                _ => return err("D008", e.span, format!("the value of `{n}` has to be known at compile time")),
+                _ => match self.frame_const(&v) {
+                    Some(k) => k,
+                    None => return err("D008", e.span, format!("the value of `{n}` has to be known at compile time")),
+                },
             };
             self.consts.insert(n.clone(), te(kind, v.ty, *s));
         }
@@ -415,6 +432,15 @@ impl Checker {
             TyEx::Name(n, args, span) => {
                 if let Some(t) = sub.get(n) {
                     return Ok(t.clone());
+                }
+                if let Some(kind) = n.strip_prefix('\'') {
+                    return self.frame_type(kind, args, sub, *span);
+                }
+                if matches!(n.as_str(), "vector" | "point" | "pose") {
+                    return err_hint("D062", *span, format!("`{n}` is not a type by itself"), "a place is a `point in Base`, a vector has its unit, as in `m/s in Base`, and the way between two frames is a `Camera to Base`");
+                }
+                if self.frames.contains_key(n) {
+                    return err_hint("D062", *span, format!("`{n}` is a frame, not a type"), format!("a place in it is a `point in {n}`, and a vector has its unit: `m/s in {n}`"));
                 }
                 let simple = match n.as_str() {
                     "float" | "f64" => Some(Ty::F64),
@@ -495,6 +521,7 @@ impl Checker {
     /// Reads a type without the endless-type check, which would recurse.
     fn raw_ty(&mut self, t: &TyEx, sub: &Subst) -> Res<Ty> {
         match t {
+            TyEx::Name(n, _, _) if n.starts_with('\'') => self.ty(t, sub),
             TyEx::Name(n, args, _) if !sub.contains_key(n) && (self.structs.contains_key(n) || self.enums.contains_key(n)) => {
                 let args = args.iter().map(|a| self.raw_ty(a, sub)).collect::<Res<Vec<_>>>()?;
                 Ok(Ty::Named(n.as_str().into(), args.into()))
@@ -699,9 +726,17 @@ impl Checker {
                 return err_hint("D058", f.span, format!("`{name}` always gives a reading, so it needs no `fresh`"), "a sensor that can miss a reading gives `T?`, for example `-> mm? fresh 200ms`");
             }
         }
-        let hint = "numbers, measurements and `bool` can, and `T?` can come back";
+        let hint = "numbers, measurements, `bool`, points and vectors can, and `T?` can come back";
+        // three numbers in C
+        let three = |t: &Ty| matches!(framed(t), Some(frames::Framed::Vector(..) | frames::Framed::Point(_)));
         for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
             let t = self.insts[i].vars[v].ty.clone();
+            if three(&t) && p.mode == Mode::Borrow && f.role == Role::Plain {
+                continue;
+            }
+            if three(&t) && matches!(f.role, Role::Sensor(_)) {
+                return err_hint("D054", p.span, format!("a sensor can't be asked with a `{t}`"), "ask it with plain numbers, or make it an `extern fn`");
+            }
             if p.mode != Mode::Borrow || !self.is_scalar(&t) || t == Ty::Unit || matches!(t, Ty::Named(..)) {
                 return err_hint("D054", p.span, format!("`{}` can't be passed to C", p.name), hint);
             }
@@ -711,7 +746,7 @@ impl Checker {
         if let Ty::Range(n) = one {
             return err_hint("D054", f.span, format!("C can't promise that a value stays inside `{n}`"), format!("return the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
         }
-        if !matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit) || (*one == Ty::Unit && r != Ty::Unit) {
+        if !(matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit) || three(one)) || (*one == Ty::Unit && r != Ty::Unit) {
             return err_hint("D054", f.span, format!("`{r}` can't come back from C"), hint);
         }
         Ok(())
@@ -724,6 +759,9 @@ impl Checker {
             let t = self.insts[i].vars[v].ty.clone();
             if let Ty::Range(n) = &t {
                 return err_hint("D054", p.span, format!("C can't promise that `{}` is inside `{n}`", p.name), format!("take the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
+            }
+            if framed(&t).is_some() {
+                return err_hint("D054", p.span, format!("`{}` can't come from C yet", p.name), "take `x`, `y` and `z` as three numbers and make it inside, as in `Base.point(x, y, z)`");
             }
             if p.mode != Mode::Borrow || !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) {
                 return err_hint("D054", p.span, format!("`{}` can't come from C", p.name), hint);
@@ -1066,6 +1104,10 @@ impl Checker {
             }
             (Ty::F64 | Ty::F32, Ty::Int(_)) => Some("convert it with `float(...)`".into()),
             (Ty::Int(k), Ty::F64 | Ty::F32 | Ty::Int(_)) => Some(format!("convert it with `{}(...)`", k.name())),
+            (w, f) if frames::place(w).is_some() && frames::place(f).is_some() && frames::place(w) != frames::place(f) => {
+                let (w, f) = (frames::place(w).unwrap(), frames::place(f).unwrap());
+                Some(format!("take it over first, with a `{f} to {w}`: `way.apply(...)`"))
+            }
             (_, f) if f.as_option().is_some() => Some("it may be empty: add `else default` or use `match`".into()),
             (_, f) if f.as_result().is_some() => Some("it may have failed: add `?`, `else default` or use `match`".into()),
             _ => None,
@@ -1564,6 +1606,7 @@ impl Checker {
                         let t = v.ty.clone();
                         ok(E::Neg(Box::new(v)), t)
                     }
+                    _ if framed(&v.ty).is_some() => self.frame_neg(v, span),
                     _ => err("D010", span, format!("`-` needs a number, found `{}`", v.ty)),
                 }
             }
@@ -1849,6 +1892,9 @@ impl Checker {
         if self.funcs.contains_key(n) {
             return err_hint("D007", span, format!("`{n}` is a function"), format!("call it with `{n}(...)`"));
         }
+        if self.frames.contains_key(n) {
+            return err_hint("D062", span, format!("`{n}` is a frame, not a value"), format!("a place in it is `{n}.point(x, y, z)`, and a vector `{n}.vec(x, y, z)`"));
+        }
         let mut d = diag("D007", span, format!("there is nothing called `{n}` here"));
         let near = self.cx.scope.iter().map(|s| &s.0).chain(self.consts.keys()).filter(|c| close(c, n)).min();
         d.hint = match n {
@@ -1861,6 +1907,9 @@ impl Checker {
     }
 
     fn field(&mut self, b: TE, n: &str, span: Span) -> Res<TE> {
+        if let Some(r) = self.frame_field(&b, n, span) {
+            return r;
+        }
         let fields = self.fields(&b.ty)?;
         if let Some((_, t)) = fields.iter().find(|f| f.0 == n) {
             if !is_place(&b) && self.needs_drop(&b.ty) && self.needs_drop(t) {
@@ -2041,7 +2090,7 @@ impl Checker {
         if (bare(a) && !bare(b)) || (cmp && untyped(a)) {
             let r = self.check(b, hh)?;
             let t = self.base(&r.ty);
-            let t = if matches!((op, &t), ("*" | "/", Ty::Qty(_))) { Ty::F64 } else { t };
+            let t = if matches!((op, &t), ("*" | "/", Ty::Qty(_))) || (op == "*" && framed(&t).is_some()) { Ty::F64 } else { t };
             let l = self.check(a, H::Ty(&t))?;
             return self.apply(op, l, r, span);
         }
@@ -2051,7 +2100,7 @@ impl Checker {
 
     fn arith(&mut self, op: &'static str, l: TE, b: &Expr, span: Span) -> Res<TE> {
         let t = self.base(&l.ty);
-        let t = if matches!((op, &t), ("*" | "/", Ty::Qty(_))) { Ty::F64 } else { t };
+        let t = if matches!((op, &t), ("*" | "/", Ty::Qty(_))) || (matches!(op, "*" | "/") && framed(&t).is_some()) { Ty::F64 } else { t };
         let mark = self.cx.frozen.len();
         if let (Some((r, p)), true) = (root(&l), !self.is_scalar(&l.ty)) {
             self.cx.frozen.push((r, p, "it is being read in the same expression"));
@@ -2063,6 +2112,9 @@ impl Checker {
 
     fn apply(&mut self, op: &'static str, l: TE, r: TE, span: Span) -> Res<TE> {
         let (l, r) = (self.unrange(l), self.unrange(r));
+        if matches!(framed(&l.ty).or(framed(&r.ty)), Some(frames::Framed::Vector(..) | frames::Framed::Point(_))) {
+            return self.frame_op(op, l, r, span);
+        }
         let (a, b) = (l.ty.clone(), r.ty.clone());
         let mk = |t: Ty, l, r| Ok(te(E::Bin(op, Box::new(l), Box::new(r)), t, span));
         let same = || -> Res<()> {
@@ -2216,6 +2268,9 @@ impl Checker {
                 Err(d)
             }
             EK::Field(b, n) => {
+                if let Some(f) = self.frame_name(b) {
+                    return self.frame_call(&f, n, args, span);
+                }
                 if let Some(t) = self.type_ident(b) {
                     if let Some(r) = self.ranges.get(&t).cloned() {
                         if n != "clamp" && n != "check" {
@@ -2246,6 +2301,7 @@ impl Checker {
                 }
                 match &recv.ty {
                     Ty::List(_) | Ty::Array(..) | Ty::Str => self.list_method(recv, n, args, span),
+                    t if framed(t).is_some() => self.frame_method(recv, n, args, span),
                     Ty::Named(o, _) => {
                         let Some(d) = self.funcs.get(&format!("{o}.{n}")).cloned() else {
                             let have: Vec<String> = self.funcs.keys().filter_map(|k| k.strip_prefix(&format!("{o}."))).map(|k| format!("`{k}`")).collect();
@@ -2845,7 +2901,7 @@ fn unify(t: &TyEx, a: &Ty, generics: &[String], map: &mut Subst) {
                 map.insert(n.clone(), a.clone());
             }
         }
-        (TyEx::Name(n, x, _), Ty::Named(m, y)) if **m == **n => x.iter().zip(y.iter()).for_each(|(t, a)| unify(t, a, generics, map)),
+        (TyEx::Name(n, x, _), Ty::Named(m, y)) if **m == *n.trim_start_matches('\'') => x.iter().zip(y.iter()).for_each(|(t, a)| unify(t, a, generics, map)),
         (TyEx::List(t), Ty::List(a)) => unify(t, a, generics, map),
         (TyEx::Array(t, _), Ty::Array(a, _)) => unify(t, a, generics, map),
         (TyEx::Opt(t), a) => unify(t, a.as_option().unwrap_or(a), generics, map),

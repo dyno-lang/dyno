@@ -122,6 +122,8 @@ pub struct Program {
     pub machines: Vec<Machine>,
     pub consts: Vec<(String, Option<TyEx>, Expr, Span)>,
     pub tests: Vec<Func>,
+    /// `frame Base`: a name for a set of axes.
+    pub frames: Vec<(String, Span)>,
 }
 
 #[derive(Clone, Debug)]

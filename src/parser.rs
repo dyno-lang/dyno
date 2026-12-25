@@ -155,6 +155,10 @@ impl<'a> Parser<'a> {
                     self.uses.push(u);
                 }
                 "unit" => self.unit_decl()?,
+                "frame" => {
+                    self.bump();
+                    out.frames.push(self.type_name()?);
+                }
                 "const" => {
                     self.bump();
                     let (n, s) = self.ident("a name")?;
@@ -586,6 +590,21 @@ impl<'a> Parser<'a> {
 
     pub fn ty(&mut self) -> Res<TyEx> {
         let mut t = self.ty_atom()?;
+        // `m/s in Base` is a vector, `point in Base` a place, and `Camera to Base`
+        // the way from one frame to another. The checker knows them by these names,
+        // which nobody can type.
+        if self.is_kw("in") || self.is_kw("to") {
+            let way = self.is_kw("to");
+            let s = self.bump().span;
+            let (f, fs) = self.ident("a frame")?;
+            let frame = TyEx::Name(f, vec![], fs);
+            t = match t {
+                TyEx::Name(n, a, _) if !way && n == "point" && a.is_empty() => TyEx::Name("'point".into(), vec![frame], s),
+                a @ TyEx::Name(..) if way => TyEx::Name("'pose".into(), vec![a, frame], s),
+                _ if way => return err_hint("D003", s, "`to` stands between two frames", "the way from one frame to another is written `Camera to Base`"),
+                u => TyEx::Name("'vector".into(), vec![u, frame], s),
+            };
+        }
         while self.is("?") {
             self.bump();
             t = TyEx::Opt(Box::new(t));

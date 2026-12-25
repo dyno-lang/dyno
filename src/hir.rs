@@ -100,6 +100,12 @@ impl std::fmt::Display for Ty {
             Ty::Array(t, n) => write!(f, "[{t}; {n}]"),
             Ty::Range(n) => write!(f, "{n}"),
             Ty::Named(n, a) => {
+                match (&**n, &a[..]) {
+                    ("vector", [unit, frame]) => return write!(f, "{unit} in {frame}"),
+                    ("point", [frame]) => return write!(f, "point in {frame}"),
+                    ("pose", [from, to]) => return write!(f, "{from} to {to}"),
+                    _ => {}
+                }
                 if let Some(t) = self.as_option() {
                     return write!(f, "{t}?");
                 }
