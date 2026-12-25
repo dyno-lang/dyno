@@ -6,6 +6,7 @@
 //! or a list, so a call into C makes none.
 
 use super::*;
+use crate::ast::Role;
 use crate::hir::{walk, Node};
 
 const WAIT: &str = "can't wait";
@@ -44,7 +45,7 @@ impl Checker {
             });
             for r in rounds {
                 let E::Block(b) = &r.kind else { continue };
-                for (span, s) in self.slows(b, &mut vec![i], &mut known) {
+                for (span, s) in self.slows(b, &mut vec![i], &mut known, None) {
                     let mut d = match (s.through.first(), &s.again) {
                         (None, _) => diag("D066", span, format!("{} {}, and a `steady` round {}", s.what, s.why, s.rule)),
                         (Some(f), Some(g)) if f == g => diag("D066", span, format!("`{f}` calls itself, and a `steady` round {}", s.rule)),
@@ -64,18 +65,27 @@ impl Checker {
         }
     }
 
-    /// What is slow in a block, and where in the block it starts.
-    fn slows(&mut self, b: &HB, stack: &mut Vec<usize>, known: &mut HashMap<usize, Option<Slow>>) -> Vec<(Span, Slow)> {
+    /// What is slow in a block, and where in the block it starts. With `rule`,
+    /// the names of the motors, it looks for what a motor's rule may not do.
+    fn slows(&mut self, b: &HB, stack: &mut Vec<usize>, known: &mut HashMap<usize, Option<Slow>>, rule: Option<&HashSet<String>>) -> Vec<(Span, Slow)> {
         let mut out = vec![];
         let mut calls = vec![];
         walk(b, &mut |n| {
             let found = match n {
+                Node::Stmt(s) if rule.is_some() => match s {
+                    HS::Every(p, _) => slow(p.span, "has an `every`", "", "can't wait", ""),
+                    _ => None,
+                },
                 Node::Stmt(s) => self.slow_stmt(s),
                 Node::Expr(e) => {
-                    if let E::Call(g, _) = &e.kind {
+                    let found = match rule {
+                        Some(motors) => self.not_asking(e, motors),
+                        None => self.slow_expr(e),
+                    };
+                    if let (None, E::Call(g, _)) = (&found, &e.kind) {
                         calls.push((*g, e.span));
                     }
-                    self.slow_expr(e)
+                    found
                 }
             };
             match found {
@@ -91,6 +101,9 @@ impl Checker {
                 continue;
             }
             let name = self.insts[g].name.split('\'').next().unwrap().to_string();
+            if stack.contains(&g) && rule.is_some() {
+                continue;
+            }
             if stack.contains(&g) {
                 let mut s = slow(span, format!("`{name}`"), "calls itself here, which can go on forever", END, "write it as a `for` over a range").unwrap();
                 s.again = Some(name);
@@ -100,7 +113,7 @@ impl Checker {
             if !known.contains_key(&g) {
                 let body = self.insts[g].body.clone();
                 stack.push(g);
-                let first = self.slows(&body, stack, known).into_iter().next();
+                let first = self.slows(&body, stack, known, rule).into_iter().next();
                 stack.pop();
                 known.insert(
                     g,
@@ -116,6 +129,53 @@ impl Checker {
         }
         out.sort_by_key(|(span, _)| (span.file, span.lo));
         out
+    }
+
+    /// A rule is looked at every few milliseconds, whoever calls the motor or
+    /// nobody at all, so it may only ask: sensors, `sent`, and functions that
+    /// do no more than that.
+    pub(super) fn check_rules(&mut self) {
+        let mut known = HashMap::new();
+        let motors: HashSet<String> = self.insts.iter().filter(|f| matches!(f.role, Role::Motor(..))).filter_map(|f| f.name.strip_suffix("'run").map(String::from)).collect();
+        for i in 0..self.insts.len() {
+            let Some((motor, k)) = self.insts[i].name.split_once("'when") else { continue };
+            if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let (motor, body) = (motor.to_string(), self.insts[i].body.clone());
+            for (span, s) in self.slows(&body, &mut vec![i], &mut known, Some(&motors)) {
+                let mut d = match s.through.last() {
+                    None => diag("D067", span, format!("the rule of `{motor}` {}, and this {}", s.rule, s.what)),
+                    Some(f) => diag("D067", span, format!("the rule of `{motor}` {}, and `{f}` {}", s.rule, s.what)),
+                };
+                if !s.through.is_empty() {
+                    d.notes.push(format!("it is at @{}:{}@", s.at.file, s.at.lo));
+                }
+                d.hint = Some(if s.fix.is_empty() { "a rule is looked at every few milliseconds, also when nobody calls the motor. It can use the new value, sensors and `sent(...)`" } else { s.fix }.into());
+                self.errors.push(*d);
+            }
+        }
+    }
+
+    fn not_asking(&mut self, e: &TE, motors: &HashSet<String>) -> Option<Slow> {
+        match &e.kind {
+            E::Prim("sleep", _) => slow(e.span, "calls `sleep`", "", "can't wait", ""),
+            E::Prim("print", _) => slow(e.span, "does", "", "can't print", ""),
+            E::Within(..) => slow(e.span, "has a `within`", "", "can't wait", ""),
+            E::Call(g, _) if motors.contains(&self.insts[*g].name) => {
+                let name = &self.insts[*g].name;
+                slow(e.span, format!("runs `{name}`"), "", "can't run a motor", "a rule is looked at every few milliseconds, also when nobody calls the motor. To know what a motor was told, ask `sent(...)`")
+            }
+            E::Call(g, _) if self.insts[*g].ext => {
+                let name = self.insts[*g].name.split('\'').next().unwrap().to_string();
+                match self.insts[*g].role {
+                    Role::Motor(..) => slow(e.span, format!("runs `{name}`"), "", "can't run a motor", "a rule is looked at every few milliseconds, also when nobody calls the motor. To know what a motor was told, ask `sent(...)`"),
+                    Role::Plain => slow(e.span, format!("calls `{name}`"), "", "can't call C code", "a rule is looked at every few milliseconds, also when nobody calls the motor. If the C function only reads something, declare it as a `sensor fn`"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     fn slow_stmt(&mut self, s: &HS) -> Option<Slow> {

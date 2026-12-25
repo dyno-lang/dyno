@@ -327,6 +327,7 @@ impl Checker {
         if self.errors.is_empty() {
             self.check_hangs();
             self.check_steady();
+            self.check_rules();
         self.check_threads();
             self.check_motors(p);
         }
