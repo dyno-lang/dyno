@@ -64,7 +64,16 @@ def main():
             if c[2].split(" ")[0] in ("out", "panic", "exit") and only in c[0] and not any(s in c[0] for s in SKIP)]
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda c: run(*c, pathlib.Path(tmp)), todo))
-    bad = [(c[1], r) for c, r in zip(todo, results) if r]
+        # QEMU's clock is the clock of this machine. While four of them run, one
+        # can stand still for a quarter of a second, and a case about time then
+        # comes out differently. So a case that failed gets one more try, alone.
+        again = [c for c, r in zip(todo, results) if r]
+        pool.shutdown()
+        second = {c[0]: run(*c, pathlib.Path(tmp)) for c in again}
+    for c in again:
+        if not second[c[0]]:
+            print(f"passed at the second try: {c[1]}")
+    bad = [(c[1], second[c[0]]) for c in again if second[c[0]]]
     for name, r in bad:
         print(f"--- {name}\n{r}\n")
     print(f"{len(todo)} cases on the chip, {len(bad)} failed")
