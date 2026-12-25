@@ -460,16 +460,20 @@ fn main() {
 === a way from a sensor is used while it is fresh
 frame Base
 frame Camera
-sensor fn hw_where() -> Camera to Base? fresh 100ms
-fn main() {
-    for i in 0..3 {
-        if let way = hw_where() {
-            print(round(way.apply(Camera.point(1m, 2m, 3m)).x to m))
-        } else {
-            print("no way to the base")
-        }
-        sleep(70ms)
+sensor fn hw_where() -> Camera to Base? fresh 600ms
+fn look() {
+    if let way = hw_where() {
+        print(round(way.apply(Camera.point(1m, 2m, 3m)).x to m))
+    } else {
+        print("no way to the base")
     }
+}
+fn main() {
+    look()
+    sleep(100ms)
+    look()
+    sleep(700ms)
+    look()
 }
 --- out
 2.0
