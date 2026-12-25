@@ -2,10 +2,12 @@
 // its C code crashes. Each time the fan has to get its `off` value on its topic.
 
 frame Camera
+frame Base
 
 type Power = 0..=100
 
 sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn mount() -> Camera to Base? fresh 200ms
 sensor fn lid_closed() -> bool? fresh 300ms
 
 motor fn fan(power: Power)
@@ -23,6 +25,13 @@ export fn start() -> bool {
 export fn follow() -> bool {
     let p = seen() else { return false }
     fan(Power.clamp(int(p.z / 1cm)))
+}
+
+// The same above the base, which needs to know where the camera is on it.
+export fn follow_from_base() -> bool {
+    let p = seen() else { return false }
+    let way = mount() else { return false }
+    fan(Power.clamp(int(way.apply(p).z / 1cm)))
 }
 
 export fn hang() {

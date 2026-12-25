@@ -246,6 +246,23 @@ fn failures() {
     n.pass(HALF, &["lid_closed 1", "seen 0 0 0.253"]);
     n.say("follow");
     assert!(n.wait(LONG, &["lid_closed 1", "seen 0 0 0.253"], 0, "fan 25").is_some(), "{:?}", n.since(0));
+
+    // and so does where the camera is: half a metre up, a quarter turn about x,
+    // so what lies along the z of the camera is as high as the camera
+    let mut n = Node::start(&exe);
+    let all = &["lid_closed 1", "seen 0 0 0.253", "mount 0 0 0.5 0.7071067811865476 0 0 0.7071067811865476"];
+    n.pass(HALF, all);
+    n.say("follow_from_base");
+    assert!(n.wait(LONG, all, 0, "fan 50").is_some(), "{:?}", n.since(0));
+
+    // a message that nobody filled in is no reading
+    let mut n = Node::start(&exe);
+    let empty = &["lid_closed 1", "seen 0 0 0.253", "mount 0 0 0 0 0 0 0"];
+    n.pass(HALF, empty);
+    n.say("follow_from_base");
+    n.pass(HALF, empty);
+    assert_eq!(n.since(0), [""; 0]);
+    assert!(n.said.lock().unwrap().contains("`follow_from_base` said no"));
 }
 
 /// What can't be a topic is said before anything is written.

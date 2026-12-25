@@ -10,7 +10,7 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, Quaternion, Transform, Vector3
 from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import Bool, Empty, Float64, Int64
 
@@ -160,6 +160,26 @@ def trouble():
         out.fail("the fan didn't follow the point")
     out.close()
     print("trouble, follow: a point came over its topic")
+
+    # where the camera is on the base comes in on a topic too: half a metre up,
+    # a quarter turn about x, so what lies along its z is as high as the camera
+    out = Outside("trouble")
+    out.listen(Int64, "fan")
+    lid = (out.pub(Bool, "lid_closed"), Bool(data=True))
+    seen = (out.node.create_publisher(Point, "seen", qos_profile_sensor_data), Point(x=0.0, y=0.0, z=0.253))
+    turn = Quaternion(x=0.7071067811865476, y=0.0, z=0.0, w=0.7071067811865476)
+    mount = (out.node.create_publisher(Transform, "mount", qos_profile_sensor_data), Transform(translation=Vector3(x=0.0, y=0.0, z=0.5), rotation=turn))
+    follow = out.pub(Empty, "follow_from_base")
+    out.start()
+    out.feed = [lid, seen, mount]
+    if not out.wait(30, out.heard):
+        out.fail("the node didn't come up")
+    out.wait(0.5)
+    follow.publish(Empty())
+    if not out.wait(5, lambda: 50 in out.got):
+        out.fail("the fan didn't follow the point from the base")
+    out.close()
+    print("trouble, follow_from_base: the way from the camera to the base came over its topic")
 
 
 def main():
