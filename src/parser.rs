@@ -35,6 +35,9 @@ pub struct Parser<'a> {
     in_test: bool,
     /// Functions that statements made: how a reading changes, for `changing by`.
     made: Vec<Func>,
+    /// Units read tight behind `/` or `*`, until the expression they are in is made.
+    tight: Vec<(String, Span)>,
+    done: Vec<(Span, String, Span)>,
     pub uses: Vec<(String, Span)>,
 }
 
@@ -42,7 +45,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], tight: vec![], done: vec![], uses: vec![] })
     }
 
     fn tok(&self) -> &Tok {
@@ -288,6 +291,8 @@ impl<'a> Parser<'a> {
                 return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
             }
         }
+        out.tight.append(&mut self.done);
+        out.units.extend(self.units.0.keys().cloned());
         Ok(())
     }
 
@@ -593,7 +598,15 @@ impl<'a> Parser<'a> {
                 return Some((d, k));
             }
             self.bump();
-            match self.unit_factor() {
+            let name = match self.tok() {
+                Tok::Ident(n) if tight => Some((n.clone(), self.span())),
+                _ => None,
+            };
+            let factor = self.unit_factor();
+            if let (Some(_), Some(n)) = (&factor, name) {
+                self.tight.push(n);
+            }
+            match factor {
                 Some((d2, k2)) if div => (d, k) = (d.div(d2), k / k2),
                 Some((d2, k2)) => (d, k) = (d.mul(d2), k * k2),
                 None => {
@@ -908,6 +921,7 @@ impl<'a> Parser<'a> {
                 let Some((d, k)) = self.unit(true) else {
                     return err("D006", s, format!("expected a unit after `to`, found {}", self.show()));
                 };
+                self.done.extend(self.tight.drain(..).map(|(n, at)| (lo, n, at)));
                 l = self.mk(lo, EK::To(Box::new(l), d, k));
                 continue;
             }
@@ -1010,7 +1024,9 @@ impl<'a> Parser<'a> {
         let touches = self.span().lo == lo.hi;
         if let (true, Tok::Ident(n)) = (touches, self.tok()) {
             let n = n.clone();
-            return match self.unit(true) {
+            let unit = self.unit(true);
+            self.done.extend(self.tight.drain(..).map(|(n, at)| (lo, n, at)));
+            return match unit {
                 Some((_, k)) if !(v * k).is_finite() => err("D001", lo, "this number is too large"),
                 Some((d, k)) if d.is_none() => Ok(self.mk(lo, EK::Float(v * k))),
                 Some((d, k)) => Ok(self.mk(lo, EK::Qty(v * k, d))),

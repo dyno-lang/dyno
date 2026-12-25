@@ -126,6 +126,11 @@ pub struct Program {
     pub tests: Vec<Func>,
     /// `frame Base`: a name for a set of axes.
     pub frames: Vec<(String, Span)>,
+    /// The units written tight behind a `/` or `*`, as the `s` of `8m/s`: the
+    /// expression they belong to, the name and where it is.
+    pub tight: Vec<(Span, String, Span)>,
+    /// Every unit there is, the program's own included.
+    pub units: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Debug)]

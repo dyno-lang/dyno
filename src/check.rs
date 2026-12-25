@@ -130,6 +130,9 @@ pub struct Checker {
     pub seen: Option<Box<Seen>>,
     /// Where the `together` blocks are: after checking they are plain loops.
     together: HashSet<Span>,
+    /// Units written tight behind `/` or `*`, by the start of their expression.
+    tight: HashMap<(u32, u32), Vec<(String, Span)>>,
+    units: HashSet<String>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -273,10 +276,16 @@ impl Checker {
             tapes: vec![],
             seen: None,
             together: HashSet::new(),
+            tight: HashMap::new(),
+            units: HashSet::new(),
         }
     }
 
     pub fn program(&mut self, p: &Program) {
+        self.units = p.units.clone();
+        for (of, n, at) in &p.tight {
+            self.tight.entry((of.file, of.lo)).or_default().push((n.clone(), *at));
+        }
         if let Err(e) = self.declare(p) {
             self.errors.push(*e);
             return;
@@ -1560,9 +1569,42 @@ impl Checker {
     }
 
     pub fn check(&mut self, e: &Expr, h: H) -> Res<TE> {
-        let r = self.check_expr(e, h).and_then(Self::fits);
+        let r = self.check_tight(e).and_then(|_| self.check_expr(e, h)).and_then(Self::fits);
         self.saw(e, &r);
         r
+    }
+
+    /// `8m/s` is a speed, and `8m / s` divides by a variable called `s`. With
+    /// such a variable in sight only a space tells them apart, so it has to
+    /// get another name.
+    fn check_tight(&self, e: &Expr) -> Res<()> {
+        // only a number can be divided by: next to a text called `s` nobody reads `8m/s` wrong
+        let number = |t: &Ty| t.is_num() || matches!(t, Ty::Range(_));
+        let what = |c: &Self, n: &str| match (c.lookup(n), c.consts.get(n)) {
+            (Some(v), _) => number(&c.cx.vars[v].ty).then_some("variable"),
+            (None, Some(k)) => number(&k.ty).then_some("constant"),
+            _ => None,
+        };
+        let fix = |what: &str, n: &str| format!("give the {what} another name. `1m/{n}` and `1m / {n}` mean two things, and only a space apart");
+        match &e.kind {
+            EK::Qty(..) | EK::Float(_) | EK::To(..) => {
+                for (n, at) in self.tight.get(&(e.span.file, e.span.lo)).into_iter().flatten() {
+                    if let Some(what) = what(self, n) {
+                        return err_hint("D069", *at, format!("`{n}` is the unit here, and this program also has a {what} `{n}`"), fix(what, n));
+                    }
+                }
+            }
+            EK::Bin(op @ ("/" | "*"), a, b) => {
+                if let (EK::Qty(..), EK::Ident(n)) = (&a.kind, &b.kind) {
+                    if let (true, Some(what)) = (self.units.contains(n), what(self, n)) {
+                        let does = if *op == "/" { "divides" } else { "multiplies" };
+                        return err_hint("D069", b.span, format!("this {does} by the {what} `{n}`, and without the spaces it would be the unit `{n}`"), fix(what, n));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// A sum of constants is worked out here with room to spare, and in C with
