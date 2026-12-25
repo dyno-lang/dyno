@@ -492,6 +492,31 @@ the same moment, so they can share variables. A round that takes long makes the
 others late, and a round that was missed isn't made up. `break` leaves all of
 them.
 
+A loop that has to keep its time says `steady`:
+
+```
+every 1ms steady {
+    let lean = tilt() else { continue }
+    balance(Torque.clamp(lean * gain))
+}
+```
+
+A `steady` round doesn't build if it, or anything it calls, can take a time
+nobody knows:
+
+- it can't wait: no `sleep`, no `print`, no `parallel for`
+- it can't ask for memory: no new list, no `push`, `reserve` or `.copy()`, no
+  text that is put together, no `arena`. A text that is written out, a list
+  that is there already and a fixed length such as `[float; 4]` are fine
+- it has to end: no `while`, no `every` or `together` inside, no function that
+  calls itself. A `for` over a range or a list ends
+
+The mistake names the function and the line when it is a few calls away.
+`within`, `break`, `continue` and `return` are as everywhere else, and in a
+`together` each loop says `steady` for itself. It is a check of what is
+written, not a measurement: a round can still be longer than its period, and
+what C does behind a sensor, a motor or an `extern fn` is not looked at.
+
 ## Values that may be missing, and errors
 
 ```
