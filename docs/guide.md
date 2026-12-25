@@ -457,8 +457,10 @@ units of the table in "The C side".
   computer dies, no message says so.
   Whatever listens to a motor's topic needs a time limit of its own.
 - C code for an `extern fn` goes after the program, `dyno ros2 arm.dy arm.c`,
-  and is built with the package. `package.xml` is written once and is yours
-  after that. Everything else is written again each time.
+  and is built with the package. A file that it includes by a path from its
+  own folder, as in `#include "parts/arm.h"`, comes along. `package.xml` is
+  written once and is yours after that. Everything else is written again each
+  time.
 - Time is the clock of the computer, not ROS time: a simulation that runs
   slower or faster is not followed.
 
