@@ -251,6 +251,38 @@ fn from_python() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A point and a vector are three numbers on both sides, in C and in Python.
+#[test]
+fn places() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib");
+    let dir = std::env::temp_dir().join(format!("dyno-places-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(here.join("places.dy")).arg("-o").arg(dir.join("places")));
+    assert!(s == 0, "the library doesn't build\n{e}");
+    let want = "on the base: 0.30 0.00 0.30\nspeed: 0.15 0.00 0.10\n";
+    for (compiler, more) in [(cc(), &[][..]), (cxx(), &["-x", "c++"][..])] {
+        let exe = dir.join("host").with_extension(if windows() { "exe" } else { "" });
+        let mut c = Command::new(&compiler);
+        c.args(more).arg("-I").arg(&dir).arg(here.join("places.c")).arg("-L").arg(&dir).arg("-lplaces").arg("-o").arg(&exe);
+        c.args(if windows() { &["-static", "-lwinmm"][..] } else { &["-lm", "-pthread"][..] });
+        let Ok(o) = c.output() else {
+            println!("no {compiler}, so the places weren't tried with it");
+            continue;
+        };
+        assert!(o.status.success(), "{compiler} doesn't take the host:\n{}", String::from_utf8_lossy(&o.stderr));
+        let (s, o, e) = start(&exe, "");
+        assert!(s == 0 && o == format!("{want}no speed in no time, and nothing written: 7\nrange: 0.20"), "{compiler}: {s}\n{o}\n{e}");
+    }
+    if let Some(py) = python() {
+        let (s, _, e) = run(dyno().arg("lib").arg(here.join("places.dy")).arg("--python").arg("-o").arg(dir.join("places")));
+        assert!(s == 0, "the shared library doesn't build\n{e}");
+        let (s, o, e) = run(Command::new(&py).arg(here.join("places.py")).arg(&dir));
+        let rest = "no speed in no time: None\nrange: 0.20\ntwo numbers are no place: not enough values to unpack (expected 3, got 2)";
+        assert!(s == 0 && o == format!("{want}{rest}"), "python: {s}\n{o}\n{e}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The Python example has to keep working.
 #[test]
 fn python_example() {

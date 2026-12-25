@@ -570,7 +570,13 @@ frame Camera
 const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg)
 fn main() {}
 --- error D018 `on` takes the place, or the place and the turn, found 5
-=== an export takes numbers
+=== an export takes no way yet
 frame Base
-export fn reach(p: point in Base) -> bool { p.z > 0m }
---- error D054 `Base.point(x, y, z)`
+frame Camera
+export fn set(way: Camera to Base) -> bool { way.apply(Camera.point(0m, 0m, 1m)).z > 0m }
+--- error D054 make it inside, as in `Camera.on(Base, x, y, z, qx, qy, qz, qw)`
+=== an export gives no way either
+frame Base
+frame Camera
+export fn mount() -> Camera to Base { Camera.on(Base, 0m, 0m, 1m) }
+--- error D054 `Camera to Base` can't go back to C

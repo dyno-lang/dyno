@@ -1,0 +1,22 @@
+// What a camera on an arm sees, for code that wants it in the frame of the base.
+
+frame Base
+frame Camera
+
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 90deg, 0deg)
+
+// Where a point that the camera sees is on the base.
+export fn on_base(seen: point in Camera) -> point in Base {
+    CAMERA.apply(seen)
+}
+
+// The speed to get from one place to the other in the given time.
+export fn speed_to(start: point in Base, end: point in Base, time: s) -> m/s in Base? {
+    if time <= 0s { return none }
+    some((end - start) / time)
+}
+
+// How far a place is from the camera.
+export fn how_far(seen: point in Camera) -> m {
+    (seen - Camera.point(0m, 0m, 0m)).length
+}
