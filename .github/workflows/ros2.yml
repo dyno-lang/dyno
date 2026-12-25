@@ -1,0 +1,32 @@
+# Builds examples/ros2 in a ROS 2 container and runs its tests.
+name: ros2
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  ros2:
+    runs-on: ubuntu-latest
+    container: ros:jazzy
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: install Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cargo build --release
+      - name: build the package
+        working-directory: examples/ros2
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --event-handlers console_direct+ --cmake-args -DDYNO="$GITHUB_WORKSPACE/target/release/dyno"
+      - name: test
+        working-directory: examples/ros2
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --event-handlers console_direct+ --return-code-on-test-failure
