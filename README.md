@@ -316,10 +316,19 @@ do `a * b + c` in one step it uses it. `--native` drops the rule, and `nbody`
 then takes 90 ms.
 
 That is with clang. With GCC on Linux, on the ARM and x86 machines GitHub
-lends, Dyno is level with C or ahead of it except in these: the hand-tuned C is
-about three times faster in `trees`. On x86 C is ahead in `spectral`, by a half
-on an AMD processor and by double on an Intel one. On ARM it is ahead in
-`nbody` by a quarter and in `matrix` by an eighth, both from the same rule.
+lends, Dyno is level with C or ahead of it except in these.
+
+The hand-tuned C is about twice as fast in `trees`. GCC turns its last call
+into a loop, and Dyno keeps a call of a function to itself a call, so that one
+that never stops ends in a panic and not in a hang. Built that way the C
+program takes about twice as long on x86 as well, and a third longer on ARM.
+
+On x86 C is ahead in `spectral`, by a half to double depending on the
+processor. The C program counts in 32-bit numbers and a Dyno `int` has 64 bits.
+With 64-bit numbers in the C program the two take the same time, and so does
+Rust. On x86 C is also ahead in `matrix`, by a twentieth to a quarter depending
+on the processor. On ARM it is ahead in `nbody` by a quarter and in `matrix` by
+an eighth, both from the rounding rule above.
 
 ## A bit more code
 
