@@ -1206,21 +1206,39 @@ impl Gen<'_> {
         let unit = |g: &Gen, t: &Ty| if header { g.unit_note(t) } else { String::new() };
         let mut ps = vec![];
         let mut args = vec![];
+        let mut pre = String::new();
         for (k, (v, _)) in f.params.iter().enumerate() {
             let var = &f.vars[*v];
             let word = C_WORDS.contains(&var.name.as_str());
             let name = if header { format!("{}{}", var.name, if word { "_" } else { "" }) } else { format!("a{k}") };
+            if three(&var.ty) {
+                // a point or a vector comes as three numbers
+                ps.push(format!("const double {name}[3]{}", unit(self, &var.ty)));
+                writeln!(pre, "{} b{k};\nb{k}.f_x = a{k}[0];\nb{k}.f_y = a{k}[1];\nb{k}.f_z = a{k}[2];", self.cty(&var.ty)).unwrap();
+                args.push(format!("&b{k}"));
+                continue;
+            }
             ps.push(format!("{} {name}{}", self.cty(&var.ty), unit(self, &var.ty)));
             args.push(format!("a{k}"));
         }
         let call = format!("{}({})", self.fnames[i], args.join(", "));
-        let (ret, body) = if let Some(t) = f.ret.as_option() {
+        let back = f.ret.as_option().unwrap_or(&f.ret).clone();
+        let (ret, body) = if three(&back) {
+            // and goes back as three, which the caller has room for
+            ps.push(format!("double out[3]{}", unit(self, &back)));
+            let set = |from: &str| format!("out[0] = {from}.f_x;\nout[1] = {from}.f_y;\nout[2] = {from}.f_z;\n");
+            if f.ret.as_option().is_some() {
+                ("bool".to_string(), format!("{pre}{} r = {call};\nif (r.tag == 0) {{\n{}}}\nreturn r.tag == 0;\n", self.cty(&f.ret), set("r.u.v0.a0")))
+            } else {
+                ("void".to_string(), format!("{pre}{} r = {call};\n{}", self.cty(&f.ret), set("r")))
+            }
+        } else if let Some(t) = f.ret.as_option() {
             ps.push(format!("{} *out{}", self.cty(t), unit(self, t)));
-            ("bool".to_string(), format!("{} r = {call};\nif (r.tag == 0) *out = r.u.v0.a0;\nreturn r.tag == 0;\n", self.cty(&f.ret)))
+            ("bool".to_string(), format!("{pre}{} r = {call};\nif (r.tag == 0) *out = r.u.v0.a0;\nreturn r.tag == 0;\n", self.cty(&f.ret)))
         } else if f.ret == Ty::Unit {
-            ("void".to_string(), format!("{call};\n"))
+            ("void".to_string(), format!("{pre}{call};\n"))
         } else {
-            (format!("{}{}", self.cty(&f.ret), unit(self, &f.ret)), format!("return {call};\n"))
+            (format!("{}{}", self.cty(&f.ret), unit(self, &f.ret)), format!("{pre}return {call};\n"))
         };
         let name = if header { format!("{lib}_{}", f.name) } else { format!("e_{}", f.name) };
         (format!("{ret} {name}({})", if ps.is_empty() { "void".into() } else { ps.join(", ") }), body)
@@ -1249,14 +1267,24 @@ impl Gen<'_> {
             p.push_str(" While a motor is on, call\nat least every 50 ms: `dyno_look()` if there is nothing else to ask. If no call\ncomes for a tenth of a second, or Python crashes or ends, every motor gets its\n`off` value. A program that stopped calling is ended. After an error that\nnothing catches the motors are off before Python reports it.");
         }
         write!(p, "\n\"\"\"\nimport atexit as _atexit\nimport ctypes as _c\nimport os as _os\nimport sys as _sys\n\n_file = {{\"darwin\": \"lib{lib}.dylib\", \"win32\": \"{lib}.dll\"}}.get(_sys.platform, \"lib{lib}.so\")\n_lib = _c.CDLL(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _file))\n\n\ndef _c_function(name, result, *values):\n    f = getattr(_lib, name)\n    f.restype = result\n    f.argtypes = list(values)\n    return f\n").unwrap();
+        if insts.iter().any(|f| f.role == Role::Export && f.params.iter().any(|(v, _)| three(&f.vars[*v].ty))) {
+            p.push_str("\n\ndef _three(v):\n    \"\"\"A point or a vector: x, y and z.\"\"\"\n    x, y, z = v\n    return (_c.c_double * 3)(x, y, z)\n");
+        }
         let safe = |n: &str| if PY_WORDS.contains(&n) || n.starts_with("dyno_") { format!("{n}_") } else { n.to_string() };
         for f in insts.iter().filter(|f| f.role == Role::Export) {
             let ctype = |g: &mut Gen, t: &Ty| format!("_c.c_{}", g.cty(t).trim_end_matches("_t"));
-            let (mut names, mut types) = (vec![], vec![]);
+            let (mut names, mut types, mut given) = (vec![], vec![], vec![]);
             for (v, _) in &f.params {
                 let var = &f.vars[*v];
                 names.push(safe(&var.name));
+                if three(&var.ty) {
+                    // a point or a vector is three numbers: a tuple, a list
+                    types.push("_c.POINTER(_c.c_double)".to_string());
+                    given.push(format!("_three({})", safe(&var.name)));
+                    continue;
+                }
                 types.push(ctype(self, &var.ty));
+                given.push(safe(&var.name));
             }
             let (notes, sig) = self.told(&f.name);
             let mut doc: Vec<String> = notes.iter().map(|n| n.replace('\\', "/").replace('"', "'")).collect();
@@ -1265,8 +1293,19 @@ impl Gen<'_> {
             }
             doc.push(sig.replace('\\', "/").replace('"', "'"));
             let name = safe(&f.name);
-            let call = format!("_{}({}", f.name, names.join(", "));
-            let (result, body) = if let Some(t) = f.ret.as_option() {
+            let call = format!("_{}({}", f.name, given.join(", "));
+            let back = f.ret.as_option().unwrap_or(&f.ret).clone();
+            let (result, body) = if three(&back) {
+                types.push("_c.POINTER(_c.c_double)".to_string());
+                let more = if names.is_empty() { "" } else { ", " };
+                if f.ret.as_option().is_some() {
+                    doc.push("x, y and z, or None when there is no value.".into());
+                    ("_c.c_bool".to_string(), format!("    out = (_c.c_double * 3)()\n    return tuple(out) if {call}{more}out) else None\n"))
+                } else {
+                    doc.push("x, y and z.".into());
+                    ("None".to_string(), format!("    out = (_c.c_double * 3)()\n    {call}{more}out)\n    return tuple(out)\n"))
+                }
+            } else if let Some(t) = f.ret.as_option() {
                 types.push(format!("_c.POINTER({})", ctype(self, t)));
                 doc.push("None when there is no value.".into());
                 let more = if names.is_empty() { "" } else { ", " };

@@ -842,14 +842,19 @@ impl Checker {
 
     /// What C code calls has to fit into C, and nothing it passes can be trusted.
     fn check_export(&mut self, i: usize, f: &Func) -> Res<()> {
-        let hint = "numbers, measurements and `bool` can, and `T?` can go back";
+        let hint = "numbers, measurements, `bool`, points and vectors can, and `T?` can go back";
+        // three numbers in C
+        let three = |t: &Ty| matches!(framed(t), Some(frames::Framed::Vector(..) | frames::Framed::Point(_)));
         for (p, (v, _)) in f.params.iter().zip(self.insts[i].params.clone()) {
             let t = self.insts[i].vars[v].ty.clone();
             if let Ty::Range(n) = &t {
                 return err_hint("D054", p.span, format!("C can't promise that `{}` is inside `{n}`", p.name), format!("take the plain type, and use `{n}.clamp(...)` or `{n}.check(...)`"));
             }
+            if three(&t) && p.mode == Mode::Borrow {
+                continue;
+            }
             if framed(&t).is_some() {
-                return err_hint("D054", p.span, format!("`{}` can't come from C yet", p.name), "take `x`, `y` and `z` as three numbers and make it inside, as in `Base.point(x, y, z)`");
+                return err_hint("D054", p.span, format!("`{}` can't come from C yet", p.name), "take the place and the turn as numbers and make it inside, as in `Camera.on(Base, x, y, z, qx, qy, qz, qw)`");
             }
             if p.mode != Mode::Borrow || !matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool) {
                 return err_hint("D054", p.span, format!("`{}` can't come from C", p.name), hint);
@@ -857,7 +862,7 @@ impl Checker {
         }
         let r = self.insts[i].ret.clone();
         let one = r.as_option().unwrap_or(&r);
-        if !matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit | Ty::Range(_)) || (*one == Ty::Unit && r != Ty::Unit) {
+        if !(matches!(one, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Unit | Ty::Range(_)) || three(one)) || (*one == Ty::Unit && r != Ty::Unit) {
             return err_hint("D054", f.span, format!("`{r}` can't go back to C"), hint);
         }
         Ok(())
