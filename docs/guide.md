@@ -27,6 +27,9 @@ kind mix freely, so a value in `mm` fits where `m` is expected, and `1m > 20cm`.
 - `+`, `-` and comparisons need the same kind of unit on both sides
 - `*` and `/` make new ones: `10m / 2s` is a `m/s`, `5m / 2m` is a plain `float`
 - `x to mm` gives the plain number of millimetres
+- `8m/s` is a speed, and `8m / t` divides by the variable `t`. A number with
+  the name of a unit, such as `let s = 4s`, can't stand in either: next to it
+  only a space would tell the two apart, so the variable needs another name
 - `n * 1m` turns a plain `float` into a measurement
 - an angle times a length is a length: `90deg/s * 10cm` is a `m/s`. The other way
   round, say what a turn is: `v / (2.0 * 3.14159 * r) * 1rev` or `v / r * 1rad`
