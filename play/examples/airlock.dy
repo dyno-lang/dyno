@@ -1,0 +1,24 @@
+// Two doors that must never be open together. Press Check: Dyno tries every
+// order of the actions and shows the shortest one that breaks the rule.
+// The fix is `on open_outer when !inner { outer = true }`. Then press Run.
+
+machine Airlock {
+    inner: bool = false
+    outer: bool = false
+
+    on open_inner when !outer { inner = true }
+    on open_outer { outer = true }
+    on close {
+        inner = false
+        outer = false
+    }
+
+    never inner && outer
+}
+
+fn main() {
+    var lock = Airlock()
+    lock.open_inner()
+    let ok = lock.open_outer()      // false: its `when` doesn't hold, so nothing happened
+    print("inner {lock.inner}, outer {lock.outer}, the outer door opened: {ok}")
+}

@@ -1,0 +1,40 @@
+// A platform that goes to a height. The test says how the world answers the
+// motor: the height changes by what the motor was told. So the loop runs
+// against something that moves, with the clock of the test. Press Test.
+
+type Speed = -10cm/s..=10cm/s
+
+sensor fn height() -> cm? fresh 200ms
+
+motor fn lift(v: Speed)
+    when v <= 0cm/s || height() < 60cm      // never up past the top
+    off 0cm/s
+
+fn go_to(target: cm) -> bool {
+    within 30s {
+        every 10ms {
+            let h = height() else { return false }
+            if abs(target - h) < 2mm { break }
+            if !lift(Speed.clamp((target - h) / 0.5s)) { return false }
+        }
+        lift(0cm/s)
+        true
+    } else {
+        false
+    }
+}
+
+test "it gets there, and stops" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to(40cm)
+    assert abs((height() else 0cm) - 40cm) < 2mm
+    assert sent(lift) == 0cm/s
+    assert now() > 3s && now() < 6s         // on the clock of the test
+}
+
+test "the rule stops it at the top" {
+    given height() = 55cm changing by sent(lift)
+    assert !go_to(80cm)
+    let h = height() else 0cm
+    assert h >= 60cm && h < 60.2cm
+}

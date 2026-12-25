@@ -1,0 +1,22 @@
+// Two mistakes that Dyno won't build. Press Check, fix them, then press Run.
+
+// A bare 4.45 is not a force. Write `4.45N`.
+fn burn(force: N, time: s) -> N*s {
+    force * time
+}
+
+fn push() -> N*s {
+    burn(4.45, 1s)
+}
+
+// The elbow stops at 90 degrees. `Elbow.clamp(400deg)` is the nearest angle inside.
+type Elbow = -90deg..=90deg
+
+fn turn(angle: Elbow) {
+    print("turning to {angle to deg} degrees")
+}
+
+fn main() {
+    print("a push of {push() to N*s} newton seconds")
+    turn(400deg)
+}

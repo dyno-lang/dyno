@@ -1,0 +1,22 @@
+// A map keeps a value for each key, and a function can be a value. Press Run.
+
+fn adder(n: int) -> fn(int) -> int {
+    fn(x) { x + n }
+}
+
+fn main() {
+    var seen = ["left": 2, "right": 0]
+    seen["up"] = 1                      // a new key goes to the end
+    seen["left"] += 1                   // the key has to be there
+    let n = seen.get("down") else 0     // `get` gives `int?`
+    if seen.has("right") { seen.remove("right") }
+    for name, count in seen { print("{name}: {count}") }
+    print("{seen} {seen.len} {n}")
+
+    let steps = ["double": fn(x: int) -> int { x * 2 }, "add5": adder(5)]
+    for name, step in steps { print("{name}(4) = {step(4)}") }
+
+    var xs = [3, 1, 2]
+    xs.sort_by(fn(a, b) { a < b })
+    print(xs.map(fn(x) { x * 10 }).filter(fn(x) { x > 10 }))
+}

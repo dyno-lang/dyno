@@ -1,0 +1,39 @@
+// A pump that may only run with the lid closed and water at the inlet.
+// Press Test. Then open the lid in a test of your own, or break a rule.
+
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || lid_closed()
+    when power == 0 || water_level() > 5cm
+    off 0
+
+test "the pump stops when the lid opens" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+    given lid_closed() = false
+    sleep(10ms)                      // the rules are looked at while time passes
+    assert sent(set_pump) == 0
+}
+
+test "it stops when the level sensor goes quiet" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+    given water_level() = none
+    sleep(400ms)
+    assert sent(set_pump) == 60      // the last reading is still good
+    sleep(200ms)
+    assert sent(set_pump) == 0       // older than `fresh 500ms`
+}
+
+test "it doesn't start without water" {
+    given lid_closed() = true
+    given water_level() = 2cm
+    assert !set_pump(60)
+    assert all_sent(set_pump) == [0]
+}
