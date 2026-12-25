@@ -43,6 +43,9 @@ The files for Linux (x86-64 and ARM) and Windows are on the
 
 There's also `dyno test`, `dyno check` and `dyno build`.
 
+For VS Code there are colours, and the compiler's mistakes each time you save,
+in [editors/vscode](editors/vscode).
+
 To build it yourself you need Rust:
 
 ```sh
