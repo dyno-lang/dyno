@@ -167,12 +167,14 @@ const vscode = {
             Object.assign(this, { uri, range });
         }
     },
+    TextEdit: { replace: (range, text) => ({ range, text }) },
     DiagnosticSeverity: { Error: 0 },
     Uri: { file: uri, parse: (text) => uri(url.fileURLToPath(text)) },
     languages: {
         createDiagnosticCollection: () => ({ set: (uri, list) => shown.set(uri.fsPath, list), delete: (uri) => shown.delete(uri.fsPath), clear: () => shown.clear(), dispose() {} }),
         registerHoverProvider: (language, provider) => (calls.hover = provider.provideHover),
         registerDefinitionProvider: (language, provider) => (calls.definition = provider.provideDefinition),
+        registerDocumentFormattingEditProvider: (language, provider) => (calls.format = provider.provideDocumentFormattingEdits),
     },
     workspace: {
         getConfiguration: () => ({ get: () => vscode.path }),
@@ -257,6 +259,20 @@ const hw = path.join(dir, 'hw.dy');
     let where = await calls.definition(b, at(b, '{d + 3m}', 1));
     assert.strictEqual(where.uri.fsPath, bad);
     assert.deepStrictEqual({ ...where.range }, { a: 1, b: 8, c: 1, d: 9 });
+
+    // the layout: the whole text is replaced, and a text that is in it already stays
+    type(b, 'fn main(){\n  let d=5m\n      print( d )\n}\n');
+    let edits = await calls.format(b);
+    assert.strictEqual(edits.length, 1);
+    assert.strictEqual(edits[0].text, 'fn main() {\n    let d = 5m\n    print(d)\n}\n');
+    assert.deepStrictEqual({ ...edits[0].range }, { a: 0, b: 0, c: 4, d: 0 });
+    type(b, edits[0].text);
+    assert.deepStrictEqual(await calls.format(b), []);
+    // one that can't be read as a program is left alone
+    type(b, 'fn main() { print("never closed) }\n');
+    assert.deepStrictEqual(await calls.format(b), []);
+    type(b, 'fn main() {\n    let d = 5m\n    print("aé 🙂 {d + 3m}")\n}\n');
+    await soon(() => shown.get(bad).length === 0);
 
     // the mistake is in the file that this one uses, and goes away when that is mended
     const u = doc(uses);

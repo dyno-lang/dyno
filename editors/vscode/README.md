@@ -6,7 +6,8 @@ with it.
 
 With the mouse on a name you see its type, with its unit and its frame, and for
 a function its first line and the comment above it. "Go to Definition" goes to
-where a name is declared, also when that is in a file you `use`.
+where a name is declared, also when that is in a file you `use`. "Format
+Document" puts the file into the one layout of `dyno fmt`.
 
 For all of this it starts `dyno lsp`, so `dyno` has to be on your path, or the
 setting `dyno.path` has to say where it is. Load the window again after you

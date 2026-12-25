@@ -108,6 +108,20 @@ function activate(context) {
         vscode.languages.registerDefinitionProvider('dyno', {
             provideDefinition: (doc, at) => asks('textDocument/definition', doc, at).then((r) => (r ? new vscode.Location(vscode.Uri.parse(r.uri), range(r.range)) : null)),
         }),
+        vscode.languages.registerDocumentFormattingEditProvider('dyno', {
+            // `dyno fmt -` takes the text as it is in the editor, and gives it back in the one layout
+            provideDocumentFormattingEdits: (doc) =>
+                new Promise((done) => {
+                    const text = doc.getText();
+                    const child = execFile(dyno(), ['fmt', '-'], { timeout: 10000, maxBuffer: 64 << 20 }, (error, stdout) => {
+                        if (error || stdout === text) return done([]);
+                        const last = text.split('\n');
+                        done([vscode.TextEdit.replace(new vscode.Range(0, 0, last.length - 1, last[last.length - 1].length), stdout)]);
+                    });
+                    child.stdin.on('error', () => {});
+                    child.stdin.end(text);
+                }),
+        }),
         vscode.commands.registerCommand('dyno.test', () => {
             const doc = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
             if (!doc || doc.languageId !== 'dyno') return;
