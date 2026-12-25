@@ -658,6 +658,50 @@ test "t" { given lid() = true changing by 1/1s }
 sensor fn angle(joint: int) -> deg
 test "t" { given angle(2) = 10deg changing by 1deg/s }
 --- error D003 asked with values
+=== changing by: a reading that gets old, in its own rate
+sensor fn level() -> cm? fresh 100ms
+fn drain() -> cm/s {
+    let now = level() else { return 0cm/s }
+    (20cm - now) / 2s
+}
+test "written out" {
+    given level() = 40cm changing by (20cm - (level() else 20cm)) / 2s
+    sleep(2s)
+    assert abs((level() else 0cm) - 27.358cm) < 0.01cm
+}
+test "through a function" {
+    given level() = 40cm changing by drain()
+    let start = now()
+    sleep(2s)
+    assert abs((level() else 0cm) - 27.358cm) < 0.01cm
+    // the rate looked at the reading two thousand times, and the clock stood still for it
+    assert now() - start < 2.0001s
+}
+--- tests
+=== changing by: two that get old read each other
+sensor fn level() -> cm? fresh 100ms
+sensor fn warmth() -> float? fresh 50ms
+test "t" {
+    given level() = 40cm changing by (20cm - (level() else 20cm)) / 2s
+    given warmth() = 10.0 changing by ((level() else 0cm) / 1cm - (warmth() else 0.0)) / 1s
+    sleep(1s)
+    assert abs((level() else 0cm) - 32.13cm) < 0.01cm
+    assert abs((warmth() else 0.0) - 25.87) < 0.01
+}
+--- tests
+=== changing by: a rate that waits still comes to an end
+sensor fn level() -> cm? fresh 100ms
+fn drain() -> cm/s {
+    sleep(1ms)
+    let now = level() else { return 0cm/s }
+    (20cm - now) / 2s
+}
+test "t" {
+    given level() = 40cm changing by drain()
+    sleep(100ms)
+    assert abs((level() else 0cm) - 39.02cm) < 0.01cm
+}
+--- tests
 === changing by: something to start from
 sensor fn height() -> cm? fresh 1s
 test "t" { given height() = none changing by 1cm/s }
