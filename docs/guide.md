@@ -1123,7 +1123,9 @@ fn main() ! str {
   longest wait. A call without one doesn't build. `0s` only looks at what is
   there. While one waits the rules of the motors are looked at, as in `sleep`,
   the program doesn't count as stuck, and the wait ends at the limit of a
-  `within` around it.
+  `within` around it. What was printed before a wait shows before it. With
+  `--host-clock` a wait asks `dyno_sleep` for a millisecond at a time and
+  looks at the network in between.
 - `send` doesn't wait. When the other side of a connection has stopped reading
   and the system holds all it can, the error is `the other side is not
   reading`. If a part of the bytes went out before that, nothing more can
@@ -1189,7 +1191,8 @@ itself, at `127.0.0.1`, in a built program and inside `dyno`, and both give the
 same. Inside `dyno` a wait looks every millisecond, so what came in is noticed
 up to a millisecond later than in a built program. Not tried: another computer
 on the other side, a network that loses packets, a name that takes longer to
-look up than the wait, and more than a few connections at a time. A library
+look up than the wait, a packet to a broadcast address, and more than a few
+connections at a time. A library
 can use the network inside its functions. The program that links one on
 Windows adds `-lws2_32`.
 
@@ -1273,7 +1276,7 @@ device: no byte of it was ever on a wire. A pseudo-terminal takes every speed
 and has no cable. So nothing here says that a speed is really set, that an
 adapter takes it, what the lines RTS and DTR do when a port is opened, or how
 long a system holds bytes for a slow port. `in use` was tried by opening a port
-twice from one program.
+twice from one program. A port with `--host-clock` was not tried.
 
 ## Rules that must always hold
 
