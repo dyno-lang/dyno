@@ -343,6 +343,21 @@ static struct sigaction dy_before[65]; // what the program around the library di
 static void dy_killed(int s) {
 #ifndef DY_HOST_CLOCK
     if (!pthread_equal(pthread_self(), dy_main)) {
+#ifdef DY_LIB
+        // Ctrl+C and its kind come to any thread of the program around the
+        // library, and that thread has to go on: the program may have its own
+        // way to end. Once the motors are off, the thread that called the
+        // library may be gone, so the signal goes straight on to the program.
+        if (s == SIGINT || s == SIGTERM || s == SIGHUP) {
+            if (dy_finished) {
+                sigaction(s, &dy_before[s], NULL);
+                raise(s);
+            } else {
+                pthread_kill(dy_main, s);
+            }
+            return;
+        }
+#endif
         pthread_kill(dy_main, s);
         for (;;) pause();
     }
