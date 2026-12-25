@@ -654,6 +654,20 @@ Fields of a machine are `bool`, enums, or whole numbers in a range type. A
 function that calls its actions takes it as `mut lock: Airlock`, and the call
 says so too: `cycle(mut lock)`.
 
+The states are found by running the actions the way the program will run
+them, with the types they have there. An action that can leave a range, or
+work out a number that doesn't fit its type, doesn't build either, and the
+mistake shows the shortest way there. To keep that exact:
+
+- a `when`, a `never` and every other value only read. A field or a variable
+  gets its new value in a line of its own
+- an action uses fields, whole numbers, `bool`, enums, `if`, `match`, `let`,
+  `var`, `assert`, `min`, `max`, `abs` and `.clamp`. Calls to functions, loops,
+  floats and texts are not followed, and don't build there
+- an action can't `return`: `false` always means that its `when` didn't hold
+  and nothing happened
+- a field can't have the name of a constant
+
 ## Several files
 
 `use hw` at the top brings in everything from `hw.dy` in the same folder.
