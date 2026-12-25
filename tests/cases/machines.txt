@@ -244,3 +244,227 @@ fn main() {}
 machine M { x: bool }
 fn main() {}
 --- error D003 starting value
+=== a field with the name of a constant
+const armed = true
+machine M {
+    armed: bool = false
+    fire: bool = armed
+    never fire
+}
+fn main() {}
+--- error D071 `armed` is a field of `M` and also a constant
+=== a starting value sees no field
+machine M {
+    a: bool = true
+    b: bool = a
+}
+fn main() {}
+--- error D007 nothing called `a`
+=== a condition that changes a field
+machine Airlock {
+    inner: bool = false
+    outer: bool = false
+    on open_inner when !outer { inner = true }
+    on open_outer when (if true {
+        outer = true
+        false
+    } else { false }) { }
+    never inner && outer
+}
+fn main() {}
+--- error D070 `outer` can't change while a value is worked out
+=== a value that changes what it is added to
+type Num = 0..=10
+machine M {
+    n: Num = 3
+    on go {
+        n += if true {
+            n = 0
+            1
+        } else { 1 }
+    }
+    never n == 4
+}
+fn main() {}
+--- error D070 `n` can't change while a value is worked out
+=== a value that changes a variable of the action
+machine M {
+    x: bool = false
+    on go {
+        var seen = 0
+        let y = seen + {
+            seen = 5
+            1
+        }
+        x = y > 3
+    }
+}
+fn main() {}
+--- error D070 `seen` can't change while a value is worked out
+=== a value may change what it made itself
+type Level = 0..=3
+machine Tank {
+    level: Level = 0
+    on fill {
+        let next = if level < 3 { level + 1 } else { 0 }
+        let three = {
+            var a = 1
+            a += 2
+            a
+        }
+        level = Level.clamp(next + three - 3)
+    }
+    never level > 3
+}
+fn main() {
+    var t = Tank()
+    t.fill()
+    t.fill()
+    print(t.level)
+}
+--- out
+2
+=== a small number that leaves its type
+type Level = 0..=300
+machine M {
+    n: Level = 0
+    bad: bool = false
+    on go {
+        let y: u8 = 250
+        let z = y + 10
+        n = int(z)
+        if n < 100 { bad = true }
+    }
+    never bad
+}
+fn main() {}
+--- error D030 `250 + 10` is 260, which doesn't fit `u8`
+=== a small number that stays in its type
+type Level = 0..=300
+machine M {
+    n: Level = 0
+    on go {
+        let y: u8 = 250
+        let z = y - 10
+        n = int(z)
+    }
+    never n == 250
+}
+fn main() {
+    var m = M()
+    m.go()
+    print(m.n)
+}
+--- out
+240
+=== a constant larger than int
+const big: u64 = 18446744073709551615
+machine M {
+    bad: bool = false
+    on a {
+        let y = big
+        if y > 5 { bad = true }
+    }
+    never bad
+}
+fn main() {}
+--- error D030 `never bad` can happen in `M`
+=== a number that doesn't fit where it is put
+type Level = 0..=300
+machine M {
+    n: Level = 300
+    high: bool = false
+    on go {
+        let b = u8(n)
+        high = b > 3
+    }
+}
+fn main() {}
+--- error D030 300 doesn't fit `u8`
+=== a variable of an action that leaves its range
+type Level = 0..=3
+machine Tank {
+    level: Level = 0
+    on fill {
+        var y = level
+        y = y + 5
+        if y > 3 { level = 3 } else { level = y }
+    }
+}
+fn main() {}
+--- error D030 `y` can become 5, but its range is 0..=3
+=== an action can be called never0
+machine M {
+    x: bool = false
+    on never0 { x = true }
+    never false
+}
+fn main() {
+    var m = M()
+    let r = m.never0()
+    print("{r} {m.x}")
+}
+--- out
+true true
+=== an action that returns
+machine M {
+    x: bool = false
+    y: bool = false
+    on go {
+        x = true
+        if x { return false }
+        y = true
+    }
+    never y
+}
+fn main() {}
+--- error D038 an action can't `return`
+=== a shift in an action
+type Num = 0..=8
+machine M {
+    n: Num = 1
+    on go { n = Num.clamp(n << 1) }
+}
+fn main() {}
+--- error D038
+=== a float in an action
+machine M {
+    x: bool = false
+    on go { x = 0.1 + 0.2 == 0.3 }
+}
+fn main() {}
+--- error D038
+=== a rule that would change a field
+machine M {
+    x: bool = false
+    on go { }
+    never (if true {
+        x = true
+        false
+    } else { false })
+}
+fn main() {}
+--- error D043
+=== a text in an action
+machine M {
+    x: bool = false
+    on go { x = "a" == "b" }
+}
+fn main() {}
+--- error D038
+=== a value that changes what it is compared with
+machine M {
+    x: bool = true
+    on go {
+        let same = {
+            var a = 1
+            a == {
+                a = 5
+                1
+            }
+        }
+        x = same
+    }
+}
+fn main() {}
+--- error D070 `a` can't change while a value is worked out
