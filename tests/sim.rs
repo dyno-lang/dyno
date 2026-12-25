@@ -113,9 +113,17 @@ fn from_python() {
         ("slow", "lower: True\nwaited through it: 1 0.3 0.2".to_string()),
         ("both", format!("both lower: True True 0.3 [-0.2]\none panics: {at}: index 5 is outside a list of 3\nits winch: [-0.2, 0.0]\nthe other goes on: True 0.1")),
     ];
+    // once more with the program optimised, where a jump back out of it is another thing
+    let fast = dir.join("fast");
+    build(&fast, "crane.dy", "crane", &["--release"]);
     for (what, want) in all {
-        let (s, o, e) = run(py(&python, &here().join("host.py")).arg(&dir).arg(what));
-        assert!(s == 0 && same(&o, &want) && e.is_empty(), "`{what}` ended with {s}\n{o}\n{e}");
+        for dir in [&dir, &fast] {
+            if what == "both" && dir == &fast {
+                continue;
+            }
+            let (s, o, e) = run(py(&python, &here().join("host.py")).arg(dir).arg(what));
+            assert!(s == 0 && same(&o, &want) && e.is_empty(), "`{what}` in {} ended with {s}\n{o}\n{e}", dir.display());
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
