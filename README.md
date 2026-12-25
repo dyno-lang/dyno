@@ -43,8 +43,10 @@ The files for Linux (x86-64 and ARM) and Windows are on the
 
 There's also `dyno test`, `dyno check` and `dyno build`.
 
-For VS Code there are colours, and the compiler's mistakes each time you save,
-in [editors/vscode](editors/vscode).
+For editors there is `dyno lsp`: the compiler's mistakes while you type, the
+type of what the cursor is on, and where a name is declared.
+[editors](editors) says how to point an editor at it, and has an extension for
+VS Code with colours.
 
 To build it yourself you need Rust:
 
