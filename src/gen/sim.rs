@@ -214,8 +214,10 @@ def _call(f, *values):
         if missing:
             raise RuntimeError("the program has no function for these yet: " + ", ".join(missing))
         _whole = True
-    if _sys.stdout is not None:
+    try:
         _sys.stdout.flush()  # so that what the program prints comes after it
+    except Exception:
+        pass
     _inside = True
     try:
         result = f(*values)
