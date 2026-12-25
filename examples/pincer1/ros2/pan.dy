@@ -1,0 +1,110 @@
+// The pan joint of Pincer1's arm, as a library for the ROS 2 node in src.
+// CMakeLists.txt builds it with `dyno lib pan.dy`.
+//
+//   dyno test pan.dy
+
+// At 0.3 rad/s and with readings that may be 600 ms old, the joint can be 0.18 rad
+// further than a rule thinks. So the window of the rules is 0.35 rad, and the
+// node's own limit is 130 counts (0.54 rad) from where the servo started.
+type Speed = -0.3rad/s..=0.3rad/s
+
+sensor fn pan_angle() -> rad? fresh 600ms      // where the servo says it is, 0 is straight ahead
+sensor fn pan_behind() -> rad? fresh 600ms     // how far it is from where it was sent
+
+motor fn pan_speed(v: Speed)
+    when v <= 0rad/s || pan_angle() < 0.35rad      // never further than this to one side
+    when v >= 0rad/s || pan_angle() > -0.35rad     // or to the other
+    when v == 0rad/s || pan_behind() < 0.17rad     // it has run into something
+    off 0rad/s
+
+// One step towards `goal`. The node calls it twenty times a second.
+// 0: it is there, 1: on the way, 2: the motor was refused, 3: no reading.
+export fn toward(goal: rad) -> int {
+    let at = pan_angle() else {
+        pan_speed(0rad/s)
+        return 3
+    }
+    let left = goal - at
+    if abs(left) < 0.04rad {
+        pan_speed(0rad/s)
+        return 0
+    }
+    // slower when it is nearly there
+    if !pan_speed(Speed.clamp(left * 2.0 / 1s)) { return 2 }
+    1
+}
+
+export fn stay() {
+    pan_speed(0rad/s)
+}
+
+test "it turns, slows down and stops at the goal" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0rad
+    assert toward(0.25rad) == 1
+    assert sent(pan_speed) == 0.3rad/s
+    given pan_angle() = 0.2rad
+    assert toward(0.25rad) == 1
+    assert sent(pan_speed) > 0rad/s
+    assert sent(pan_speed) < 0.15rad/s
+    given pan_angle() = 0.23rad
+    assert toward(0.25rad) == 0
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "never past the window, but back from it" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0.36rad
+    assert toward(0.6rad) == 2
+    assert sent(pan_speed) == 0rad/s
+    assert toward(0rad) == 1
+    given pan_angle() = -0.36rad
+    assert toward(-0.6rad) == 2
+    assert toward(0rad) == 1
+}
+
+test "it stops when it gets to the edge of the window" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0.2rad
+    assert toward(0.6rad) == 1
+    given pan_angle() = 0.36rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "it stops when something is in its way" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0.05rad
+    assert toward(0.25rad) == 1
+    given pan_behind() = 0.25rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s
+    assert toward(0.25rad) == 2
+}
+
+test "no reading, no turning" {
+    given pan_angle() = none
+    given pan_behind() = 0rad
+    assert toward(0.25rad) == 3
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "it stops when the board goes quiet" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    assert toward(0.25rad) == 1
+    given pan_angle() = none
+    sleep(500ms)
+    assert sent(pan_speed) == 0.3rad/s
+    sleep(200ms)
+    assert sent(pan_speed) == 0rad/s
+    assert toward(0.25rad) == 3
+}
+
+test "a crash leaves it standing" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    assert toward(0.25rad) == 1
+    program_crashes()
+    assert sent(pan_speed) == 0rad/s
+}
