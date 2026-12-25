@@ -57,6 +57,9 @@ struct Ctx {
     flow: Flow,
     /// Places that something is still looking at.
     frozen: Vec<(usize, Vec<Step>, &'static str)>,
+    /// The list that the variable of a loop is an item of, when it is the item
+    /// itself and not a copy.
+    items: HashMap<usize, (usize, Vec<Step>)>,
     log: Vec<(usize, Span)>,
     loops: Vec<Loop>,
     ret: Option<Ty>,
@@ -1587,6 +1590,10 @@ impl Checker {
                         }
                         s.saw_next(*span);
                         v = s.add_var(name, t, *mutable, ptr, false);
+                        // where the items own memory the list can't be used in the body at all
+                        if let (true, Some(list)) = (ptr && !owns, s.whole(&e)) {
+                            s.cx.items.insert(v, list);
+                        }
                         Ok(())
                     })?;
                     self.cx.par = par;
@@ -2653,6 +2660,18 @@ impl Checker {
         Ok(te(E::Call(i, out), self.insts[i].ret.clone(), span))
     }
 
+    /// Where a place is. The item that a loop hands out is inside its list.
+    fn whole(&self, e: &TE) -> Option<(usize, Vec<Step>)> {
+        let (mut r, mut p) = root(e)?;
+        while let Some((list, at)) = self.cx.items.get(&r) {
+            let mut q = at.clone();
+            q.push(Step::Index);
+            q.append(&mut p);
+            (r, p) = (*list, q);
+        }
+        Some((r, p))
+    }
+
     /// Two arguments may only share memory if neither of them changes it.
     fn overlap(&mut self, args: &[(Mode, TE)]) -> Res<()> {
         for (i, (m, a)) in args.iter().enumerate() {
@@ -2664,9 +2683,11 @@ impl Checker {
                 if !by_ref(self, *m, a) || !by_ref(self, *n, b) {
                     continue;
                 }
-                if let (Some((ra, pa)), Some((rb, pb))) = (root(a), root(b)) {
+                if let (Some((ra, pa)), Some((rb, pb))) = (self.whole(a), self.whole(b)) {
                     if ra == rb && pa.iter().zip(&pb).all(|(x, y)| x == y) {
-                        let n = &self.cx.vars[ra].name;
+                        // the name as it is written: of the two, the one that holds the other
+                        let named = if pa.len() < pb.len() { a } else { b };
+                        let n = &self.cx.vars[root(named).map_or(ra, |r| r.0)].name;
                         return err_hint("D042", b.span, format!("this call changes `{n}` while also using it"), format!("pass `{n}.copy()`"));
                     }
                 }
