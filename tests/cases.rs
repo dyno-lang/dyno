@@ -181,8 +181,12 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     }
     let src = dir.join(format!("{name}.c"));
     std::fs::write(&src, c).unwrap();
-    let objects = ids.iter().map(|i| dir.join(format!("{name}{i}.o")));
-    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(more).args(objects).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
+    // The names of all the object files are longer than a command may be on
+    // Windows, so they go into a file that the compiler reads.
+    let objects: String = ids.iter().map(|i| format!("\"{}\"\n", dir.join(format!("{name}{i}.o")).display().to_string().replace('\\', "/"))).collect();
+    let list = dir.join(format!("{name}.objects"));
+    std::fs::write(&list, objects).unwrap();
+    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(more).arg(format!("@{}", list.display())).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
     assert!(s == 0, "linking failed\n{e}");
 }
 
