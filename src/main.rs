@@ -228,6 +228,12 @@ ament_package()
 /// With `false` it builds them every time, and `--direct` asks for this way.
 const TESTS_RUN_DIRECTLY: bool = true;
 
+/// Is the program built for Windows? Also when it is built somewhere else,
+/// with CC=x86_64-w64-mingw32-gcc.
+fn for_windows() -> bool {
+    cfg!(windows) || std::env::var("CC").is_ok_and(|c| c.contains("mingw"))
+}
+
 fn main() {
     // A program that runs in here and calls itself deeply needs a deep stack.
     #[cfg(not(target_family = "wasm"))]
@@ -335,6 +341,9 @@ fn start() {
     let ros = cmd == "ros2";
     if mcu && ck.errors.is_empty() {
         ck.errors = ck.needs_system();
+    }
+    if matches!(cmd.as_str(), "run" | "build" | "lib" | "sim") && for_windows() && ck.errors.is_empty() {
+        ck.errors = ck.needs_unix();
     }
     if ck.errors.is_empty() && (mcu || sim || matches!(cmd.as_str(), "run" | "build" | "ros2" | "replay")) {
         match program.funcs.iter().find(|f| f.name == "main") {
@@ -483,8 +492,7 @@ fn start() {
     let c = dir.join("main.c");
     std::fs::write(&c, code).unwrap_or_else(|e| fail(&format!("can't write {}: {e}", c.display())));
     let cc = std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into());
-    // also when it is built somewhere else, with CC=x86_64-w64-mingw32-gcc
-    let windows = cfg!(windows) || cc.contains("mingw");
+    let windows = for_windows();
     let exe = match (cmd.as_str(), output) {
         ("lib" | "sim", _) if windows => lib_at.with_file_name(format!("{lib_name}.dll")),
         ("lib" | "sim", _) => lib_at.with_file_name(format!("lib{lib_name}.{}", if cfg!(target_os = "macos") { "dylib" } else { "so" })),
