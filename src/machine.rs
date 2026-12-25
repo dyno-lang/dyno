@@ -1,11 +1,16 @@
 //! Machines: small state models whose `never` rules are checked by visiting
 //! every state they can reach.
+//!
+//! The states are found by running the checked functions of the machine, the
+//! same trees the C code is written from, so the names, the types and the
+//! order of things are read once and not twice. What can't be worked out
+//! exactly here doesn't build.
 
 use crate::ast::*;
 use crate::check::{Checker, Const};
 use crate::diag::*;
-use crate::hir::{Ty, E};
-use std::collections::HashMap;
+use crate::hir::{walk, FnInst, Node, Ty, E, HB, HP, HS, TE};
+use std::collections::{HashMap, HashSet};
 
 const LIMIT: usize = 1_000_000;
 
@@ -55,8 +60,9 @@ pub fn lower(m: &Machine) -> (Struct, Vec<Func>) {
         stmts.push(Stmt::Expr(ex(EK::Bool(true), a.span)));
         out.push(mk(format!("{}.{}", m.name, a.name), params, boolean.clone(), stmts, a.span));
     }
+    // no program can write this name, so no action can have it
     for (i, (e, _)) in m.nevers.iter().enumerate() {
-        out.push(mk(format!("{}.never{i}", m.name), vec![me_param(Mode::Borrow)], boolean.clone(), vec![Stmt::Expr(e.clone())], e.span));
+        out.push(mk(format!("{}.never'{i}", m.name), vec![me_param(Mode::Borrow)], boolean.clone(), vec![Stmt::Expr(e.clone())], e.span));
     }
     (s, out)
 }
@@ -68,14 +74,14 @@ enum Domain {
 }
 
 impl Domain {
-    fn values(&self) -> Vec<i64> {
+    fn values(&self) -> Vec<i128> {
         match self {
             Domain::Bool => vec![0, 1],
-            Domain::Enum(v) => (0..v.len() as i64).collect(),
-            Domain::Int(a, b) => (*a as i64..=*b as i64).collect(),
+            Domain::Enum(v) => (0..v.len() as i128).collect(),
+            Domain::Int(a, b) => (*a..=*b).collect(),
         }
     }
-    fn show(&self, v: i64) -> String {
+    fn show(&self, v: i128) -> String {
         match self {
             Domain::Bool => (v != 0).to_string(),
             Domain::Enum(n) => n[v as usize].clone(),
@@ -88,6 +94,8 @@ enum Stop {
     /// The model does something that breaks at run time.
     Broken(Span, String),
     Error(Box<Diag>),
+    /// A `return`, on its way out of the function.
+    Return(i128),
 }
 
 type Ev<T> = Result<T, Stop>;
@@ -96,9 +104,11 @@ struct Run<'a> {
     ck: &'a Checker,
     m: &'a Machine,
     domains: &'a [Domain],
-    state: Vec<i64>,
-    locals: Vec<(String, i64)>,
-    action: Option<usize>,
+    state: Vec<i128>,
+    f: &'a FnInst,
+    /// the variable that is `self` in `f`
+    me: Option<usize>,
+    locals: Vec<Option<i128>>,
 }
 
 impl Checker {
@@ -127,12 +137,16 @@ impl Checker {
 
     pub fn explore(&mut self, m: &Machine) -> Res<()> {
         let mut domains = vec![];
-        for (_, t, _, s) in &m.fields {
+        for (n, t, _, s) in &m.fields {
+            // in a starting value the name would mean the constant, in an action the field
+            if self.consts.contains_key(n) {
+                return err_hint("D071", *s, format!("`{n}` is a field of `{}` and also a constant", m.name), "give one of the two another name");
+            }
             domains.push(self.domain(t, *s)?);
         }
-        let mut inputs: Vec<(usize, Vec<i64>, String)> = vec![];
+        let mut inputs: Vec<(usize, Vec<i128>, String)> = vec![];
         for (i, a) in m.actions.iter().enumerate() {
-            let mut sets: Vec<(Vec<i64>, Vec<String>)> = vec![(vec![], vec![])];
+            let mut sets: Vec<(Vec<i128>, Vec<String>)> = vec![(vec![], vec![])];
             for p in &a.params {
                 let d = self.domain(&p.ty, p.span)?;
                 sets = sets
@@ -151,21 +165,38 @@ impl Checker {
             }
         }
         let ck = &*self;
-        let mut run = Run { ck, m, domains: &domains, state: vec![0; m.fields.len()], locals: vec![], action: None };
-        let mut start = vec![];
-        for (_, _, e, s) in &m.fields {
-            start.push(run.eval(e).map_err(|s2| run.plain(s2, *s))?);
+        let find = |name: String| ck.insts.iter().find(|f| f.name == name).ok_or_else(|| diag("D038", m.span, format!("`{}` can't be checked", m.name)));
+        let begin = find(m.name.clone())?;
+        let actions = m.actions.iter().map(|a| find(format!("{}.{}", m.name, a.name))).collect::<Res<Vec<&FnInst>>>()?;
+        let nevers = (0..m.nevers.len()).map(|i| find(format!("{}.never'{i}", m.name))).collect::<Res<Vec<&FnInst>>>()?;
+        for f in actions.iter().chain(&nevers) {
+            only_reads(f)?;
         }
-        let mut seen: HashMap<Vec<i64>, usize> = HashMap::from([(start.clone(), 0)]);
+        // `false` from an action means that its `when` didn't hold and nothing happened
+        for f in &actions {
+            let mut found = None;
+            if let Some(HS::Expr(TE { kind: E::Block(b), .. })) = f.body.stmts.last() {
+                walk(b, &mut |n| {
+                    if let Node::Expr(TE { kind: E::Return(_), span, .. }) = n {
+                        found = found.or(Some(*span));
+                    }
+                    true
+                });
+            }
+            if let Some(span) = found {
+                return err_hint("D038", span, "an action can't `return`", "it answers `false` when its `when` doesn't hold, and `true` when it ran");
+            }
+        }
+        let mut run = Run { ck, m, domains: &domains, state: vec![0; m.fields.len()], f: begin, me: None, locals: vec![] };
+        let start = run.start(begin)?;
+        let mut seen: HashMap<Vec<i128>, usize> = HashMap::from([(start.clone(), 0)]);
         // state, the state before it, and the action that led here
-        let mut all: Vec<(Vec<i64>, usize, usize)> = vec![(start, 0, usize::MAX)];
+        let mut all: Vec<(Vec<i128>, usize, usize)> = vec![(start, 0, usize::MAX)];
         let mut next = 0;
         while next < all.len() {
-            run.state = all[next].0.clone();
-            for (e, text) in &m.nevers {
-                run.locals.clear();
-                run.action = None;
-                match run.eval(e) {
+            for (f, (e, text)) in nevers.iter().zip(&m.nevers) {
+                run.state = all[next].0.clone();
+                match run.call(f, &[]) {
                     Ok(0) => {}
                     Ok(_) => {
                         let mut d = diag("D030", e.span, format!("`never {text}` can happen in `{}`", m.name));
@@ -178,25 +209,14 @@ impl Checker {
                         d.notes.push(run.trace(&all, next, &inputs, None));
                         return Err(d);
                     }
+                    Err(Stop::Return(_)) => unreachable!(),
                 }
             }
             for (k, (i, args, label)) in inputs.iter().enumerate() {
                 run.state = all[next].0.clone();
-                let a = &m.actions[*i];
-                run.action = Some(*i);
-                run.locals = a.params.iter().map(|p| p.name.clone()).zip(args.iter().copied()).collect();
-                let r = (|| {
-                    if let Some(g) = &a.guard {
-                        if run.eval(g)? == 0 {
-                            return Ok(false);
-                        }
-                    }
-                    run.block(&a.body)?;
-                    Ok(true)
-                })();
-                match r {
-                    Ok(false) => {}
-                    Ok(true) => {
+                match run.call(actions[*i], args) {
+                    // whatever it answered, this is where the machine is now
+                    Ok(_) => {
                         if !seen.contains_key(&run.state) {
                             seen.insert(run.state.clone(), all.len());
                             all.push((run.state.clone(), next, k));
@@ -208,6 +228,7 @@ impl Checker {
                         d.notes.push(run.trace(&all, next, &inputs, Some(label)));
                         return Err(d);
                     }
+                    Err(Stop::Return(_)) => unreachable!(),
                 }
             }
             if all.len() > LIMIT {
@@ -219,21 +240,108 @@ impl Checker {
     }
 }
 
-impl Run<'_> {
-    fn plain(&self, s: Stop, span: Span) -> Box<Diag> {
+/// A `when`, a `never` and every other value only read. If one of them could
+/// change a field on the way, what an action did would depend on the order in
+/// which its parts are worked out.
+fn only_reads(f: &FnInst) -> Res<()> {
+    // whatever `e` changes, it has made itself
+    fn value(f: &FnInst, e: &TE) -> Res<()> {
+        let mut made = HashSet::new();
+        let mut changed = vec![];
+        visit_all(e, &mut |n| {
+            match n {
+                Node::Stmt(HS::Let(v, _)) => {
+                    made.insert(*v);
+                }
+                Node::Stmt(HS::Assign(p, ..)) => changed.push(p.clone()),
+                _ => {}
+            }
+            true
+        });
+        for p in changed {
+            let mut root = &p;
+            while let E::Field(b, _) | E::Index(b, _) = &root.kind {
+                root = b;
+            }
+            let name = match (&p.kind, &root.kind) {
+                (_, E::Var(v)) if made.contains(v) => continue,
+                (E::Field(_, n), _) => n.clone(),
+                (_, E::Var(v)) => f.vars[*v].name.clone(),
+                _ => "this".into(),
+            };
+            return err_hint("D070", p.span, format!("`{name}` can't change while a value is worked out"), "a `when`, a `never` and the right side of `=` only read. Change it in a line of its own in the action");
+        }
+        inside(f, e)
+    }
+    // the lines of a block run one after the other
+    fn lines(f: &FnInst, b: &HB) -> Res<()> {
+        for s in &b.stmts {
+            line(f, s)?;
+        }
+        b.tail.as_ref().map_or(Ok(()), |e| inside(f, e))
+    }
+    fn line(f: &FnInst, s: &HS) -> Res<()> {
         match s {
-            Stop::Error(d) => d,
-            Stop::Broken(_, w) => diag("D030", span, w),
+            HS::Let(_, e) | HS::Assert(e) => value(f, e),
+            HS::Assign(p, _, e) => {
+                value(f, p)?;
+                value(f, e)
+            }
+            HS::Expr(e) => inside(f, e),
+            // these don't get past the checker of the states
+            HS::While(..) | HS::ForRange(..) | HS::ForItems(..) | HS::Every(..) => Ok(()),
         }
     }
+    // the values that `e` is put together from
+    fn inside(f: &FnInst, e: &TE) -> Res<()> {
+        match &e.kind {
+            E::Block(b) => lines(f, b),
+            E::If(c, a, b) => {
+                value(f, c)?;
+                lines(f, a)?;
+                lines(f, b)
+            }
+            E::Match(x, _, arms) => {
+                value(f, x)?;
+                arms.iter().try_for_each(|a| lines(f, &a.1))
+            }
+            _ => {
+                let (mut top, mut out) = (true, Ok(()));
+                visit_all(e, &mut |n| {
+                    if std::mem::take(&mut top) {
+                        return true;
+                    }
+                    if out.is_ok() {
+                        out = match n {
+                            Node::Expr(part) => value(f, part),
+                            Node::Stmt(s) => line(f, s),
+                        };
+                    }
+                    false
+                });
+                out
+            }
+        }
+    }
+    for s in &f.body.stmts {
+        line(f, s)?;
+    }
+    // what a function gives back is a value
+    f.body.tail.as_ref().map_or(Ok(()), |e| value(f, e))
+}
 
-    fn trace(&self, all: &[(Vec<i64>, usize, usize)], end: usize, inputs: &[(usize, Vec<i64>, String)], last: Option<&str>) -> String {
+fn visit_all(e: &TE, f: &mut dyn FnMut(Node) -> bool) {
+    walk(&HB { stmts: vec![], tail: Some(Box::new(e.clone())) }, f)
+}
+
+impl<'a> Run<'a> {
+    fn trace(&self, all: &[(Vec<i128>, usize, usize)], end: usize, inputs: &[(usize, Vec<i128>, String)], last: Option<&str>) -> String {
         let mut path = vec![end];
         while *path.last().unwrap() != 0 {
             path.push(all[*path.last().unwrap()].1);
         }
         path.reverse();
-        let show = |i: usize, v: i64| format!("{} = {}", self.m.fields[i].0, self.domains[i].show(v));
+        let show = |i: usize, v: i128| format!("{} = {}", self.m.fields[i].0, self.domains[i].show(v));
         let first: Vec<String> = all[0].0.iter().enumerate().map(|(i, v)| show(i, *v)).collect();
         let mut out = format!("shortest way there:\n  start: {}", first.join(", "));
         for (n, w) in path.windows(2).enumerate() {
@@ -253,212 +361,275 @@ impl Run<'_> {
         ))
     }
 
-    fn block(&mut self, b: &Block) -> Ev<i64> {
-        let n = self.locals.len();
-        let mut last = 0;
+    /// The starting values. No field is in sight here, only constants.
+    fn start(&mut self, f: &'a FnInst) -> Res<Vec<i128>> {
+        self.enter(f, &[]);
+        let given = match f.body.tail.as_ref().map(|e| &e.kind) {
+            Some(E::New(given)) if f.body.stmts.is_empty() => given,
+            _ => return err("D038", self.m.span, "this can't be used inside a machine"),
+        };
+        let mut out = vec![0; self.m.fields.len()];
+        for (i, (name, _, _, span)) in self.m.fields.iter().enumerate() {
+            let Some((_, e)) = given.iter().find(|g| g.0 == *name) else { return err("D038", *span, "this can't be used inside a machine") };
+            out[i] = match self.set(e, name, *span) {
+                Ok(v) => v,
+                Err(Stop::Error(d)) => return Err(d),
+                Err(Stop::Broken(_, w)) => return Err(diag("D030", *span, w)),
+                Err(Stop::Return(_)) => return err("D038", *span, "this can't be used inside a machine"),
+            };
+        }
+        Ok(out)
+    }
+
+    fn enter(&mut self, f: &'a FnInst, args: &[i128]) {
+        self.f = f;
+        self.me = f.params.first().map(|p| p.0).filter(|v| f.vars[*v].name == "self");
+        self.locals.clear();
+        self.locals.resize(f.vars.len(), None);
+        for ((v, _), a) in f.params.iter().skip(usize::from(self.me.is_some())).zip(args) {
+            self.locals[*v] = Some(*a);
+        }
+    }
+
+    /// Runs an action or a `never` on the state as it is, and gives its answer.
+    fn call(&mut self, f: &'a FnInst, args: &[i128]) -> Ev<i128> {
+        self.enter(f, args);
+        match self.block(&f.body) {
+            Err(Stop::Return(v)) => Ok(v),
+            r => r,
+        }
+    }
+
+    fn block(&mut self, b: &'a HB) -> Ev<i128> {
         for s in &b.stmts {
-            last = 0;
-            match s {
-                Stmt::Let { name, value, ty, mutable, span } => {
-                    // a second meaning for a name would confuse the lookups below
-                    if self.declared(name).is_some() {
-                        return self.unsupported(*span);
-                    }
-                    let v = self.eval(value)?;
-                    if let Some(TyEx::Name(t, _, _)) = ty {
-                        if let Some(r) = self.ck.ranges.get(t) {
-                            let (Const::I(a), Const::I(b), false) = (r.lo, r.hi, *mutable) else { return self.unsupported(*span) };
-                            if (v as i128) < a || (v as i128) > b {
-                                return Err(Stop::Broken(*span, format!("`{name}` can become {v}, but its range is {a}..={b}")));
-                            }
-                        }
-                    }
-                    self.locals.push((name.clone(), v));
+            self.stmt(s)?;
+        }
+        match &b.tail {
+            Some(e) => self.eval(e),
+            None => Ok(0),
+        }
+    }
+
+    /// A field or an input of the action that is running.
+    fn taken(&self, name: &str) -> bool {
+        self.m.fields.iter().any(|f| f.0 == name) || self.f.params.iter().any(|p| self.f.vars[p.0].name == name)
+    }
+
+    fn stmt(&mut self, s: &'a HS) -> Ev<()> {
+        match s {
+            HS::Let(v, e) => {
+                // a second meaning for a name would confuse whoever reads the action
+                let name = &self.f.vars[*v].name;
+                if self.taken(name) {
+                    return self.unsupported(e.span);
                 }
-                Stmt::Assign { place, op, value, span } => {
-                    let v = self.eval(value)?;
-                    let v = match op {
-                        Some(op) => {
-                            let old = self.eval(place)?;
-                            self.op(op, old, v, *span)?
-                        }
-                        None => v,
-                    };
-                    let EK::Ident(n) = &place.kind else { return self.unsupported(place.span) };
-                    if let Some(l) = self.locals.iter_mut().rev().find(|l| l.0 == *n) {
-                        l.1 = v;
-                    } else if let Some(i) = self.m.fields.iter().position(|f| f.0 == *n) {
+                self.locals[*v] = Some(self.set(e, name, e.span)?);
+            }
+            HS::Assign(p, op, e) => {
+                let span = p.span.to(e.span);
+                let name = match &p.kind {
+                    E::Var(v) => &self.f.vars[*v].name,
+                    E::Field(_, n) => n,
+                    _ => return self.unsupported(p.span),
+                };
+                let old = if op.is_some() { self.eval(p)? } else { 0 };
+                let mut v = self.set(e, name, span)?;
+                if let Some(op) = op {
+                    v = self.op(op, old, v, &p.ty, span)?;
+                }
+                match &p.kind {
+                    E::Var(i) if self.locals[*i].is_some() => self.locals[*i] = Some(v),
+                    E::Field(b, n) if matches!(b.kind, E::Var(i) if Some(i) == self.me) => {
+                        let Some(i) = self.m.fields.iter().position(|f| f.0 == *n) else { return self.unsupported(p.span) };
                         if let Domain::Int(a, b) = self.domains[i] {
-                            if (v as i128) < a || (v as i128) > b {
-                                return Err(Stop::Broken(*span, format!("`{n}` can become {v}, but its range is {a}..={b}")));
+                            if v < a || v > b {
+                                return Err(Stop::Broken(span, format!("`{n}` can become {v}, but its range is {a}..={b}")));
                             }
                         }
                         self.state[i] = v;
-                    } else {
-                        return self.unsupported(place.span);
                     }
-                }
-                Stmt::Expr(e) => last = self.eval(e)?,
-                Stmt::Assert { cond, span } => {
-                    if self.eval(cond)? == 0 {
-                        return Err(Stop::Broken(*span, "this assertion can fail".into()));
-                    }
-                }
-                Stmt::While { span, .. } | Stmt::For { span, .. } | Stmt::Every { span, .. } | Stmt::Together { span, .. } => {
-                    return self.unsupported(*span)
+                    _ => return self.unsupported(p.span),
                 }
             }
+            HS::Expr(e) => {
+                self.eval(e)?;
+            }
+            HS::Assert(e) => {
+                if self.eval(e)? == 0 {
+                    return Err(Stop::Broken(e.span, "this assertion can fail".into()));
+                }
+            }
+            HS::While(e, _) | HS::Every(e, _) | HS::ForRange(_, e, ..) | HS::ForItems(_, e, ..) => return self.unsupported(e.span),
         }
-        self.locals.truncate(n);
-        Ok(last)
+        Ok(())
     }
 
-    fn op(&self, op: &str, a: i64, b: i64, span: Span) -> Ev<i64> {
+    /// A value on its way into something with a name. When it has to be in a
+    /// range for that, the name is in what is said.
+    fn set(&mut self, e: &'a TE, name: &str, span: Span) -> Ev<i128> {
+        if let (E::Prim("in_range", x), Ty::Range(t)) = (&e.kind, &e.ty) {
+            let v = self.eval(&x[0])?;
+            let (a, b) = self.range(t, e.span)?;
+            if v < a || v > b {
+                return Err(Stop::Broken(span, format!("`{name}` can become {v}, but its range is {a}..={b}")));
+            }
+            return Ok(v);
+        }
+        self.eval(e)
+    }
+
+    fn range(&self, name: &str, span: Span) -> Ev<(i128, i128)> {
+        match self.ck.ranges.get(name).map(|r| (&r.base, r.lo, r.hi)) {
+            Some((Ty::Int(_), Const::I(a), Const::I(b))) => Ok((a, b)),
+            _ => self.unsupported(span),
+        }
+    }
+
+    fn op(&self, op: &str, a: i128, b: i128, t: &Ty, span: Span) -> Ev<i128> {
         let r = match op {
             "+" => a.checked_add(b),
             "-" => a.checked_sub(b),
             "*" => a.checked_mul(b),
-            "/" => a.checked_div(b),
-            "%" => a.checked_rem(b),
-            "==" => Some((a == b) as i64),
-            "!=" => Some((a != b) as i64),
-            "<" => Some((a < b) as i64),
-            ">" => Some((a > b) as i64),
-            "<=" => Some((a <= b) as i64),
-            ">=" => Some((a >= b) as i64),
+            "/" if b != 0 => a.checked_div(b),
+            "%" if b != 0 => a.checked_rem(b),
+            "/" | "%" => None,
+            "==" => Some((a == b) as i128),
+            "!=" => Some((a != b) as i128),
+            "<" => Some((a < b) as i128),
+            ">" => Some((a > b) as i128),
+            "<=" => Some((a <= b) as i128),
+            ">=" => Some((a >= b) as i128),
             "&" => Some(a & b),
             "|" => Some(a | b),
             "^" => Some(a ^ b),
             _ => return self.unsupported(span),
         };
-        r.ok_or_else(|| Stop::Broken(span, format!("`{a} {op} {b}` has no result")))
+        let Some(r) = r else { return Err(Stop::Broken(span, format!("`{a} {op} {b}` has no result"))) };
+        // the program works with the type it has, and a sum that leaves it stops or wraps around
+        if let (Ty::Int(k), "+" | "-" | "*" | "/" | "%") = (t, op) {
+            if r < k.min() || r > k.max() {
+                return Err(Stop::Broken(span, format!("`{a} {op} {b}` is {r}, which doesn't fit `{}`", k.name())));
+            }
+        }
+        Ok(r)
     }
 
-    fn eval(&mut self, e: &Expr) -> Ev<i64> {
-        Ok(match &e.kind {
-            EK::Int(n) => match i64::try_from(*n) {
-                Ok(n) => n,
-                Err(_) => return self.unsupported(e.span),
+    /// Only what is a whole number in the C code, with a type that says which
+    /// numbers, can be followed here.
+    fn fits(&self, v: i128, e: &TE) -> Ev<i128> {
+        match &e.ty {
+            Ty::Bool | Ty::Unit | Ty::Never => {}
+            Ty::Int(k) => {
+                if v < k.min() || v > k.max() {
+                    return Err(Stop::Broken(e.span, format!("{v} doesn't fit `{}`", k.name())));
+                }
+            }
+            Ty::Range(n) => {
+                let (a, b) = self.range(n, e.span)?;
+                if v < a || v > b {
+                    return Err(Stop::Broken(e.span, format!("this can become {v}, but the range of `{n}` is {a}..={b}")));
+                }
+            }
+            Ty::Named(n, _) if self.ck.enums.get(&**n).map_or(false, |d| d.variants.iter().all(|v| v.1.is_empty())) => {}
+            _ => return self.unsupported(e.span),
+        }
+        Ok(v)
+    }
+
+    fn eval(&mut self, e: &'a TE) -> Ev<i128> {
+        let v = match &e.kind {
+            E::Unit => 0,
+            E::Int(n) => *n,
+            E::Bool(b) => *b as i128,
+            E::Var(i) | E::Move(i) => match self.locals[*i] {
+                Some(v) => v,
+                None => return self.unsupported(e.span),
             },
-            EK::Bool(b) => *b as i64,
-            EK::Ident(n) => {
-                if let Some(l) = self.locals.iter().rev().find(|l| l.0 == *n) {
-                    return Ok(l.1);
-                }
-                if let Some(i) = self.m.fields.iter().position(|f| f.0 == *n) {
-                    return Ok(self.state[i]);
-                }
-                match self.ck.consts.get(n).map(|c| &c.kind) {
-                    Some(E::Int(n)) => *n as i64,
-                    Some(E::Bool(b)) => *b as i64,
+            E::Field(b, n) => {
+                let at = self.m.fields.iter().position(|f| f.0 == *n);
+                match (&b.kind, at) {
+                    (E::Var(v), Some(i)) if Some(*v) == self.me => self.state[i],
                     _ => return self.unsupported(e.span),
                 }
             }
-            EK::Field(b, n) => {
-                let EK::Ident(t) = &b.kind else { return self.unsupported(e.span) };
-                match self.ck.enums.get(t).and_then(|d| d.variants.iter().position(|v| v.0 == *n)) {
-                    Some(i) => i as i64,
+            E::Retag(x) | E::Cast(x) | E::Copy(x) => self.eval(x)?,
+            E::Neg(x) => {
+                let v = self.eval(x)?;
+                self.op("-", 0, v, &e.ty, e.span)?
+            }
+            E::Not(x) if e.ty == Ty::Bool => (self.eval(x)? == 0) as i128,
+            E::Bin("&&", a, b) => (self.eval(a)? != 0 && self.eval(b)? != 0) as i128,
+            E::Bin("||", a, b) => (self.eval(a)? != 0 || self.eval(b)? != 0) as i128,
+            E::Bin(op, a, b) => {
+                let (x, y) = (self.eval(a)?, self.eval(b)?);
+                self.op(op, x, y, &e.ty, e.span)?
+            }
+            E::Prim(p, args) => match (*p, &args[..]) {
+                ("min", [a, b]) => self.eval(a)?.min(self.eval(b)?),
+                ("max", [a, b]) => self.eval(a)?.max(self.eval(b)?),
+                ("abs", [a]) => self.eval(a)?.abs(),
+                ("clamp", [a]) => {
+                    let Ty::Range(t) = &e.ty else { return self.unsupported(e.span) };
+                    let (lo, hi) = self.range(t, e.span)?;
+                    self.eval(a)?.clamp(lo, hi)
+                }
+                ("in_range", [a]) => self.eval(a)?,
+                _ => return self.unsupported(e.span),
+            },
+            E::Variant(i, payload) if payload.is_empty() => *i as i128,
+            E::If(c, a, b) => {
+                if self.eval(c)? != 0 {
+                    self.block(a)?
+                } else {
+                    self.block(b)?
+                }
+            }
+            E::Match(x, _, arms) => {
+                let v = self.eval(x)?;
+                let mut out = None;
+                for (p, b) in arms {
+                    if self.pat(p, v, x.span)? {
+                        out = Some(self.block(b)?);
+                        break;
+                    }
+                }
+                match out {
+                    Some(v) => v,
                     None => return self.unsupported(e.span),
                 }
             }
-            EK::Un(op, x) => {
+            E::Block(b) => self.block(b)?,
+            E::Return(x) => {
                 let v = self.eval(x)?;
-                if *op == "!" { (v == 0) as i64 } else { -v }
-            }
-            EK::Bin("&&", a, b) => (self.eval(a)? != 0 && self.eval(b)? != 0) as i64,
-            EK::Bin("||", a, b) => (self.eval(a)? != 0 || self.eval(b)? != 0) as i64,
-            EK::Bin(op, a, b) => {
-                let (x, y) = (self.eval(a)?, self.eval(b)?);
-                self.op(op, x, y, e.span)?
-            }
-            EK::If(c, a, b) => {
-                if self.eval(c)? != 0 {
-                    self.block(a)?
-                } else if let Some(b) = b {
-                    self.block(b)?
-                } else {
-                    0
-                }
-            }
-            EK::Block(b) => self.block(b)?,
-            EK::Match(x, arms) => {
-                let v = self.eval(x)?;
-                let vars = self.variants_of(x);
-                for (p, b) in arms {
-                    let n = self.locals.len();
-                    if self.pat(p, v, &vars)? {
-                        let r = self.block(b)?;
-                        self.locals.truncate(n);
-                        return Ok(r);
-                    }
-                }
-                0
-            }
-            EK::Call(f, args) => {
-                let EK::Ident(n) = &f.kind else { return self.range_call(f, args, e.span) };
-                let v = args.iter().map(|a| self.eval(&a.1)).collect::<Ev<Vec<_>>>()?;
-                match (n.as_str(), v.as_slice()) {
-                    ("min", [a, b]) => *a.min(b),
-                    ("max", [a, b]) => *a.max(b),
-                    ("abs", [a]) => a.abs(),
-                    ("int", [a]) => *a,
-                    _ => return self.unsupported(e.span),
-                }
+                return Err(Stop::Return(v));
             }
             _ => return self.unsupported(e.span),
-        })
+        };
+        self.fits(v, e)
     }
 
-    fn range_call(&mut self, f: &Expr, args: &[(bool, Expr)], span: Span) -> Ev<i64> {
-        if let (EK::Field(b, n), [(_, x)]) = (&f.kind, args) {
-            if let (EK::Ident(t), "clamp") = (&b.kind, n.as_str()) {
-                if let Some((Const::I(a), Const::I(b))) = self.ck.ranges.get(t).map(|r| (r.lo, r.hi)) {
-                    return Ok((self.eval(x)? as i128).clamp(a, b) as i64);
+    fn pat(&mut self, p: &HP, v: i128, span: Span) -> Ev<bool> {
+        Ok(match p {
+            HP::Wild => true,
+            HP::Bind(i) => {
+                if self.taken(&self.f.vars[*i].name) {
+                    return self.unsupported(span);
                 }
-            }
-        }
-        self.unsupported(span)
-    }
-
-    /// The type a field or input was declared with.
-    fn declared(&self, name: &str) -> Option<&TyEx> {
-        let inputs = self.action.map_or(&[][..], |i| &self.m.actions[i].params);
-        let input = inputs.iter().find(|p| p.name == name).map(|p| &p.ty);
-        input.or_else(|| self.m.fields.iter().find(|f| f.0 == name).map(|f| &f.1))
-    }
-
-    fn variants_of(&self, x: &Expr) -> Option<Vec<String>> {
-        let EK::Ident(n) = &x.kind else { return None };
-        let TyEx::Name(t, _, _) = self.declared(n)? else { return None };
-        Some(self.ck.enums.get(t)?.variants.iter().map(|v| v.0.clone()).collect())
-    }
-
-    fn pat(&mut self, p: &Pat, v: i64, vars: &Option<Vec<String>>) -> Ev<bool> {
-        Ok(match &p.kind {
-            PK::Wild => true,
-            PK::Bind(n) => {
-                if self.declared(n).is_some() {
-                    return self.unsupported(p.span);
-                }
-                self.locals.push((n.clone(), v));
+                self.locals[*i] = Some(v);
                 true
             }
-            PK::Int(n) => *n == v as i128,
-            PK::Range(a, b) => (*a..=*b).contains(&(v as i128)),
-            PK::Bool(b) => *b as i64 == v,
-            PK::Variant(_, n, _) => match vars {
-                Some(vars) => vars.get(v as usize) == Some(n),
-                None => return self.unsupported(p.span),
-            },
-            PK::Or(ps) => {
+            HP::Int(a, b) => *a <= v && v <= *b,
+            HP::Bool(b) => *b as i128 == v,
+            HP::Variant(i, inner) if inner.is_empty() => *i as i128 == v,
+            HP::Or(ps) => {
                 for p in ps {
-                    if self.pat(p, v, vars)? {
+                    if self.pat(p, v, span)? {
                         return Ok(true);
                     }
                 }
                 false
             }
-            PK::Str(_) => return self.unsupported(p.span),
+            HP::Variant(..) | HP::Str(_) => return self.unsupported(span),
         })
     }
 }
