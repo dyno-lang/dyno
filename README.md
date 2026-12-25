@@ -237,8 +237,11 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 
 ## Not there yet
 
-No files, no network, no maps, no closures. It doesn't run on microcontrollers
-yet, which is a big part of why it exists, so that's coming.
+No files, no network, no maps, no closures.
+
+Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
+needs no operating system, and every test program gives the same result that
+way with a stand-in firmware on my computer. It hasn't run on a real chip yet.
 
 ## License
 
