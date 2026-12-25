@@ -2819,7 +2819,16 @@ static double dy_net_round(double end, bool *last) {
     if (on) dy_check();
 #endif
     *last = !(left > 0);
+#ifndef DY_REPLAY
+    if (!*last) fflush(stdout); // what was printed shows before the wait, as before a `sleep`
+#endif
+#ifdef DY_HOST_CLOCK
+    // the time is the host's own: it waits a millisecond of it here, and the system is only looked at
+    if (!*last) dy_wait(left < 0.001 ? left : 0.001);
+    return 0;
+#else
     return *last ? 0 : on && left > 0.005 ? 0.005 : left;
+#endif
 }
 
 #ifndef DY_REPLAY
