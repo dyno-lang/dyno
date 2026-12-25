@@ -6,6 +6,10 @@ __pycache__/
 /examples/gripper.py
 /examples/libgripper.*
 /examples/gripper.dll
+# what `dyno sim` writes next to the example
+/examples/mujoco/lift.py
+/examples/mujoco/liblift.*
+/examples/mujoco/lift.dll
 # what colcon writes when it is run in the example
 /examples/ros2/build/
 /examples/ros2/install/

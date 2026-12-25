@@ -1,0 +1,142 @@
+// A platform on a mast. It goes to the height that somebody asks for, and
+// parks near the bottom when nobody asks any more.
+//
+// run.py runs this file against a MuJoCo model of the platform. Nothing in
+// here knows that: with a C file for its motor and its sensors, the same
+// program drives a real one.
+//
+//   dyno test lift.dy
+//   dyno sim lift.dy, and then python run.py
+
+type Speed = -0.4m/s..=0.4m/s
+
+sensor fn height() -> m? fresh 50ms
+sensor fn guard_closed() -> bool
+sensor fn asked() -> m? fresh 500ms
+
+// The mast lets the platform go from 0 to 1.1 m. A reading may be 50 ms old,
+// and the platform runs on for a moment after its drive is told to stop, so
+// the rules end well before the mast does.
+motor fn lift(v: Speed)
+    when v == 0m/s || guard_closed()
+    when v <= 0m/s || height() < 1m
+    when v >= 0m/s || height() > 5cm
+    off 0m/s
+
+// One step towards a height. False when the platform may not go there now,
+// or doesn't know where it is.
+fn towards(goal: m) -> bool {
+    let at = height() else {
+        lift(0m/s)
+        return false
+    }
+    let left = goal - at
+    if abs(left) < 2mm { return lift(0m/s) }
+    // slower when it is nearly there
+    lift(Speed.clamp(left * 4.0 / 1s))
+}
+
+// Goes after the height that is asked for until nobody asks.
+fn follow() {
+    every 10ms {
+        let goal = asked() else { break }
+        // a rule that says no leaves the platform where it is, and the next
+        // round asks again
+        let _ = towards(goal)
+    }
+    lift(0m/s)
+}
+
+// Down to 10 cm. True when it got there.
+fn park() -> bool {
+    let parked = within 20s {
+        var there = false
+        every 10ms {
+            let at = height() else { break }
+            if abs(at - 10cm) < 3mm {
+                there = true
+                break
+            }
+            if !towards(10cm) { break }
+        }
+        there
+    } else {
+        false
+    }
+    lift(0m/s)
+    parked
+}
+
+fn main() {
+    follow()
+    print("nobody asks any more")
+    print(if park() { "parked" } else { "not parked" })
+}
+
+test "it goes where it is asked, and stays" {
+    given guard_closed() = true
+    given height() = 20cm changing by sent(lift)
+    given asked() = 60cm
+    given asked() = none after 4s
+    follow()
+    assert abs((height() else 0m) - 60cm) < 3mm
+    assert sent(lift) == 0m/s
+}
+
+test "never up past the top" {
+    given guard_closed() = true
+    given height() = 80cm changing by sent(lift)
+    given asked() = 140cm
+    given asked() = none after 4s
+    follow()
+    let at = height() else 0m
+    assert at >= 1m && at < 101cm
+    assert !lift(0.1m/s)
+    assert lift(-0.1m/s)
+}
+
+test "never down past the bottom" {
+    given guard_closed() = true
+    given height() = 20cm changing by sent(lift)
+    assert lift(-0.4m/s)
+    sleep(1s)
+    assert sent(lift) == 0m/s
+    let at = height() else 0m
+    assert at <= 5cm && at > 4cm
+    assert !lift(-0.1m/s)
+    assert lift(0.1m/s)
+}
+
+test "the guard opens while it moves" {
+    given guard_closed() = true
+    given guard_closed() = false after 1s
+    given height() = 20cm changing by sent(lift)
+    given asked() = 90cm
+    given asked() = none after 3s
+    follow()
+    // it stood still from the moment the guard opened
+    let at = height() else 0m
+    assert at > 40cm && at < 62cm
+    assert !lift(0.1m/s)
+    assert !lift(-0.1m/s)
+}
+
+test "the height sensor goes quiet" {
+    given guard_closed() = true
+    given height() = 20cm
+    assert lift(0.2m/s)
+    given height() = none
+    sleep(100ms)
+    assert sent(lift) == 0m/s
+    assert !towards(60cm)
+}
+
+test "it parks when nobody asks any more" {
+    given guard_closed() = true
+    given height() = 70cm changing by sent(lift)
+    given asked() = none
+    follow()
+    assert park()
+    assert abs((height() else 0m) - 10cm) < 3mm
+    assert sent(lift) == 0m/s
+}

@@ -1,0 +1,18 @@
+<!-- A platform on a mast. The drive is told how fast to go and keeps the place
+     it has reached, as a servo drive does, so a speed of zero holds the load. -->
+<mujoco model="lift">
+  <option timestep="0.002"/>
+  <worldbody>
+    <light pos="0 -1 2"/>
+    <geom name="floor" type="plane" size="1 1 0.1" rgba="0.8 0.8 0.8 1"/>
+    <geom name="mast" type="box" pos="-0.16 0 0.65" size="0.03 0.03 0.65" rgba="0.3 0.3 0.3 1" contype="0" conaffinity="0"/>
+    <body name="platform" pos="0 0 0.05">
+      <!-- the mast lets the platform go from 0 to 1.1 m -->
+      <joint name="slide" type="slide" axis="0 0 1" range="0 1.1" damping="5"/>
+      <geom name="plate" type="box" size="0.12 0.12 0.02" mass="2" rgba="0.9 0.5 0.1 1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <intvelocity name="drive" joint="slide" kp="20000" kv="400" actrange="0 1.1" ctrlrange="-0.5 0.5"/>
+  </actuator>
+</mujoco>
