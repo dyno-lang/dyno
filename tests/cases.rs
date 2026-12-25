@@ -139,7 +139,7 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         let src = dir.join(format!("{name}{i}.c"));
         std::fs::write(&src, code).unwrap();
         let mut c = Command::new(cc());
-        c.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).args(flags).args(sanitizers(name));
+        c.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-c"]).args(flags).args(sanitizers(name));
         c.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
         if name == "bare" {
             // every program has these, and they all go into one file

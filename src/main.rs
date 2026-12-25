@@ -133,7 +133,7 @@ find_package(rclcpp REQUIRED)
 
 add_executable({name}_node {sources})
 # {name}.dy.c is the program as C. Dyno has checked it, and it counts on these flags.
-set_source_files_properties(src/{name}.dy.c PROPERTIES COMPILE_OPTIONS \"-w;-fwrapv;-fno-strict-aliasing{}\")
+set_source_files_properties(src/{name}.dy.c PROPERTIES COMPILE_OPTIONS \"-w;-fwrapv;-fno-strict-aliasing;-ffp-contract=off{}\")
 target_link_libraries({name}_node m Threads::Threads rclcpp::rclcpp{targets})
 
 install(TARGETS {name}_node DESTINATION lib/${{PROJECT_NAME}})
@@ -419,7 +419,8 @@ fn start() {
         _ => dir.join(if windows { "main.exe" } else { "main" }),
     };
     let mut k = Command::new(&cc);
-    k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing"]).arg(if release { "-O3" } else { "-O0" });
+    // without the last flag `a * b + c` is rounded once on some chips and twice on others
+    k.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off"]).arg(if release { "-O3" } else { "-O0" });
     let write = |name: String, text: &str| {
         let at = lib_at.with_file_name(name);
         if let Err(e) = std::fs::write(&at, text) {

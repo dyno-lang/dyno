@@ -33,6 +33,27 @@ fn main() {
 --- out
 0.30000000000000004
 0.1
+=== a product and a sum are rounded one after the other
+fn mix(a: float, b: float, c: float) -> float { a * b - c }
+fn main() {
+    var b = 10.0
+    b += 0.0
+    print(mix(0.1, b, 1.0))
+}
+--- out
+0.0
+=== of two shortest texts that are as near, the even one
+fn main() {
+    var x = 979874361191722.25
+    x += 0.0
+    print(x)
+    var y = 25.6015625
+    y += 0.0
+    print(f32(y))
+}
+--- out
+979874361191722.2
+25.601562
 === hex and separators
 fn main() { print(0xff + 1_000) }
 --- out

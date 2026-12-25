@@ -26,7 +26,7 @@ fn build(name: &str, files: &[&str]) -> PathBuf {
     let mut objects = vec![];
     for f in std::fs::read_dir(&src).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "c")) {
         let o = f.with_extension("o");
-        run("build the C code", Command::new(&cc).args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).arg(&f).arg("-o").arg(&o));
+        run("build the C code", Command::new(&cc).args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-c"]).arg(&f).arg("-o").arg(&o));
         objects.push(o);
     }
     let exe = dir.join("node");
