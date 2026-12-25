@@ -1,0 +1,53 @@
+// A base that drives towards a wall. It is a library for the ROS 2 node in src,
+// and CMakeLists.txt builds it with `dyno lib base.dy`.
+//
+//   dyno test base.dy
+
+type Speed = -0.5m/s..=0.5m/s
+
+// How far away the next thing ahead is. The node takes it from a topic.
+sensor fn range_ahead() -> m? fresh 300ms
+
+// A reading may be 300 ms old, and at 0.5 m/s the base is 15 cm further by
+// then. So forward ends half a metre before the wall.
+motor fn drive(v: Speed)
+    when v <= 0m/s || range_ahead() > 0.5m
+    off 0m/s
+
+// Drives at this speed, or at the fastest that is allowed.
+// False when the base may not drive that way now.
+export fn go(v: m/s) -> bool {
+    drive(Speed.clamp(v))
+}
+
+test "never faster than the base can go" {
+    given range_ahead() = 2m
+    assert go(3m/s)
+    assert sent(drive) == 0.5m/s
+}
+
+test "not forward near the wall, but back" {
+    given range_ahead() = 0.4m
+    assert !go(0.3m/s)
+    assert sent(drive) == 0m/s
+    assert go(-0.3m/s)
+}
+
+test "the wall comes near" {
+    given range_ahead() = 2m
+    assert go(0.3m/s)
+    given range_ahead() = 0.4m
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+}
+
+test "the range sensor goes quiet" {
+    given range_ahead() = 2m
+    assert go(0.3m/s)
+    given range_ahead() = none
+    sleep(250ms)
+    assert sent(drive) == 0.3m/s
+    sleep(100ms)
+    assert sent(drive) == 0m/s
+    assert !go(0.3m/s)
+}

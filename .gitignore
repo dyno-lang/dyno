@@ -6,3 +6,7 @@ __pycache__/
 /examples/gripper.py
 /examples/libgripper.*
 /examples/gripper.dll
+# what colcon writes when it is run in the example
+/examples/ros2/build/
+/examples/ros2/install/
+/examples/ros2/log/
