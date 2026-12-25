@@ -521,6 +521,27 @@ fn a_peer_that_does_not_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a program printed shows before it waits, as before a `sleep`.
+#[test]
+fn printed_before_a_wait() {
+    use std::io::BufRead;
+    let dir = room("printed");
+    let p = program(&dir, "says.dy", "fn main() ! str {\n    let server = tcp_listen(0)?\n    print(\"listening\")\n    if let c = server.accept(20s) {\n        print(\"a caller\")\n    }\n}\n");
+    let exe = dir.join(if cfg!(windows) { "says.exe" } else { "says" });
+    let (code, _, said) = run(dyno().arg("build").arg(&p).arg("-o").arg(&exe));
+    assert_eq!(code, 0, "{said}");
+    let started = Instant::now();
+    let mut child = Command::new(&exe).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+    let after = started.elapsed();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(line.trim_end(), "listening");
+    assert!(after < Duration::from_secs(10), "the line came after {after:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nobody listens. Linux and macOS say so at once. Windows asks three times
 /// first, so a short wait is over before it says so.
 #[test]
@@ -578,6 +599,46 @@ fn a_listener_again() {
         let (code, out, err) = both(&p, &dir, || {});
         assert_eq!((code, out.as_str()), (0, "[120]"), "{err}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With `--host-clock` a wait takes the time of the host. The clock of
+/// tests/clock moves only when it is asked or told to sleep, so an hour of it
+/// is over at once.
+#[test]
+fn a_wait_on_the_host_clock() {
+    let dir = room("hostclock");
+    let p = program(&dir, "wait.dy", "fn main() ! str {
+    let sock = udp_open(0)?
+    let other = udp_open(0)?
+    let t0 = now()
+    print(sock.receive(2s) == none)
+    print(now() - t0 >= 2s && now() - t0 < 2.1s)
+    other.send(\"127.0.0.1:{sock.port}\", \"x\")?
+    if let p = sock.receive(1h) {
+        print(p.data)
+    }
+    let server = tcp_listen(0)?
+    if let c = server.accept(1min) {
+        print(\"a caller\")
+    }
+    let conn = tcp_connect(\"127.0.0.1:{server.port}\", 1h)?
+    if let c = server.accept(1h) {
+        print(c.receive(8, 30s)?)
+        conn.send(\"y\")?
+        print(c.receive(8, 1h)?)
+    }
+    print(now() - t0 > 1min && now() - t0 < 3h)
+}
+");
+    let exe = dir.join(if cfg!(windows) { "wait.exe" } else { "wait" });
+    let clock = here().parent().unwrap().join("clock").join("clock.c");
+    let (code, _, said) = run(dyno().arg("build").arg(&p).arg(clock).arg("--host-clock").arg("-o").arg(&exe));
+    assert_eq!(code, 0, "{said}");
+    let started = Instant::now();
+    let (code, out, err) = run(&mut Command::new(&exe));
+    assert_eq!((code, out.as_str()), (0, "true\ntrue\n[120]\n[]\n[121]\ntrue"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
