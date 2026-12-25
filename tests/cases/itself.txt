@@ -1,0 +1,101 @@
+=== a tree in an arena, every round of a loop
+struct Tree { kids: [Tree] }
+fn make(depth: int) -> Tree {
+    if depth == 0 { return Tree { kids: [] } }
+    Tree { kids: [make(depth - 1), make(depth - 1)] }
+}
+fn count(t: Tree) -> int {
+    if t.kids.len == 0 { return 1 }
+    1 + count(t.kids[0]) + count(t.kids[1])
+}
+fn main() {
+    var total = 0
+    for i in 0..50 {
+        arena { total += count(make(i % 9)) }
+    }
+    print(total)
+}
+--- out
+5122
+
+=== the same tree in an arena, and then outside
+struct Tree { kids: [Tree] }
+fn make(depth: int) -> Tree {
+    if depth == 0 { return Tree { kids: [] } }
+    Tree { kids: [make(depth - 1), make(depth - 1)] }
+}
+fn count(t: Tree) -> int {
+    if t.kids.len == 0 { return 1 }
+    1 + count(t.kids[0]) + count(t.kids[1])
+}
+fn main() {
+    var total = 0
+    arena { total += count(make(6)) }
+    let t = make(6)
+    total += count(t)
+    arena { total += count(t) + count(make(2)) }
+    print(total)
+}
+--- out
+388
+
+=== deep but not too deep, with a list in every call
+fn sum(n: int) -> int {
+    if n == 0 { return 0 }
+    let xs = [n, 1]
+    xs[0] + sum(n - xs[1])
+}
+fn main() {
+    print(sum(5000))
+    arena { print(sum(5000)) }
+}
+--- out
+12502500
+12502500
+
+=== never stops, and fills an arena on the way
+fn grow(n: int) -> int {
+    let here = [n, n + 1]
+    here[0] + grow(here[1])
+}
+fn main() {
+    print("start")
+    arena { print(grow(0)) }
+}
+--- panic `grow` called itself too deeply, the stack is full
+start
+
+=== never stops, with a wide value in every call
+struct Wide { a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float }
+fn turn(w: Wide, n: int) -> float {
+    let next = Wide { a: w.b, b: w.c, c: w.d, d: w.e, e: w.f, f: w.g, g: w.h, h: w.a + 1.0 }
+    if n < 0 { return next.a }
+    turn(next, n + 1) + w.a
+}
+fn main() {
+    let w = Wide { a: 1.0, b: 2.0, c: 3.0, d: 4.0, e: 5.0, f: 6.0, g: 7.0, h: 8.0 }
+    print(turn(w, 0))
+}
+--- panic `turn` called itself too deeply, the stack is full
+
+=== two that call each other in an arena and never stop
+fn ping(n: int) -> int {
+    let xs = [n]
+    pong(xs[0] + 1) + 1
+}
+fn pong(n: int) -> int {
+    let xs = [n, n]
+    ping(xs[1] + 1) + 1
+}
+fn main() {
+    arena { print(ping(0)) }
+}
+--- panic called itself too deeply
+
+=== the first call comes back, the last one never does
+fn walk(n: int) -> int {
+    if n < 0 { return 0 }
+    1 + walk(-1) + walk(n + 1)
+}
+fn main() { print(walk(0)) }
+--- panic `walk` called itself too deeply, the stack is full
