@@ -196,10 +196,14 @@ machine Airlock {
 
 ```
 error[D030]: `never inner && outer` can happen in `Airlock`
-   = shortest way there:
-       start: inner = false, outer = false
-       1. open_inner -> inner = true
-       2. open_outer -> outer = true
+ --> airlock.dy:8:11
+  |
+8 |     never inner && outer
+  |           ^^^^^^^^^^^^^^
+  = shortest way there:
+      start: inner = false, outer = false
+      1. open_inner -> inner = true
+      2. open_outer -> outer = true
 ```
 
 It only knows about the rules you wrote. It can't see a loose cable.
@@ -207,9 +211,10 @@ It only knows about the rules you wrote. It can't see a loose cable.
 When something does go wrong on the robot, you can have the run again at your
 desk. `dyno run cart.dy cart.c --record` writes down everything that reached
 the program from outside: the clock, every sensor reading, every answer from C.
-`dyno replay cart.dy run.rec` runs the program again on that, with no robot. It
-takes every branch it took then, so a `print` you add shows what the program
-saw on the way to the mistake.
+That goes into a file with the day and the time in its name, and
+`dyno replay cart.dy run-20261225-225533.rec` runs the program again on it,
+with no robot. It takes every branch it took then, so a `print` you add shows
+what the program saw on the way to the mistake.
 
 ## Inside a C, C++ or Python program
 
@@ -224,7 +229,8 @@ export fn hold(force: N) -> bool {
 
 `dyno lib gripper.dy` makes `gripper.h` and `libgripper.a` from it, and your
 program calls `gripper_hold(2.5)`. The rules of the motors hold there too, and
-when your program crashes, hangs or exits, the motors get their `off` values. There's a C++ program that uses it in
+when your program crashes, hangs or exits, the motors get their `off` values.
+There's a C++ program that uses it in
 [examples/gripper.cpp](examples/gripper.cpp).
 
 With `--python` you get a shared library and a Python module, as in
@@ -356,7 +362,9 @@ More in [examples](examples), and the whole language is on one page in
 ## Writing it with an AI
 
 `dyno guide` prints that page. A model that has never seen Dyno can write it
-from there, as the two in [experiments/safety](experiments/safety) did. Most
+from there, as the two in [experiments/safety](experiments/safety) did. For a
+model that has no compiler at hand, the page of the last release is at
+[dyno-lang.org/llms-full.txt](https://dyno-lang.org/llms-full.txt). Most
 mistakes come with a line that says how to fix them, `--json` prints them for a
 program to read, and `dyno test` needs no robot. So a model can check its own
 work before anything moves.
