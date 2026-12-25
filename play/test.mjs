@@ -435,7 +435,9 @@ async function main() {
             }
         }
         const wrong = [];
-        const ways = { 'as the case says': 0, 'need C code': 0, 'end at another depth': 0 };
+        const ways = { 'as the case says': 0, 'need C code': 0, 'need a disk or a network': 0, 'end at another depth': 0 };
+        // as on a chip: tests/cases.rs has the same three as NOT_BARE
+        const outside = ['io: files:', 'io: net:', 'io: serial:'];
         const one = async (c) => {
             const [kind, arg] = cut(c.kind, ' ');
             const files = { 'case.dy': c.code };
@@ -461,6 +463,7 @@ async function main() {
             const fills = c.kind.includes('the stack is full') && (r.code === 0 || r.code === 101);
             if (r.code === 4 && err.includes(' is not run directly: ')) ways['need C code']++;
             else if (good) ways['as the case says']++;
+            else if (outside.some((o) => c.name.startsWith(o))) ways['need a disk or a network']++;
             else if (filled || fills) ways['end at another depth']++;
             else wrong.push([c, r]);
         };
