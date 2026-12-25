@@ -33,9 +33,9 @@ fn main() ! str {
     print(read_bytes("frame.bin")? == frame)
     show("bytes as a text", read_file("frame.bin"))
 
-    write_file("grüße.txt", "größe 40\n")?
-    print(read_file("grüße.txt")?.trim())
-    print(file_exists("grüße.txt"))
+    write_file("café.txt", "tamaño 40\n")?
+    print(read_file("café.txt")?.trim())
+    print(file_exists("café.txt"))
 
     print(file_exists("sub"))
     show("a folder", read_file("sub"))

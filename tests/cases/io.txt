@@ -228,7 +228,7 @@ fn main() {
     }
     let none: [u8] = []
     print("[{none.text() else "not text"}]")
-    print("grüße".bytes().text() else "not text")
+    print("café".bytes().text() else "not text")
 }
 --- out
 [104, 105, 33]
@@ -240,7 +240,7 @@ not text
 not text
 € 3
 []
-grüße
+café
 === text: a helper of a text takes a text
 fn main() { print("a,b".split(44)) }
 --- error D010 expected `str`, found `int`

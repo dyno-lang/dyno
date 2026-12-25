@@ -59,7 +59,7 @@ true
 0
 true
 bytes as a text: can't read frame.bin: not text
-größe 40
+tamaño 40
 true
 false
 a folder: can't read sub: is a folder
@@ -78,7 +78,7 @@ false";
     assert_eq!(read("notes.txt"), b"three\n");
     assert_eq!(read("new.txt"), b"made by append\n");
     assert_eq!(read("frame.bin"), [0, 1, 13, 10, 26, 128, 255]);
-    assert_eq!(read("grüße.txt"), "größe 40\n".as_bytes());
+    assert_eq!(read("café.txt"), "tamaño 40\n".as_bytes());
     assert_eq!(read("sub/inside.txt"), b"in\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
