@@ -99,6 +99,28 @@ fn main() {
 }
 ";
 
+const VALUES: &str = "\
+use limits
+
+struct Check { name: str, ok: fn(m) -> bool }
+
+// Twice the gap.
+fn double(gap: m) -> m { gap * 2.0 }
+
+fn main() {
+    let reach = 3m
+    let grow = double
+    let near = fn(d: m) -> bool { d < reach }
+    let c = Check { name: \"near\", ok: near.copy() }
+    let gaps = [1m, 5m]
+    let far = gaps.filter(fn(g) { !near(g) })
+    let slow = gaps.map(fn(w) { safe(w) })
+    print(c.ok(grow(1m)))
+    print(far)
+    print(slow)
+}
+";
+
 struct Editor {
     child: Child,
     to: ChildStdin,
@@ -489,6 +511,54 @@ fn definition() {
         let (name, text) = if word.starts_with("Speed") { ("drive.dy", DRIVE) } else { ("limits.dy", LIMITS) };
         assert_eq!(e.at("textDocument/definition", name, text, word, skip), "\"result\":null", "`{word}` + {skip}");
     }
+    assert_eq!(e.end(), 0);
+}
+
+#[test]
+fn function_values() {
+    let mut e = Editor::start("values");
+    e.save("limits.dy", LIMITS);
+    e.open("values.dy", VALUES);
+    assert_eq!(e.mistakes("values.dy").unwrap(), "[]");
+    let mut says = |word: &str, skip: usize, want: &str| {
+        let got = e.hover("values.dy", VALUES, word, skip);
+        assert!(got.contains(want), "`{word}` + {skip} says {got}\nand not {want}");
+    };
+    // a variable that holds a function, and the function it was made from
+    says("let grow", 4, "```dyno\\ngrow: fn(m) -> m\\n```");
+    says("= double", 2, "```dyno\\nfn double(gap: m) -> m\\n```\\n\\nTwice the gap.");
+    says("grow(1m)", 0, "grow: fn(m) -> m\\n");
+    // an anonymous function: itself, what it takes, and what it holds from outside
+    says("let near", 4, "near: fn(m) -> bool\\n");
+    says("fn(d: m)", 0, "```dyno\\nfn(m) -> bool\\n```");
+    says("fn(d: m)", 3, "d: m\\n");
+    says("d < reach", 0, "d: m\\n");
+    says("d < reach", 4, "reach: m\\n");
+    // one whose types come from where it is used
+    says("fn(g) {", 3, "g: m\\n");
+    says("!near(g)", 1, "near: fn(m) -> bool\\n");
+    says("fn(w) {", 0, "```dyno\\nfn(m) -> m/s\\n```");
+    says("safe(w)", 0, "fn safe(gap: m) -> m/s\\n");
+    says("let far", 4, "far: [m]\\n");
+    says("let slow", 4, "slow: [m/s]\\n");
+    // a field that holds one, where it is called
+    says("c.ok(", 2, "ok: fn(m) -> bool\\n");
+    e.goes("values.dy", VALUES, "= double", 2, "values.dy", VALUES, "fn double", 3, "double");
+    e.goes("values.dy", VALUES, "grow(1m)", 0, "values.dy", VALUES, "let grow", 4, "grow");
+    e.goes("values.dy", VALUES, "d < reach", 0, "values.dy", VALUES, "fn(d: m)", 3, "d");
+    e.goes("values.dy", VALUES, "d < reach", 4, "values.dy", VALUES, "let reach", 4, "reach");
+    e.goes("values.dy", VALUES, "!near(g)", 1, "values.dy", VALUES, "let near", 4, "near");
+    e.goes("values.dy", VALUES, "!near(g)", 6, "values.dy", VALUES, "fn(g) {", 3, "g");
+    e.goes("values.dy", VALUES, "safe(w)", 0, "limits.dy", LIMITS, "fn safe", 3, "safe");
+    e.goes("values.dy", VALUES, "safe(w)", 5, "values.dy", VALUES, "fn(w) {", 3, "w");
+    e.goes("values.dy", VALUES, "c.ok(", 2, "values.dy", VALUES, "ok: fn(m)", 0, "ok");
+    // a helper that comes with the language is declared nowhere
+    assert_eq!(e.at("textDocument/definition", "values.dy", VALUES, "gaps.filter", 5), "\"result\":null");
+    // a mistake with a function value is shown where it is
+    let wrong = VALUES.replace("let grow = double", "let grow = double == double");
+    e.change("values.dy", &wrong);
+    let list = e.mistakes("values.dy").unwrap();
+    assert!(list.contains("\"code\":\"D079\"") && list.contains("function values can't be compared"), "{list}");
     assert_eq!(e.end(), 0);
 }
 

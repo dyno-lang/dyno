@@ -2712,7 +2712,10 @@ impl Checker {
                             // a field that holds a function is called like a method
                             let fields = self.fields(&recv.ty)?;
                             if fields.iter().any(|f| f.0 == *n && matches!(f.1, Ty::Fn(..))) {
-                                let v = self.field(recv, n, span_head(span, b.span))?;
+                                let v = self.field(recv, n, f.span)?;
+                                if let Some(s) = &mut self.seen {
+                                    s.types.push((f.span, v.ty.to_string()));
+                                }
                                 return self.call_value(v, args, span);
                             }
                             let have: Vec<String> = self.funcs.keys().filter_map(|k| k.strip_prefix(&format!("{o}."))).map(|k| format!("`{k}`")).collect();
