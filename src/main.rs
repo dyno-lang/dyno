@@ -1,6 +1,7 @@
 mod ast;
 mod check;
 mod diag;
+mod fmt;
 mod gen;
 mod hir;
 mod lexer;
@@ -31,6 +32,7 @@ dyno 0.2.0
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno ros2 file.dy           write a ROS 2 package with the program as a node
+  dyno fmt file.dy            put a file into the standard layout
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
@@ -53,6 +55,7 @@ options
                program in it
   --python     the same, and a Python module that calls it
   --json       print mistakes as JSON, one per line
+  --check      let `fmt` change nothing, and say which files it would change
 ";
 
 fn load(path: &Path, src: &mut Sources, units: &mut parser::Units, out: &mut Program, seen: &mut HashSet<PathBuf>) -> Result<(), String> {
@@ -170,6 +173,9 @@ ament_package()
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "fmt") {
+        fmt::main(&args[1..]);
+    }
     let mut flags = HashSet::new();
     let mut rest = vec![];
     let mut output = None;
