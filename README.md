@@ -291,9 +291,9 @@ then takes 90 ms.
 
 That is with clang. With GCC on Linux, on the ARM and x86 machines GitHub
 lends, Dyno is level with C or ahead of it except in these: the hand-tuned C is
-about four times faster in `trees`. On x86 C is ahead in `spectral` by a half
-and in `matrix` by a fifth. On ARM it is ahead in `nbody` by a quarter and in
-`matrix` by a seventh, both from the same rule.
+about three times faster in `trees`. On x86 C is ahead in `spectral`, by a half
+on an AMD processor and by double on an Intel one. On ARM it is ahead in
+`nbody` by a quarter and in `matrix` by an eighth, both from the same rule.
 
 ## A bit more code
 
