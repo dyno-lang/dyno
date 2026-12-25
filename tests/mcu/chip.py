@@ -16,8 +16,9 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 here = root / "tests" / "mcu"
 dyno = root / "target" / "release" / "dyno"
-# the same two as NOT_BARE in tests/cases.rs
-SKIP = ["C code that ends the program", "a stuck one goes last"]
+# The first two are NOT_BARE in tests/cases.rs. Then: `labs` takes a `long`, which
+# has 32 bits there, and one case wants more memory than the board has.
+SKIP = ["C code that ends the program", "a stuck one goes last", "extern: math from C", "arena: nested, large and growing"]
 CC = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-std=gnu11", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing",
       "-nostartfiles", "--specs=nosys.specs", "-T", str(here / "chip.ld")]
 QEMU = ["qemu-system-arm", "-M", "mps2-an385", "-cpu", "cortex-m3", "-display", "none", "-monitor", "none",

@@ -86,7 +86,7 @@ void reset(void) {
     TIMER_NOW = 0;
     TIMER_CTRL = 7;
     setvbuf(stdout, NULL, _IONBF, 0);
-    dyno_stack(stack_low);
+    dyno_stack(stack_low + 8192); // `printf` in the motor functions needs that much
     PROGRAM();
     leave(0);
 }
