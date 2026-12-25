@@ -482,3 +482,55 @@ fn main() {
 struct V { x: int }
 fn main() {}
 --- error D004 already a unit
+=== for mut: the list can't be read while its items grow
+fn main() {
+    var g = [[1, 2, 3], [4]]
+    for mut a in g {
+        for x in g[0] { a.push(x) }
+    }
+}
+--- error D042 `g` can't be used here: the loop is changing its items
+=== for mut: not through a call either
+fn grow(mut a: [int], all: [[int]]) { for x in all[0] { a.push(x) } }
+fn main() {
+    var g = [[1, 2, 3], [4]]
+    for mut a in g { grow(mut a, g) }
+}
+--- error D042 `g` can't be used here
+=== for mut: nor a list of texts
+fn main() {
+    var names = ["ab", "c"]
+    for mut n in names { n = n + names[0] }
+}
+--- error D042 `names` can't be used here
+=== for mut: nor the length of a list of lists
+fn main() {
+    var g = [[1], [2]]
+    for mut a in g { a.push(g.len) }
+}
+--- error D042 `g` can't be used here
+=== for mut: a copy made before the loop
+struct Row { cells: [int], sum: int }
+fn main() {
+    var g = [[1, 2, 3], [4]]
+    let first = g[0].copy()
+    for mut a in g {
+        for x in first { a.push(x) }
+    }
+    var rows = [Row { cells: [1, 2], sum: 0 }]
+    for mut r in rows {
+        for c in r.cells { r.sum += c }
+        r.cells.push(9)
+    }
+    print("{g} {rows[0].sum} {rows[0].cells}")
+}
+--- out
+[[1, 2, 3, 1, 2, 3], [4, 1, 2, 3]] 3 [1, 2, 9]
+=== for mut: numbers can still look at their list
+fn main() {
+    var xs = [1, 2, 3]
+    for mut x in xs { x = x * xs.len + xs[0] }
+    print(xs)
+}
+--- out
+[4, 10, 13]
