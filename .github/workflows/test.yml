@@ -41,3 +41,15 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
       - run: cargo build --release
       - run: python3 tests/mcu/chip.py
+  # dyno as WebAssembly, for the page where a program runs in the browser
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-wasip1
+      - run: cargo build --release --target wasm32-wasip1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dyno-wasm
+          path: target/wasm32-wasip1/release/dyno.wasm
