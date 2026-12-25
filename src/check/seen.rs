@@ -62,6 +62,28 @@ impl Checker {
         }
     }
 
+    /// An anonymous function starts: its variables are counted from zero again.
+    pub(super) fn saw_inner(&mut self) -> Vec<Option<usize>> {
+        self.seen.as_mut().map_or(vec![], |s| std::mem::take(&mut s.of))
+    }
+
+    /// It ended, and the function around it goes on.
+    pub(super) fn saw_outer(&mut self, of: Vec<Option<usize>>) {
+        if let Some(s) = &mut self.seen {
+            s.of = of;
+            s.next = None;
+        }
+    }
+
+    /// A variable of an anonymous function that is its copy of one outside:
+    /// a use of it is a use of that one.
+    pub(super) fn saw_held(&mut self, v: usize, outside: Option<usize>) -> Option<usize> {
+        let s = self.seen.as_mut()?;
+        s.of.resize(v + 1, None);
+        s.of[v] = outside;
+        outside
+    }
+
     pub(super) fn saw_call(&mut self, f: &Func, at: Span) {
         if let Some(s) = &mut self.seen {
             s.calls.push((at, f.name.clone()));

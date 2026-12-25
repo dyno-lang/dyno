@@ -12,7 +12,9 @@ mod frames;
 use frames::framed;
 mod seen;
 mod steady;
+mod values;
 pub use seen::Seen;
+use values::{Outer, LIST_FNS};
 
 pub type Subst = HashMap<String, Ty>;
 
@@ -75,6 +77,14 @@ struct Ctx {
     rule: bool,
     /// The next call is asked what it read, so it stays a `T?`.
     keep: bool,
+    /// This is the body of an anonymous function.
+    anon: bool,
+    /// How many parameters it declares. They are its first variables.
+    takes: usize,
+    /// What it gives back is read off its body, and isn't known yet.
+    open_ret: bool,
+    /// What it uses from around it: the name, its own copy, and the variable outside.
+    held: Vec<(String, usize, usize)>,
 }
 
 #[derive(Default, Clone)]
@@ -84,6 +94,9 @@ struct Hang {
     guarded: Vec<(usize, Span)>,
     /// Calls from a parallel loop.
     shared: Vec<(usize, Span)>,
+    /// Calls through a function value: its type, the place, and whether the
+    /// call is under a time limit or in a parallel loop.
+    through: Vec<(Ty, Span, bool, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +151,14 @@ pub struct Checker {
     /// Units written tight behind `/` or `*`, by the start of their expression.
     tight: HashMap<(u32, u32), Vec<(String, Span)>>,
     units: HashSet<String>,
+    /// The functions around the anonymous one that is being checked, the innermost last.
+    outer: Vec<Outer>,
+    /// Every function that is used as a value, by the type it has as one, and where it became one.
+    pub values: HashMap<Ty, Vec<(usize, Span)>>,
+    /// A call through a value and a function it may reach: where that one became a value.
+    via: HashMap<(Span, usize), Span>,
+    /// Where each list helper was first asked for.
+    asked: HashMap<usize, Span>,
 }
 
 fn te(kind: E, ty: Ty, span: Span) -> TE {
@@ -291,6 +312,10 @@ impl Checker {
             products: HashMap::new(),
             tight: HashMap::new(),
             units: HashSet::new(),
+            outer: vec![],
+            values: HashMap::new(),
+            via: HashMap::new(),
+            asked: HashMap::new(),
         }
     }
 
@@ -303,6 +328,7 @@ impl Checker {
             self.errors.push(*e);
             return;
         }
+        self.list_fns();
         for f in &p.funcs {
             if f.generics.is_empty() {
                 self.root_fn(f);
@@ -334,7 +360,11 @@ impl Checker {
                         e.hint = Some("the rate is worked out later, while the clock of the test moves, so it can't use the variables of the test. Sensors, `sent(...)` and constants are there".into());
                     }
                 }
-                if !self.insts[i].args.is_empty() {
+                if let Some(at) = self.asked.get(&i) {
+                    // a list helper is no place to send anybody to
+                    e.notes.push(format!("found while checking `{}` for this list", self.title(i)));
+                    e.span = *at;
+                } else if !self.insts[i].args.is_empty() {
                     let a: Vec<String> =
                         f.generics.iter().zip(&self.insts[i].args).map(|(g, t)| format!("{g} = {t}")).collect();
                     e.notes.push(format!("in `{}` with {}", f.name, a.join(", ")));
@@ -347,6 +377,7 @@ impl Checker {
             }
         }
         if self.errors.is_empty() {
+            self.link_values();
             self.check_hangs();
             self.check_steady();
             self.check_rules();
@@ -461,8 +492,11 @@ impl Checker {
         let structs: Vec<Rc<Struct>> = p.structs.iter().map(|s| &s.name).chain(p.machines.iter().map(|m| &m.name)).map(|n| self.structs[n].clone()).collect();
         for s in structs {
             let sub: Subst = s.generics.iter().map(|g| (g.clone(), Ty::Unit)).collect();
-            for (_, t, _) in &s.fields {
-                self.ty(t, &sub)?;
+            for (n, t, at) in &s.fields {
+                let t = self.ty(t, &sub)?;
+                if s.machine && self.holds_fn(&t) {
+                    return err_hint("D080", *at, format!("a machine can't hold a function value yet, and `{n}` would"), "every state of a machine is looked at before the program runs, and a function value can't be followed there. Keep it in a variable next to the machine");
+                }
             }
         }
         for e in &p.enums {
@@ -483,6 +517,7 @@ impl Checker {
             Ty::F32 => 4,
             Ty::Bool => 1,
             Ty::Unit | Ty::Never => 0,
+            Ty::Fn(..) => 12,
             Ty::Array(x, n) => self.least(x).saturating_mul(*n),
             Ty::Range(n) => match self.ranges.get(&**n).map(|r| r.base.clone()) {
                 Some(base) => self.least(&base),
@@ -520,6 +555,10 @@ impl Checker {
             }
             TyEx::Opt(t) => Ty::option(self.ty(t, sub)?),
             TyEx::Fallible(t, e) => Ty::result(self.ty(t, sub)?, self.ty(e, sub)?),
+            TyEx::Fn(a, r) => {
+                let a = a.iter().map(|t| self.ty(t, sub)).collect::<Res<Vec<_>>>()?;
+                Ty::Fn(a.into(), Rc::new(self.ty(r, sub)?))
+            }
             TyEx::Name(n, args, span) => {
                 if let Some(t) = sub.get(n) {
                     return Ok(t.clone());
@@ -661,7 +700,7 @@ impl Checker {
 
     pub fn needs_drop(&mut self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::List(_) | Ty::Map(..) => true,
+            Ty::Str | Ty::List(_) | Ty::Map(..) | Ty::Fn(..) => true,
             Ty::Array(t, _) => self.needs_drop(t),
             Ty::Named(..) => self.parts(t).unwrap_or_default().iter().any(|p| self.needs_drop(p)),
             _ => false,
@@ -681,14 +720,14 @@ impl Checker {
 
     pub fn is_scalar(&mut self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::List(_) | Ty::Array(..) | Ty::Map(..) => false,
+            Ty::Str | Ty::List(_) | Ty::Array(..) | Ty::Map(..) | Ty::Fn(..) => false,
             Ty::Named(..) => self.plain_enum(t),
             _ => true,
         }
     }
 
     pub fn by_value(&mut self, t: &Ty) -> bool {
-        matches!(t, Ty::Str | Ty::List(_)) || self.is_scalar(t)
+        matches!(t, Ty::Str | Ty::List(_) | Ty::Fn(..)) || self.is_scalar(t)
     }
 
     pub fn base(&self, t: &Ty) -> Ty {
@@ -723,12 +762,15 @@ impl Checker {
             let ty = self.ty(&p.ty, &sub)?;
             let ptr = p.mode == Mode::Mut || (p.mode == Mode::Borrow && !self.by_value(&ty));
             let owned = p.mode == Mode::Own;
+            if f.machine.is_some() && self.holds_fn(&ty) {
+                return err_hint("D080", p.span, "an action of a machine can't take a function value yet", "every state of a machine is looked at before the program runs, and a function value can't be followed there");
+            }
             params.push((vars.len(), p.mode));
             vars.push(Var { name: p.name.clone(), ty, mutable: p.mode != Mode::Borrow, ptr, owned, moved: false });
         }
         let ret = self.ty(&f.ret, &sub)?;
         let i = self.insts.len();
-        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test, ext: f.ext, role: f.role });
+        self.insts.push(FnInst { name: f.name.clone(), args, params, ret, vars, body: HB::default(), test, ext: f.ext, role: f.role, held: 0, anon: false });
         self.hang.push(Hang::default());
         if !test {
             self.index.insert(key, i);
@@ -799,7 +841,9 @@ impl Checker {
                 hw.sort();
                 if let Some(f) = hw.first() {
                     let n = self.insts[*f].name.split('\'').next().unwrap().to_string();
-                    self.errors.push(*diag_hint("D053", span, format!("a parallel loop can't use `{n}`, motors and sensors belong to one thread"), "work the values out in the loop, and use the motor or sensor before or after it"));
+                    let mut d = diag_hint("D053", span, format!("a parallel loop can't use `{n}`, motors and sensors belong to one thread"), "work the values out in the loop, and use the motor or sensor before or after it");
+                    d.notes.extend(self.via_note(span, g));
+                    self.errors.push(*d);
                 }
             }
         }
@@ -905,7 +949,13 @@ impl Checker {
         self.cur = i;
         self.saw_body(f);
         let h = if ret == Ty::Unit { H::Discard } else { H::Ty(&ret) };
-        let (body, _) = self.block(&f.body, h)?;
+        // an editor has nothing to show inside a list helper
+        let seen = if self.is_list_fn(i) { self.seen.take() } else { None };
+        let r = self.block(&f.body, h);
+        if seen.is_some() {
+            self.seen = seen;
+        }
+        let (body, _) = r?;
         self.insts[i].body = body;
         self.insts[i].vars = std::mem::take(&mut self.cx.vars);
         Ok(())
@@ -930,9 +980,10 @@ impl Checker {
         for i in 0..self.insts.len() {
             for (g, span) in self.hang[i].guarded.clone() {
                 if hangs(self, g, &mut vec![], &mut memo) {
-                    let n = &self.insts[g].name;
+                    let n = self.title(g);
                     let mut d = diag("D032", span, format!("`{n}` can loop forever, so this time limit can't stop it"));
                     d.hint = Some(format!("give the loop in `{n}` its own `within`, or move the loop into this block"));
+                    d.notes.extend(self.via_note(span, g));
                     self.errors.push(*d);
                 }
             }
@@ -953,7 +1004,8 @@ impl Checker {
     }
 
     fn lookup(&self, n: &str) -> Option<usize> {
-        self.cx.scope.iter().rev().find(|s| s.0 == n).map(|s| s.1)
+        let here = self.cx.scope.iter().rev().find(|s| s.0 == n).map(|s| s.1);
+        here.or_else(|| self.cx.held.iter().find(|h| h.0 == n).map(|h| h.1))
     }
 
     fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
@@ -983,12 +1035,11 @@ impl Checker {
         let var = &self.cx.vars[v];
         if !var.owned {
             let n = var.name.clone();
-            return err_hint(
-                "D041",
-                e.span,
-                format!("`{n}` is borrowed, so it can't be given away"),
-                format!("use `{n}.copy()`, or declare the parameter as `own {n}`"),
-            );
+            if self.cx.held.iter().any(|h| h.1 == v) {
+                return err_hint("D041", e.span, format!("`{n}` stays with this function for its next call, so it can't be given away"), format!("use `{n}.copy()`"));
+            }
+            let own = if self.cx.anon { String::new() } else { format!(", or declare the parameter as `own {n}`") };
+            return err_hint("D041", e.span, format!("`{n}` is borrowed, so it can't be given away"), format!("use `{n}.copy()`{own}"));
         }
         if self.cx.par.map_or(false, |p| v < p.0) {
             return err_hint("D053", e.span, "a parallel loop can't give this away, every item would need it", "take a copy with `.copy()`");
@@ -1031,6 +1082,14 @@ impl Checker {
             );
         }
         let var = &self.cx.vars[v];
+        if self.cx.held.iter().any(|h| h.1 == v) {
+            let n = var.name.clone();
+            return err_hint("D078", e.span, format!("`{n}` is this function's own copy, so changing it would change nothing outside"), format!("give the new value back as the result, and assign it where the function is called: `{n} = f(...)`"));
+        }
+        if self.cx.anon && v < self.cx.takes {
+            let n = var.name.clone();
+            return err_hint("D043", e.span, format!("`{n}` can't change"), format!("a function value only looks at what it gets. Work on a variable of its own: `var mine = {n}`"));
+        }
         if !var.mutable {
             let n = var.name.clone();
             let hint = if var.owned || (!var.ptr && !self.insts.get(self.cur).map_or(false, |f| f.params.iter().any(|p| p.0 == v))) {
@@ -1450,7 +1509,8 @@ impl Checker {
     /// A value that owns memory can't leave the arena that memory came from.
     fn check_escape(&mut self, t: &Ty, span: Span) -> Res<()> {
         if self.cx.arena.is_some() && self.needs_drop(t) {
-            return err_hint("D052", span, format!("this `{t}` is freed with the arena, so it can't leave it"), "numbers can leave the arena, text, lists and maps can't");
+            let fix = if self.holds_fn(t) { "numbers can leave the arena. A function value can't, since what it holds is freed with the arena" } else { "numbers can leave the arena, text, lists and maps can't" };
+            return err_hint("D052", span, format!("this `{t}` is freed with the arena, so it can't leave it"), fix);
         }
         Ok(())
     }
@@ -2002,6 +2062,7 @@ impl Checker {
             }
             EK::Try(x) => {
                 self.check_leave(span)?;
+                self.needs_ret("`?`", span)?;
                 let v = self.check(x, H::None)?;
                 let v = self.consume(v)?;
                 let ret = self.cx.ret.clone().unwrap_or(Ty::Unit);
@@ -2039,6 +2100,7 @@ impl Checker {
             }
             EK::Return(x) => {
                 let Some(ret) = self.cx.ret.clone() else { return err("D008", span, "not allowed in a constant") };
+                self.needs_ret("`return`", span)?;
                 self.check_leave(span)?;
                 self.check_escape(&ret, span)?;
                 let v = match x {
@@ -2053,6 +2115,7 @@ impl Checker {
             }
             EK::Fail(x) => {
                 let ret = self.cx.ret.clone().unwrap_or(Ty::Unit);
+                self.needs_ret("`fail`", span)?;
                 self.check_leave(span)?;
                 self.check_escape(&ret, span)?;
                 let Some((_, e)) = ret.as_result() else {
@@ -2061,6 +2124,10 @@ impl Checker {
                 let v = self.want(x, e)?;
                 let v = te(E::Variant(1, vec![v]), ret.clone(), span);
                 Ok(self.never(E::Return(Box::new(v)), span))
+            }
+            EK::Lambda(params, ret, body) => {
+                let hint = Self::fn_hint(h);
+                self.lambda(params, ret, body, hint.as_ref().map(|h| &h.0[..]), hint.as_ref().map(|h| &h.1), span)
             }
             EK::Break => {
                 if self.cx.par.map_or(false, |p| p.1 == self.cx.loops.len()) {
@@ -2117,7 +2184,11 @@ impl Checker {
     }
 
     fn ident(&mut self, n: &str, h: H, span: Span) -> Res<TE> {
-        if let Some(v) = self.lookup(n) {
+        let found = match self.lookup(n) {
+            Some(v) => Some(v),
+            None => self.hold(n, span)?,
+        };
+        if let Some(v) = found {
             self.saw_use(v, span);
             if let Some(s) = self.cx.flow.moved.get(&v) {
                 let mut d = diag("D040", span, format!("`{n}` was given away earlier"));
@@ -2148,14 +2219,18 @@ impl Checker {
             }
             return err_hint("D016", span, "the type of this `none` isn't known", "give the variable a type, for example `let x: int? = none`");
         }
-        if self.funcs.contains_key(n) {
-            return err_hint("D007", span, format!("`{n}` is a function"), format!("call it with `{n}(...)`"));
+        if let Some(f) = self.funcs.get(n).cloned() {
+            return self.fn_value(&f, h, span);
         }
         if self.frames.contains_key(n) {
             return err_hint("D062", span, format!("`{n}` is a frame, not a value"), format!("a place in it is `{n}.point(x, y, z)`, and a vector `{n}.vec(x, y, z)`"));
         }
         let mut d = diag("D007", span, format!("there is nothing called `{n}` here"));
         let near = self.cx.scope.iter().map(|s| &s.0).chain(self.consts.keys()).filter(|c| close(c, n)).min();
+        if self.cx.anon && n == "self" {
+            d.hint = Some("an anonymous function has no `self`. Name the value outside, and use that name here".into());
+            return Err(d);
+        }
         d.hint = match n {
             "null" | "nil" | "None" | "nullptr" => Some("a missing value is `none`".into()),
             "True" | "False" => Some(format!("write `{}`", n.to_lowercase())),
@@ -2271,6 +2346,9 @@ impl Checker {
     /// Checks an owned value against a type that may still have open parameters.
     fn generic_arg(&mut self, e: &Expr, t: &TyEx, generics: &[String], map: &mut Subst) -> Res<TE> {
         if open(t, generics, map) {
+            if let Some(v) = self.lambda_arg(e, t, generics, map)? {
+                return Ok(v);
+            }
             let v = self.check(e, H::None)?;
             let v = self.consume(v)?;
             unify(t, &v.ty, generics, map);
@@ -2406,6 +2484,10 @@ impl Checker {
                 if matches!(a, Ty::Unit | Ty::Never) {
                     return err("D014", span, "there are no values to compare");
                 }
+                if self.holds_fn(&a) {
+                    let what = if matches!(a, Ty::Fn(..)) { "function values can't be compared".to_string() } else { format!("a `{a}` holds a function value, and those can't be compared") };
+                    return err_hint("D079", span, what, "two functions can do the same thing and still be two. Compare what they give, or the other fields");
+                }
                 mk(Ty::Bool, l, r)
             }
             "<" | ">" | "<=" | ">=" => {
@@ -2474,8 +2556,12 @@ impl Checker {
     fn call(&mut self, f: &Expr, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
         match &f.kind {
             EK::Ident(n) => {
-                if self.lookup(n).is_some() {
-                    return err("D019", f.span, format!("`{n}` is not a function"));
+                if self.lookup(n).is_some() || self.outside(n) {
+                    let v = self.check(f, H::None)?;
+                    if !matches!(v.ty, Ty::Fn(..)) && v.ty.as_option().is_none() && v.ty.as_result().is_none() {
+                        return err("D019", f.span, format!("`{n}` is not a function"));
+                    }
+                    return self.call_value(v, args, span);
                 }
                 match n.as_str() {
                     "some" => return self.variant("Option", n, Some(args), h, span),
@@ -2557,7 +2643,7 @@ impl Checker {
                     return self.prim(n, args, h, span);
                 }
                 let mut d = diag("D007", f.span, format!("there is no function called `{n}`"));
-                let near = self.funcs.keys().map(|s| s.as_str()).chain(PRIMS.iter().copied()).filter(|c| close(c, n)).min();
+                let near = self.funcs.keys().map(|s| s.as_str()).filter(|s| !s.contains('\'')).chain(PRIMS.iter().copied()).filter(|c| close(c, n)).min();
                 d.hint = match n.as_str() {
                     "println" | "printf" => Some("use `print(...)`".into()),
                     "len" => Some("write `x.len`".into()),
@@ -2598,11 +2684,21 @@ impl Checker {
                     return Ok(te(E::Copy(Box::new(recv)), t, span));
                 }
                 match &recv.ty {
+                    Ty::List(_) if LIST_FNS.contains(&n.as_str()) => {
+                        let d = self.funcs[&format!("{n}'list")].clone();
+                        self.call_fn(&d, Some(recv), args, h, span)
+                    }
                     Ty::List(_) | Ty::Array(..) | Ty::Str => self.list_method(recv, n, args, span),
                     Ty::Map(..) => self.map_method(recv, n, args, span),
                     t if framed(t).is_some() => self.frame_method(recv, n, args, span),
                     Ty::Named(o, _) => {
                         let Some(d) = self.funcs.get(&format!("{o}.{n}")).cloned() else {
+                            // a field that holds a function is called like a method
+                            let fields = self.fields(&recv.ty)?;
+                            if fields.iter().any(|f| f.0 == *n && matches!(f.1, Ty::Fn(..))) {
+                                let v = self.field(recv, n, span_head(span, b.span))?;
+                                return self.call_value(v, args, span);
+                            }
                             let have: Vec<String> = self.funcs.keys().filter_map(|k| k.strip_prefix(&format!("{o}."))).map(|k| format!("`{k}`")).collect();
                             let mut d = diag("D017", span, format!("`{}` has no method `{n}`", recv.ty));
                             if recv.ty.as_option().is_some() || recv.ty.as_result().is_some() {
@@ -2619,19 +2715,29 @@ impl Checker {
                     t => err("D017", span, format!("`{t}` has no method `{n}`")),
                 }
             }
-            _ => err("D019", f.span, "this is not a function"),
+            _ => {
+                let v = self.check(f, H::None)?;
+                if !matches!(v.ty, Ty::Fn(..)) && v.ty.as_option().is_none() && v.ty.as_result().is_none() {
+                    return err("D019", f.span, "this is not a function");
+                }
+                self.call_value(v, args, span)
+            }
         }
     }
 
     fn call_fn(&mut self, f: &Rc<Func>, recv: Option<TE>, args: &[(bool, Expr)], h: H, span: Span) -> Res<TE> {
-        self.saw_call(f, span);
+        let helper = f.name.ends_with("'list");
+        let shown = f.name.split('\'').next().unwrap();
+        if !helper {
+            self.saw_call(f, span);
+        }
         let skip = recv.is_some() as usize;
         if args.len() + skip != f.params.len() {
             let sig: Vec<String> = f.params[skip..].iter().map(|p| p.name.clone()).collect();
             return err_hint(
                 "D018",
                 span,
-                format!("`{}` takes {} values, found {}", f.name, f.params.len() - skip, args.len()),
+                format!("`{shown}` takes {} values, found {}", f.params.len() - skip, args.len()),
                 if sig.is_empty() { "it takes none".to_string() } else { format!("it takes: {}", sig.join(", ")) },
             );
         }
@@ -2674,9 +2780,14 @@ impl Checker {
                     }
                     Mode::Borrow => {
                         if open(&p.ty, &f.generics, &map) {
-                            let v = self.check(a, H::None)?;
-                            unify(&p.ty, &v.ty, &f.generics, &mut map);
-                            v
+                            match self.lambda_arg(a, &p.ty, &f.generics, &mut map)? {
+                                Some(v) => v,
+                                None => {
+                                    let v = self.check(a, H::None)?;
+                                    unify(&p.ty, &v.ty, &f.generics, &mut map);
+                                    v
+                                }
+                            }
                         } else {
                             let t = self.ty(&p.ty, &map)?;
                             let v = self.check(a, H::Ty(&t))?;
@@ -2699,7 +2810,10 @@ impl Checker {
                 unify(&f.ret, t, &f.generics, &mut map);
             }
         }
-        let targs = self.solved(&f.generics, &map, &f.name, span)?;
+        if helper && shown == "map" && matches!(map.get("U"), None | Some(Ty::Unit)) {
+            return err_hint("D014", span, "this function gives nothing back, so `map` has nothing to put in its list", "go through the list with `for`");
+        }
+        let targs = self.solved(&f.generics, &map, shown, span)?;
         // a borrowed argument was checked before the last parameter was known
         for (i, (m, v)) in out.iter_mut().enumerate() {
             let t = self.ty(&f.params[i].ty, &map)?;
@@ -2709,6 +2823,9 @@ impl Checker {
             }
         }
         let i = self.instance(f, targs, false)?;
+        if helper {
+            self.asked.entry(i).or_insert(span);
+        }
         if self.cx.par.is_some() {
             self.hang[self.cur].shared.push((i, span));
         }
@@ -3348,6 +3465,7 @@ fn open(t: &TyEx, generics: &[String], map: &Subst) -> bool {
         TyEx::Name(n, a, _) => (generics.contains(n) && !map.contains_key(n)) || a.iter().any(|t| open(t, generics, map)),
         TyEx::List(t) | TyEx::Array(t, _, _) | TyEx::Opt(t) => open(t, generics, map),
         TyEx::Fallible(a, b) | TyEx::Map(a, b, _) => open(a, generics, map) || open(b, generics, map),
+        TyEx::Fn(a, r) => a.iter().any(|t| open(t, generics, map)) || open(r, generics, map),
         _ => false,
     }
 }
@@ -3365,6 +3483,10 @@ fn unify(t: &TyEx, a: &Ty, generics: &[String], map: &mut Subst) {
         (TyEx::Map(k, v, _), Ty::Map(a, b)) => {
             unify(k, a, generics, map);
             unify(v, b, generics, map);
+        }
+        (TyEx::Fn(ts, r), Ty::Fn(xs, y)) => {
+            ts.iter().zip(xs.iter()).for_each(|(t, a)| unify(t, a, generics, map));
+            unify(r, y, generics, map);
         }
         (TyEx::Opt(t), a) => unify(t, a.as_option().unwrap_or(a), generics, map),
         (TyEx::Fallible(t, e), a) => {

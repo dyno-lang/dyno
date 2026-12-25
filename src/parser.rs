@@ -681,6 +681,27 @@ impl<'a> Parser<'a> {
             self.need(")")?;
             return Ok(t);
         }
+        if self.is_kw("fn") {
+            // `fn(int, m) -> bool`, and `fn(int)` for one that gives nothing back
+            self.bump();
+            self.need("(")?;
+            let mut takes = vec![];
+            while !self.eat(")") {
+                takes.push(self.ty()?);
+                if !self.is(")") {
+                    self.need(",")?;
+                }
+            }
+            let gives = if self.eat("->") {
+                self.ty()?
+            } else if self.is("!") && !self.nl() {
+                self.bump();
+                TyEx::Fallible(Box::new(TyEx::Unit), Box::new(self.ty()?))
+            } else {
+                TyEx::Unit
+            };
+            return Ok(TyEx::Fn(takes, Box::new(gives)));
+        }
         if let Tok::Ident(n) = self.tok() {
             if !self.generics.contains(n) && self.units.0.contains_key(n) {
                 let (d, _) = self.unit(false).unwrap();
@@ -1225,6 +1246,38 @@ impl<'a> Parser<'a> {
             "arena" if matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Op("{"))) && !self.no_struct => {
                 self.bump();
                 EK::Arena(self.block()?)
+            }
+            "fn" if matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Op("("))) => {
+                // `fn(x) { x * 2 }`, with the types where they are wanted: `fn(x: int) -> int { x * 2 }`
+                self.bump();
+                self.bump();
+                let mut params: Vec<(String, Option<TyEx>, Span)> = vec![];
+                while !self.eat(")") {
+                    if self.is_kw("mut") || self.is_kw("own") {
+                        return err_hint("D003", self.span(), format!("a function value can't take a value as `{}`", self.show().trim_matches('`')), "it only looks at what it gets. Give the new value back as the result");
+                    }
+                    let (name, span) = self.value_name("a parameter name")?;
+                    if params.iter().any(|p| p.0 == name) {
+                        return err("D005", span, format!("parameter `{name}` is declared twice"));
+                    }
+                    let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+                    params.push((name, ty, span));
+                    if !self.is(")") {
+                        self.need(",")?;
+                    }
+                }
+                let ret = if self.eat("->") {
+                    Some(self.ty()?)
+                } else if self.is("!") && !self.nl() {
+                    self.bump();
+                    Some(TyEx::Fallible(Box::new(TyEx::Unit), Box::new(self.ty()?)))
+                } else {
+                    None
+                };
+                if !self.is("{") {
+                    return err_hint("D003", self.span(), format!("expected `{{`, found {}", self.show()), "an anonymous function has its body in braces: `fn(x) { x * 2 }`");
+                }
+                EK::Lambda(params, ret, self.block()?)
             }
             "match" => {
                 self.bump();

@@ -12,6 +12,8 @@ pub enum TyEx {
     Map(Box<TyEx>, Box<TyEx>, Span),
     Opt(Box<TyEx>),
     Fallible(Box<TyEx>, Box<TyEx>),
+    /// `fn(int, m) -> bool`: what a function value takes and gives.
+    Fn(Vec<TyEx>, Box<TyEx>),
     Unit,
 }
 
@@ -206,6 +208,9 @@ pub enum EK {
     To(Box<Expr>, Dim, f64),
     Return(Option<Box<Expr>>),
     Fail(Box<Expr>),
+    /// `fn(x) { x * 2 }`: the parameters, each with its type if it is written,
+    /// the type of the result if it is written, and the body.
+    Lambda(Vec<(String, Option<TyEx>, Span)>, Option<TyEx>, Block),
     Break,
     Continue,
 }

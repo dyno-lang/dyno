@@ -58,6 +58,8 @@ pub enum Ty {
     /// A struct or enum with its type arguments.
     Named(Rc<str>, Rc<[Ty]>),
     Range(Rc<str>),
+    /// A function value: what it takes, and what it gives.
+    Fn(Rc<[Ty]>, Rc<Ty>),
 }
 
 impl Ty {
@@ -102,6 +104,14 @@ impl std::fmt::Display for Ty {
             Ty::Array(t, n) => write!(f, "[{t}; {n}]"),
             Ty::Map(k, v) => write!(f, "[{k}: {v}]"),
             Ty::Range(n) => write!(f, "{n}"),
+            Ty::Fn(a, r) => {
+                let v: Vec<String> = a.iter().map(|t| t.to_string()).collect();
+                write!(f, "fn({})", v.join(", "))?;
+                match &**r {
+                    Ty::Unit => Ok(()),
+                    r => write!(f, " -> {r}"),
+                }
+            }
             Ty::Named(n, a) => {
                 match (&**n, &a[..]) {
                     ("vector", [unit, frame]) => return write!(f, "{unit} in {frame}"),
@@ -109,8 +119,16 @@ impl std::fmt::Display for Ty {
                     ("pose", [from, to]) => return write!(f, "{from} to {to}"),
                     _ => {}
                 }
+                // `fn(int) -> int?` gives a value that may be missing, so one
+                // that may be missing itself needs brackets
+                if let Some(t @ Ty::Fn(..)) = self.as_option() {
+                    return write!(f, "({t})?");
+                }
                 if let Some(t) = self.as_option() {
                     return write!(f, "{t}?");
+                }
+                if let Some((t @ Ty::Fn(..), e)) = self.as_result() {
+                    return write!(f, "({t}) ! {e}");
                 }
                 if let Some((t, e)) = self.as_result() {
                     return write!(f, "{t} ! {e}");
@@ -176,6 +194,11 @@ pub enum E {
     Return(Box<TE>),
     Break,
     Continue,
+    /// A function as a value: the function, and its own copies of what it
+    /// uses from around it. They are its first parameters.
+    Closure(usize, Vec<TE>),
+    /// A call through a function value.
+    CallValue(Box<TE>, Vec<TE>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -234,6 +257,11 @@ pub struct FnInst {
     pub test: bool,
     pub ext: bool,
     pub role: crate::ast::Role,
+    /// How many of the first parameters are copies of what an anonymous
+    /// function uses from around it.
+    pub held: usize,
+    /// Written as `fn(x) { ... }`, with no name of its own.
+    pub anon: bool,
 }
 
 pub enum Node<'a> {
@@ -304,11 +332,15 @@ fn walk_expr(e: &TE, f: &mut dyn FnMut(Node) -> bool) {
         }
         E::Call(_, v) => v.iter().for_each(|a| walk_expr(&a.1, f)),
         E::New(v) => v.iter().for_each(|a| walk_expr(&a.1, f)),
-        E::Prim(_, v) | E::Variant(_, v) | E::List(v) => v.iter().for_each(|a| walk_expr(a, f)),
+        E::Prim(_, v) | E::Variant(_, v) | E::List(v) | E::Closure(_, v) => v.iter().for_each(|a| walk_expr(a, f)),
         E::Map(v) => v.iter().for_each(|(k, x)| {
             walk_expr(k, f);
             walk_expr(x, f);
         }),
+        E::CallValue(x, v) => {
+            walk_expr(x, f);
+            v.iter().for_each(|a| walk_expr(a, f));
+        }
         E::If(c, a, b) | E::Within(c, a, b) => {
             walk_expr(c, f);
             walk(a, f);

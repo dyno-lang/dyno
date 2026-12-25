@@ -344,7 +344,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             // One that never stops calling itself ends with a message, not with a crash.
             // It looks at the stack before the first statement that can lead back to
             // it, so a call that returns before that costs nothing.
-            let back = |e: &TE| matches!(e.kind, E::Call(to, _) if to == i || g.ck.reach(to).contains(&i));
+            let back = |e: &TE| match &e.kind {
+                E::Call(to, _) => *to == i || g.ck.reach(*to).contains(&i),
+                // a call through a value may come back here if one of the functions it can reach does
+                E::CallValue(f, _) => g.ck.targets(&f.ty).iter().any(|(to, _)| *to == i || g.ck.reach(*to).contains(&i)),
+                _ => false,
+            };
             let mut first = None;
             for (k, part) in f.body.stmts.iter().map(|s| HB { stmts: vec![s.clone()], tail: None }).chain(f.body.tail.iter().map(|t| HB { stmts: vec![], tail: Some(t.clone()) })).enumerate() {
                 let mut found = None;
@@ -359,8 +364,11 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
                     break;
                 }
             }
-            let (k, at) = first.unwrap_or((0, c_text(&f.name)));
-            g.deep = Some((&f.body, k, format!("DY_DEEP({at}, {});", c_text(&format!("`{}` called itself too deeply, the stack is full", f.name)))));
+            let title = g.ck_title(&insts, i);
+            let (k, at) = first.unwrap_or((0, c_text(&title)));
+            // a list helper has no line of the program to point at
+            let at = if f.name.ends_with("'list") { c_text(&title) } else { at };
+            g.deep = Some((&f.body, k, format!("DY_DEEP({at}, {});", c_text(&format!("`{title}` called itself too deeply, the stack is full")))));
             deep = true;
             if g.motors {
                 ln!(g, "DY_LOOK();"); // calling itself is a loop, too
@@ -436,6 +444,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             write!(end, "int main(void) {{\n    {tape_on}dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
         }
     }
+    let values = g.values(&insts);
     let helpers = g.helpers();
     let types = g.types();
     g.ck.insts = insts;
@@ -557,7 +566,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             node = Some(g.ros2(name));
         }
     }
-    Made { tape: std::mem::take(&mut g.tape_head), wrong: std::mem::take(&mut g.wrong), settings, body: format!("{types}\n{}\n{protos}\n{}{code}{end}", helpers.0, helpers.1), header, python, node, looks: std::mem::take(&mut g.looks) }
+    Made { tape: std::mem::take(&mut g.tape_head), wrong: std::mem::take(&mut g.wrong), settings, body: format!("{types}\n{}\n{protos}\n{}\n{}{}{code}{end}", helpers.0, values.0, helpers.1, values.1), header, python, node, looks: std::mem::take(&mut g.looks) }
 }
 
 /// The name of a library as the first part of the names of its functions.
@@ -603,6 +612,7 @@ impl Gen<'_> {
             Ty::F32 => return "float".into(),
             Ty::Bool => return "bool".into(),
             Ty::Str => return "dy_str".into(),
+            Ty::Fn(..) => return "dy_fn".into(),
             Ty::Unit | Ty::Never => return "dy_unit".into(),
             Ty::Range(n) => {
                 let b = self.ck.ranges[&**n].base.clone();
@@ -915,6 +925,120 @@ impl Gen<'_> {
         }
     }
 
+    /// The name of a function as a message says it.
+    fn ck_title(&self, insts: &[FnInst], i: usize) -> String {
+        let f = &insts[i];
+        if f.anon {
+            let v: Vec<&str> = f.params[f.held..].iter().map(|p| f.vars[p.0].name.as_str()).collect();
+            return format!("fn({})", v.join(", "));
+        }
+        f.name.split('\'').next().unwrap().to_string()
+    }
+
+    // ---- functions as values ----
+
+    /// A function value is a `dy_fn`: a C function that takes what the value
+    /// holds as a pointer in front of its own values, that pointer, and a table
+    /// that says how to copy and free what it points at. Here each function that
+    /// is used as a value gets that C function, which only passes things on, and
+    /// one that holds something its struct and its table.
+    fn values(&mut self, insts: &[FnInst]) -> (String, String) {
+        let mut made = std::collections::BTreeSet::new();
+        for f in insts {
+            visit(&f.body, &mut |e| {
+                if let E::Closure(i, _) = e.kind {
+                    made.insert(i);
+                }
+                true
+            });
+        }
+        let (mut protos, mut code) = (String::new(), String::new());
+        for i in made {
+            let f = &insts[i];
+            let ret = self.cty(&f.ret);
+            let (mut takes, mut gives) = (vec!["void *env_".to_string()], vec![]);
+            for (k, (v, _)) in f.params.iter().enumerate() {
+                let var = &f.vars[*v];
+                if k < f.held {
+                    gives.push(if var.ptr { format!("&e_->c{k}") } else { format!("e_->c{k}") });
+                } else {
+                    let t = self.cty(&var.ty);
+                    takes.push(if var.ptr { format!("const {t} *a{k}") } else { format!("{t} a{k}") });
+                    gives.push(format!("a{k}"));
+                }
+            }
+            let sig = format!("static {ret} fv{i}({})", takes.join(", "));
+            let env = if f.held > 0 { format!("    struct fe{i} *e_ = (struct fe{i} *)env_;\n") } else { "    (void)env_;\n".to_string() };
+            writeln!(protos, "{sig};").unwrap();
+            writeln!(code, "{sig} {{\n{env}    return {}({});\n}}\n", self.fnames[i], gives.join(", ")).unwrap();
+            if f.held == 0 {
+                continue;
+            }
+            let (mut fields, mut copy, mut drop) = (String::new(), String::new(), String::new());
+            let (mut owns, mut deep) = (false, false);
+            for k in 0..f.held {
+                let t = f.vars[f.params[k].0].ty.clone();
+                write!(fields, "{} c{k}; ", self.cty(&t)).unwrap();
+                if self.drops(&t) {
+                    owns = true;
+                    deep |= self.ck.holds_fn(&t);
+                    writeln!(copy, "    to->c{k} = {};", self.copy_call(&t, &format!("from->c{k}"))).unwrap();
+                    writeln!(drop, "    {}", self.drop_call(&t, &format!("e->c{k}"))).unwrap();
+                } else {
+                    writeln!(copy, "    to->c{k} = from->c{k};").unwrap();
+                }
+            }
+            writeln!(protos, "struct fe{i} {{ {fields}}};").unwrap();
+            if !owns {
+                // plain values: the bytes are the copy, and there is nothing to free but the room
+                writeln!(protos, "static const dy_fn_table ft{i} = {{sizeof(struct fe{i}), NULL, NULL}};").unwrap();
+                continue;
+            }
+            // a function that holds a function that holds a function: as deep as a function that calls itself
+            let look = if deep {
+                self.deep_values = true;
+                format!("    DY_DEEP({}, \"this value is nested too deeply, the stack is full\");\n", c_text(&format!("a `{}`", self.ck_title(insts, i))))
+            } else {
+                String::new()
+            };
+            writeln!(protos, "static void fc{i}(void *to_, const void *from_);\nstatic void fd{i}(void *env_);").unwrap();
+            writeln!(protos, "static const dy_fn_table ft{i} = {{sizeof(struct fe{i}), fc{i}, fd{i}}};").unwrap();
+            writeln!(code, "static void fc{i}(void *to_, const void *from_) {{\n{look}    struct fe{i} *to = (struct fe{i} *)to_;\n    const struct fe{i} *from = (const struct fe{i} *)from_;\n{copy}}}\n").unwrap();
+            writeln!(code, "static void fd{i}(void *env_) {{\n{look}    struct fe{i} *e = (struct fe{i} *)env_;\n{drop}}}\n").unwrap();
+        }
+        (protos, code)
+    }
+
+    /// The values of a call through a function value. It only looks at them:
+    /// what is not a plain value goes as its address.
+    fn lend(&mut self, args: &[TE]) -> Vec<String> {
+        let mut v = vec![];
+        for (k, a) in args.iter().enumerate() {
+            let by_ref = !self.ck.by_value(&a.ty);
+            if let (true, Some(c)) = (by_ref, self.cell(a)) {
+                // the item has no address: pass a copy
+                let c = self.fixed(c);
+                let t = self.gather(&c, None);
+                v.push(format!("&{t}"));
+                continue;
+            }
+            let c = self.val(a);
+            let quiet = args[k + 1..].iter().all(pure);
+            if by_ref && pure(a) && quiet {
+                v.push(format!("&{c}"));
+            } else if by_ref {
+                let (n, t) = (self.name(), self.cty(&a.ty));
+                ln!(self, "{t} *{n} = ({t} *)&{c};");
+                v.push(n);
+            } else if constant(a) || self.drops(&a.ty) || quiet {
+                v.push(c);
+            } else {
+                v.push(self.temp(&a.ty, &c));
+            }
+        }
+        v
+    }
+
     // ---- helpers for whole values ----
 
     fn ask(&mut self, what: &'static str, t: &Ty) -> String {
@@ -928,6 +1052,7 @@ impl Gen<'_> {
     fn drop_call(&mut self, t: &Ty, c: &str) -> String {
         match t {
             Ty::Str => format!("dy_str_drop(&{c});"),
+            Ty::Fn(..) => format!("dy_fn_drop(&{c});"),
             _ => format!("{}(&{c});", self.ask("drop", t)),
         }
     }
@@ -938,6 +1063,7 @@ impl Gen<'_> {
         }
         match t {
             Ty::Str => format!("dy_str_copy(&{c})"),
+            Ty::Fn(..) => format!("dy_fn_copy(&{c})"),
             _ => format!("{}(&{c})", self.ask("copy", t)),
         }
     }
@@ -963,6 +1089,11 @@ impl Gen<'_> {
             Ty::Str if nested => format!("dy_show_quoted({b}, {c});"),
             Ty::Str => format!("dy_str_put({b}, {c}.p, {c}.len);"),
             Ty::Unit | Ty::Never => format!("dy_str_put({b}, \"()\", 2);"),
+            Ty::Fn(..) => {
+                // there is nothing of a function to show but what it takes and gives
+                let s = t.to_string();
+                format!("dy_str_put({b}, {}, {});", c_text(&s), s.len())
+            }
             Ty::Range(n) => {
                 let x = self.ck.ranges[&**n].base.clone();
                 self.show(&x, b, c, nested)
@@ -1004,6 +1135,10 @@ impl Gen<'_> {
 
     /// Whether a value of this type can have one of the same type inside it.
     fn holds_itself(&mut self, t: &Ty) -> bool {
+        // a function value can hold anything, one of these too
+        if self.ck.holds_fn(t) {
+            return true;
+        }
         let (mut seen, mut todo) = (HashSet::new(), self.inside(t));
         while let Some(x) = todo.pop() {
             if x == *t {
@@ -1020,7 +1155,7 @@ impl Gen<'_> {
         match t {
             Ty::List(x) | Ty::Array(x, _) => vec![(**x).clone()],
             Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
-            Ty::Str | Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Bool | Ty::Qty(_) | Ty::Unit | Ty::Never => vec![],
+            Ty::Str | Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Bool | Ty::Qty(_) | Ty::Unit | Ty::Never | Ty::Fn(..) => vec![],
             _ => self.paths(t).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.1)).collect(),
         }
     }
@@ -2264,7 +2399,7 @@ impl Gen<'_> {
                 crate::hir::Node::Expr(e) => match &e.kind {
                     // what a function does is not looked at here: it may wait, and in a
                     // `together` another loop then has its turn with the same lists
-                    E::Call(..) | E::Within(..) | E::Arena(..) => plain = false,
+                    E::Call(..) | E::CallValue(..) | E::Within(..) | E::Arena(..) => plain = false,
                     E::Prim(p, _) if !QUIET.contains(p) => plain = false,
                     E::Move(u) => {
                         set.insert(*u);
@@ -2929,6 +3064,39 @@ impl Gen<'_> {
                 self.math(op, &e.ty, &v[0], &v[1], e.span)
             }
             E::Call(i, args) => self.call(*i, args, e),
+            E::Closure(i, held) => {
+                if held.is_empty() {
+                    return format!("((dy_fn){{(void (*)(void))fv{i}, NULL, NULL}})");
+                }
+                let vs: Vec<String> = held.iter().map(|h| self.own(h)).collect();
+                let env = self.name();
+                ln!(self, "struct fe{i} *{env} = (struct fe{i} *)dy_alloc(1, sizeof(struct fe{i}));");
+                for (k, v) in vs.iter().enumerate() {
+                    ln!(self, "{env}->c{k} = {v};");
+                }
+                self.temp(&e.ty, &format!("{{(void (*)(void))fv{i}, {env}, &ft{i}}}"))
+            }
+            E::CallValue(f, args) => {
+                // the value is read first: working out what it is called with can't swap it for another
+                let c = self.val(f);
+                let fv = self.name();
+                ln!(self, "dy_fn {fv} = {c};");
+                let v = self.lend(args);
+                let mut takes = vec!["void *".to_string()];
+                for a in args {
+                    let t = self.cty(&a.ty);
+                    takes.push(if self.ck.by_value(&a.ty) { t } else { format!("const {t} *") });
+                }
+                let ret = self.cty(&e.ty);
+                let given: String = v.iter().map(|a| format!(", {a}")).collect();
+                let c = format!("(({ret} (*)({}))({fv}.call))({fv}.env{given})", takes.join(", "));
+                if e.ty == Ty::Unit {
+                    ln!(self, "{c};");
+                    "0".into()
+                } else {
+                    self.temp(&e.ty, &c)
+                }
+            }
             E::Prim(p, args) => self.prim(p, args, e),
             E::New(fields) => {
                 let es: Vec<&TE> = fields.iter().map(|f| &f.1).collect();

@@ -1406,6 +1406,30 @@ DY_COUNT(uint16_t, u16)
 DY_COUNT(uint32_t, u32)
 DY_COUNT(uint64_t, u64)
 
+// ---- function values ----
+
+// A function as a value: the C function, which takes `env` in front of its own
+// values, what the value holds, and how that is copied and freed. One that
+// holds nothing has no `env` and no table.
+typedef struct { int64_t size; void (*copy)(void *to, const void *from); void (*drop)(void *env); } dy_fn_table;
+typedef struct { void (*call)(void); void *env; const dy_fn_table *table; } dy_fn;
+
+static inline dy_fn dy_fn_copy(const dy_fn *f) {
+    dy_fn r = *f;
+    if (f->env) {
+        r.env = dy_alloc(1, f->table->size);
+        if (f->table->copy) f->table->copy(r.env, f->env);
+        else memcpy(r.env, f->env, (size_t)f->table->size);
+    }
+    return r;
+}
+
+static inline void dy_fn_drop(dy_fn *f) {
+    if (!f->env || dy_arenas) return;
+    if (f->table->drop) f->table->drop(f->env);
+    dy_free(f->env);
+}
+
 // ---- text ----
 
 static inline void dy_str_drop(dy_str *s) {
