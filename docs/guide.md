@@ -677,6 +677,80 @@ no test made these rules stop their motor:
 That happens when the program looks at the same thing first and never asks the
 motor. Ask the motor itself in the test: `assert !drive(10deg/s)`.
 
+## A recording of a run
+
+```
+dyno run cart.dy cart.c --record        # writes run-20261225-140312.rec
+dyno replay cart.dy run-20261225-140312.rec
+```
+
+`--record` builds a program that writes down everything that reaches it from
+outside, in the order it came: every look at the clock, every reading of a
+sensor, every answer of an `extern fn`, and each time it was told to look at the
+rules of its motors. What the motors got is in it too. `DYNO_RECORD=path` names
+the file, and without it the name has the date and the time.
+`dyno build cart.dy cart.c --record` builds the program for the robot.
+
+`dyno replay` runs the program again with the recording in the place of the
+robot. It takes no C file and waits for nothing. The program takes every branch
+it took then and prints what it printed then, so a `print` that you add shows
+what the program saw on the way to the mistake:
+
+```
+the same run again: 2723 steps of the recording, 3.401 s. It ended as it did then: the program came to its end
+```
+
+The last part is how the run ended: the program came to its end, with a panic,
+stopped from outside, stuck with a motor on, or the recording was cut off. For a
+run that was stuck or crashed in C it names the function that had not come back.
+
+Played with a program that does something else, it stops at the first place
+where that shows, and `dyno replay` ends with 1:
+
+```
+not the same run: 0.181 s in, the recorded run gave `drive` 1, and this program gives it 0.97
+```
+
+From there on the robot would have answered something else, and the recording
+can't know what.
+
+- The C code doesn't run in a replay. A mistake inside a driver isn't found this
+  way, what the driver answered is.
+- A loop at 100 Hz with a motor on writes about 15 KB a second. A program that is
+  killed outright loses the last twentieth of a second.
+- The clock of a recorded run starts at zero and counts whole nanoseconds.
+- Calls to C from a `parallel for` aren't on a recording, and a replay stops at
+  one. `now()` in there isn't either.
+- A program with `fn main()` only: not a library, a ROS 2 node or a
+  microcontroller, and not with `--host-clock`.
+- On Windows a run that was stopped from outside or stuck ends on the recording
+  where it was cut off.
+
+A test can take the readings of a run, too:
+
+```
+test "the run to the wall" {
+    given recorded("wall.rec")
+    for i in 0..40 {
+        step()
+        sleep(10ms)
+    }
+    assert sent(drive) == 0m/s
+}
+```
+
+From that line on every sensor reads what it read in that run, as long after the
+line as it was after the start of the run. A sensor with `fresh` gets each
+reading once, as its driver gave it, so one that went quiet in the run goes quiet
+in the test. After the last reading it stays quiet, and a sensor without `fresh`
+keeps its last one.
+
+This is not the same run again: the test asks when it likes. It is the same
+world, for a program that may have changed, so it is where a mistake that the
+robot found becomes a test. The file is looked for next to the program. A sensor
+that is asked with values isn't given by it, and a `given` for one sensor after
+it takes that sensor back.
+
 ## A whole program
 
 ```
@@ -763,6 +837,8 @@ dyno check file.dy            look for mistakes, and build nothing
 dyno test file.dy             run the tests, without a robot
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno build file.dy hw.c       build a program to keep
+dyno run file.dy hw.c --record  the same, and it writes its run to a file
+dyno replay file.dy run.rec   play that run again, without the robot
 dyno lib file.dy              build a library for C and C++
 dyno lib file.dy hw.c --python  a shared library and a Python module for it
 dyno mcu file.dy              write C code for a microcontroller
