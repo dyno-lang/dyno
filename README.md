@@ -243,8 +243,8 @@ goes through the rules you wrote.
 `dyno ros2 base.dy` writes a ROS 2 package with the program as a node: its
 sensors, motors and exported functions are the topics, and a motor's topic gets
 the `off` value also when the program is stuck or crashes.
-[examples/ros2](examples/ros2) is one, and it is built and tried in a ROS 2
-container after every push.
+[examples/ros2](examples/ros2) is one, and it is built and tried in ROS 2
+Humble and Jazzy containers after every push.
 
 [examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
 program and as a ROS 2 node, and says what was measured there.
@@ -357,6 +357,18 @@ A function made this way holds its own copy of what it uses from around it, so
 nothing changes behind its back. One that reaches a motor, waits, or asks for
 memory is still found when it is called through a value: the rules of a motor
 and a `steady` round look at every function that could be behind it.
+
+A function can be written once for many types. It is checked again for each
+type it is used with, so it works with whatever has what it needs, units and
+frames included:
+
+```
+fn mid<T>(a: T, b: T) -> T { a + (b - a) * 0.5 }
+
+mid(2m, 4m)        // 3 m
+mid(1s, 2s)        // 1.5 s
+mid(2m, 4s)        // error: expected `m`, found `s`
+```
 
 More in [examples](examples), and the whole language is on one page in
 [docs/guide.md](docs/guide.md).
