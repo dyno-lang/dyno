@@ -1,0 +1,12 @@
+# For dyno.wasm, the `dyno` that runs in a browser:
+# `cargo build --release --target wasm32-wasip1`. Nothing here is for any
+# other build.
+[target.wasm32-wasip1]
+rustflags = [
+    # 8 MB of stack, as the main thread has on a computer, where 1 MB is usual here
+    "-C", "link-arg=-zstack-size=8388608",
+    # a program that asks for memory without end stops at 512 MB, before the browser's tab does
+    "-C", "link-arg=--max-memory=536870912",
+    # without the names of its functions the file is a tenth smaller
+    "-C", "strip=symbols",
+]
