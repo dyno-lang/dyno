@@ -635,6 +635,9 @@ int main(void) {
   above that address free for turning the motors off. If your motor functions
   need more stack than that, name a higher address.
 - There is one thread, so a `parallel for` takes its turns one after the other.
+- There are no files. A program that calls `read_file` or one of the others
+  doesn't build for a chip, and the error names the call. `split`, `to_int`
+  and the other helpers of a text are there.
 - Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
   is a `double`. A small chip works those out in software, which is slow.
 - A list or a text that grows uses `malloc`. Apart from that the code takes
@@ -843,7 +846,8 @@ Built in: `print panic now sleep abs min max sqrt exp ln floor ceil round`, and
 a plain number. `asin`, `acos` and `atan` take a plain number and give an angle.
 `atan2(y, x)` takes two values with the same unit and gives an angle. `abs`,
 `min` and `max` keep the unit, and `sqrt` of an area is a length:
-`sqrt(3m * 3m)` is `3 m`.
+`sqrt(3m * 3m)` is `3 m`. `read_file` and the other functions for files are
+under "Texts and files", with what a text can do.
 
 These words can't be names: `fn let var const struct enum type machine test if
 else match while for in return break continue true false mut own within every to
@@ -956,6 +960,113 @@ goes to has to: `let x: int? = pick()`.
 - The built program has one copy of the function for each type. One that calls
   itself with a type that grows each time, such as `grow([x])`, doesn't build.
 
+## Texts and files
+
+```
+fn limit(path: str) -> int ! str {
+    for line in read_file(path)?.lines() {      // `read_file` gives `str ! str`
+        let parts = line.trim().split(" ")
+        if parts.len == 2 && parts[0] == "max" {
+            return parts[1].to_int() else 0     // `to_int` gives `int?`
+        }
+    }
+    fail "{path} has no max"
+}
+
+fn log(line: str) ! str {                       // gives nothing, or fails
+    append_file("log.txt", line + "\n")?
+}
+
+fn main() ! str {
+    let most = limit("limits.txt")?
+    log("at most {most}")?
+}
+```
+
+A function that gives nothing back and can fail has no arrow:
+`fn log(line: str) ! str`. Its call can fail like any other: `log(x)?` passes
+the error on, `log(x) else { ... }` handles it, and a call that drops it
+doesn't build.
+
+A text is a row of bytes in UTF-8:
+
+- `s.len` counts the bytes, `s[i]` is one of them as a `u8`, `s.slice(a, b)` is
+  a new text from byte `a` up to `b`, and `a + b` joins two.
+- `s.split(sep)` gives the pieces between each `sep` as a `[str]`:
+  `"a,b,,c".split(",")` is `["a", "b", "", "c"]`. A text without the separator
+  is one piece, and so is an empty text.
+- `s.lines()` gives the lines without their ends. `\n` and `\r\n` both end a
+  line, the last line needs no end, and an empty text has no lines.
+- `s.trim()` is the text without the spaces, tabs and line ends on both sides.
+- `s.starts_with(p)`, `s.ends_with(p)` and `s.contains(p)` give a `bool`.
+  `s.find(p)` gives where the first `p` starts, as `int?`.
+- `s.to_int()` gives `int?`. It takes digits, with a `+` or a `-` before them.
+  A space, a point, `0x10` or a number that doesn't fit an `int` gives `none`.
+- `s.to_float()` gives `float?`. It takes `1.5`, `-2`, `.5` and `1e-3`, and
+  gives the float nearest to what is written, the same one on every machine
+  and in every language the computer is set to. `inf`, `nan`, a space, a comma
+  or a number too large for a float gives `none`. A measurement is made from
+  it: `(s.to_float() else 0.0) * 1cm`.
+- `s.bytes()` gives the bytes as a `[u8]`. `b.text()` turns a `[u8]` into a
+  `str?`, which is `none` when the bytes are not UTF-8.
+
+A file is read and written whole. There is nothing to open and nothing to close:
+
+- `read_file(path)` gives what the file holds as `str ! str`. A file that is
+  not UTF-8 is an error. `read_bytes(path)` gives any file as `[u8] ! str`.
+- `write_file(path, text)` makes the file, or puts the text in the place of
+  what it held. `append_file(path, text)` adds to the end, and makes the file
+  when it is not there. `write_bytes(path, bytes)` writes a `[u8]`. Each of
+  them gives nothing, or fails.
+- `file_exists(path)` gives a `bool`, and `false` for a folder.
+- A path that doesn't start at the root starts in the folder the program was
+  started in. `/` between folders works on Windows too.
+- The bytes go to the disk as they are, and come back so. No line end is
+  changed, on any system.
+- An error is a short text, the same on every system:
+  `can't read limits.txt: no such file`, and in the place of the last words
+  `not allowed`, `is a folder` or `not text`. A write says
+  `can't write out/log.txt: no such folder` when the folder is missing, or
+  `not allowed`, `is a folder`, `the disk is full`. Everything else is
+  `the read failed` or `the write failed`.
+- `write_file` writes into the file itself. A program that is stopped in the
+  middle leaves the part it got to.
+- These six wait for the disk, so a `steady` round refuses them, and so do a
+  motor's rule and a `parallel for`: read before the loop, write after it. The
+  helpers of a text can stand in all three. Only a `steady` round refuses those
+  that make a new text or list: `split`, `lines`, `trim`, `bytes`, `text` and
+  `slice`.
+
+A test touches no disk. It says what a file holds, and looks at what the
+program wrote:
+
+```
+test "the limit comes from the file" {
+    given file("limits.txt") = "min 2\nmax 40\n"
+    assert (limit("limits.txt") else 0) == 40
+    log("started") else panic("no log")
+    assert written("log.txt") == "started\n"
+    assert !file_exists("other.txt")
+}
+```
+
+- `given file(path) = ...` takes a `str`, or a `[u8]` for a file that is read
+  with `read_bytes`. From that line on the file holds it.
+- `written(path)` is what the program wrote to that path in this test, as a
+  `str`: all of it after `append_file`, the last text after `write_file`, and
+  `""` when nothing was written. Bytes are compared as
+  `written("out.bin").bytes() == [1, 2, 3]`.
+- A file that the test didn't give is not there: `file_exists` says `false`,
+  and reading it fails with `no such file`. Writing always works, and the
+  program reads back what it wrote.
+- A path is compared letter for letter there: `./a.txt` is not `a.txt`.
+- Every test starts with no files and nothing written.
+
+The tests of the compiler read and write real files on Linux, macOS and
+Windows, in a built program and inside `dyno`, and both give the same. Not
+tried: `not allowed` on Windows, a full disk on any system, and a path of more
+than 260 characters on Windows. A file whose name is not UTF-8 can't be named.
+
 ## Rules that must always hold
 
 A `machine` is a struct that only its own actions can change. The compiler tries
@@ -1059,6 +1170,9 @@ test "the pump stops when the lid opens" {
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
+- A test touches no disk: `given file("limits.txt") = "max 40\n"` says what a
+  file holds, and `written("log.txt")` is what the program wrote. "Texts and
+  files" has the rest.
 - `program_ends()` and `program_crashes()` give every motor what it gets at that
   moment, so a test can look at the `off` values with `sent`. After that every
   motor answers `false`, so they come last in a test.
@@ -1144,8 +1258,9 @@ dyno replay cart.dy run-20261225-140312.rec
 
 `--record` builds a program that writes down everything that reaches it from
 outside, in the order it came: every look at the clock, every reading of a
-sensor, every answer of an `extern fn`, and each time it was told to look at the
-rules of its motors. What the motors got is in it too. `DYNO_RECORD=path` names
+sensor, every answer of an `extern fn`, everything it read from a file, and each
+time it was told to look at the rules of its motors. What the motors got is in
+it too, and what the program wrote to a file. `DYNO_RECORD=path` names
 the file, and without it the name has the date and the time.
 `dyno build cart.dy cart.c --record` builds the program for the robot.
 
@@ -1174,6 +1289,10 @@ can't know what.
 
 - The C code doesn't run in a replay. A mistake inside a driver isn't found this
   way, what the driver answered is.
+- A replay opens no file and writes none. `read_file` gives what it gave then,
+  an error too, and what the program writes is compared with what it wrote
+  then, like the value of a motor. A file is on the recording whole, each time
+  it is read, so a program that reads a large one makes a large recording.
 - A loop at 100 Hz with a motor on writes about 15 KB a second. A program that is
   killed outright loses the last twentieth of a second.
 - A run that is paused with Ctrl+Z is on the recording up to the pause.
@@ -1286,6 +1405,11 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 - `fn first<T>(xs: [T])` has no bounds and no `where`: it is checked for each
   type it is used with, the way a C++ template is.
 - `xs.len` has no `()`. `print` takes one value: `print("{a} {b}")`.
+- A text has no `parse`, `strip` or `format`: `s.to_int()` and `s.to_float()`
+  give `none` for what is no number, `s.trim()` cuts the ends, and `"{x}"` puts
+  a value in. `s.len` counts bytes, and `s[i]` is a byte.
+- A file has no handle and nothing is closed: `read_file(path)?` gives all of
+  it, `write_file` and `append_file` take the text.
 - A map is `["a": 1]` with the type `[str: int]`, and `[:]` when it is empty.
   It keeps the order in which its keys came. `m["a"]` panics when the key is
   not there, `m.get("a")` gives `int?`.
