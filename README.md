@@ -215,11 +215,42 @@ It only knows about the rules you wrote. It can't see a loose cable.
 
 When something does go wrong on the robot, you can have the run again at your
 desk. `dyno run cart.dy cart.c --record` writes down everything that reached
-the program from outside: the clock, every sensor reading, every answer from C.
-That goes into a file with the day and the time in its name, and
+the program from outside: the clock, every sensor reading, every answer from C,
+and what it read from a file, the network or a serial port. That goes into a
+file with the day and the time in its name, and
 `dyno replay cart.dy run-20261225-225533.rec` runs the program again on it,
 with no robot. It takes every branch it took then, so a `print` you add shows
 what the program saw on the way to the mistake.
+
+## Files, the network and serial ports
+
+A program reads and writes files, talks UDP and TCP and opens a serial port
+with no C. Every call that waits says how long at most, and the rules of the
+motors are looked at while it waits:
+
+```
+fn position(port: Serial, id: int) -> int ! str {
+    port.send([255, 255, u8(id), 2, 1])?
+    let got = port.receive(6, 20ms)?        // an empty list when nothing came in time
+    if got.len < 6 { fail "servo {id} is quiet" }
+    int(got[5])
+}
+```
+
+A test opens nothing. A function stands in for the device, and the test looks
+at what the program sent:
+
+```
+test "the position comes from the servo" {
+    given serial("/dev/ttyUSB0") = fn(sent) { [255, 255, sent[2], 2, 0, 40] }
+    let port = serial_open("/dev/ttyUSB0", 115200) else panic("no port")
+    assert (position(port, 1) else 0) == 40
+    assert sent_to("/dev/ttyUSB0") == [255, 255, 1, 2, 1]
+}
+```
+
+What a program reads this way is on a recording too, so a replay needs no file,
+no network and no device.
 
 ## Inside a C, C++ or Python program
 
@@ -415,7 +446,9 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 
 ## Not there yet
 
-No files and no network.
+Serial ports are for Linux and macOS, and were tried with pseudo-terminals
+only: no byte of it was ever on a wire. The servo drivers have not run on a
+real servo either. The network is IPv4 only.
 
 It has moved one real robot so far: one joint of an arm, slowly, on one day.
 [examples/pincer1](examples/pincer1) has what was measured. More joints, faster
