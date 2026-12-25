@@ -56,3 +56,7 @@ Firefox, Safari and a phone are not tried.
   HTML and the CSS of that page belong to the site, and are not here.
 - `test.mjs` tries all of it in node. Only the browser's `Worker` is stood in
   for.
+
+A page needs `wasi.js`, `worker.js`, `start.js`, `examples.js`, `play.js`, the
+folder `examples` and `dyno.wasm` next to its HTML. Any server that gives out
+files will do. `dyno.wasm` is not in the repository: it comes from a build.
