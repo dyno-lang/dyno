@@ -232,6 +232,10 @@ void squeeze(double force /* N */);
 - At Ctrl+C the motors get their `off` values first. If your program has a
   handler of its own for the signal, set before its first call into the
   library, that handler runs right after.
+- A program can have two Dyno libraries. Each has its own motors and wants
+  its own calls, so say which one: `gripper_dyno_look()`, `gripper_dyno_stop()`.
+  When one of them is stopped as stuck, the motors of the other go off too.
+  On Windows they don't yet.
 - The tests stay in the same file and need no C: `dyno test gripper.dy`.
 
 For Python, or anything else that loads a library when it runs,
