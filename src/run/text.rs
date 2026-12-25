@@ -148,6 +148,26 @@ fn digits(f: u64, e: i32, edge: bool) -> (Vec<u8>, i32) {
 
 /// `dy_float_text`: as `%g` does it, but without a power of ten for the sizes
 /// that people read.
+/// Roll, pitch and yaw of a turn, from seven numbers of its rows, as the C
+/// code works them out. Looking straight up or down, roll and yaw are one turn.
+fn turns(xx: f64, xy: f64, yx: f64, yy: f64, zx: f64, zy: f64, zz: f64) -> [f64; 3] {
+    // Kept between -1 and 1 by comparing. `min` and `max` need not keep the
+    // sign of a zero, a newer Rust doesn't, and `asin` hands a `-0` on.
+    let mut sine = 0.0 - zx;
+    if !(sine < 1.0) {
+        sine = 1.0;
+    }
+    if !(sine > -1.0) {
+        sine = -1.0;
+    }
+    let (mut roll, pitch, mut yaw) = (0.0, sine.asin(), (-xy).atan2(yy));
+    if zx.abs() < 0.999999 {
+        roll = zy.atan2(zz);
+        yaw = yx.atan2(xx);
+    }
+    [roll, pitch, yaw]
+}
+
 pub fn float_text(v: f64, single: bool) -> String {
     let v = if single { v as f32 as f64 } else { v };
     if v.is_nan() {
@@ -298,12 +318,7 @@ impl Run<'_> {
                     // roll, pitch and yaw again, as the C code works them out
                     let at = |k: usize| if let V::F(x) = f[k] { x } else { 0.0 };
                     let (xx, xy, yx, yy, zx, zy, zz) = (at(0), at(1), at(3), at(4), at(6), at(7), at(8));
-                    let (mut roll, pitch, mut yaw) = (0.0, (0.0 - zx).min(1.0).max(-1.0).asin(), (-xy).atan2(yy));
-                    if zx.abs() < 0.999999 {
-                        roll = zy.atan2(zz);
-                        yaw = yx.atan2(xx);
-                    }
-                    for angle in [roll, pitch, yaw] {
+                    for angle in turns(xx, xy, yx, yy, zx, zy, zz) {
                         b.extend(format!(", {} rad", float_text(angle + 0.0, false)).bytes());
                     }
                 }
@@ -333,5 +348,25 @@ impl Run<'_> {
             _ => unreachable!("a `{t}` that is {v:?}"),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::hint::black_box;
+
+    /// A frame that isn't turned has a pitch of zero, not of minus zero,
+    /// whichever sign its zero came with.
+    #[test]
+    fn no_turn_no_minus() {
+        for zero in [0.0f64, -0.0] {
+            let z = black_box(zero);
+            let [roll, pitch, yaw] = super::turns(1.0, z, z, 1.0, z, z, 1.0);
+            assert!(pitch == 0.0 && pitch.is_sign_positive(), "pitch {pitch:?} from {zero:?}");
+            assert!(roll == 0.0 && yaw == 0.0);
+        }
+        // straight down, and a number that is none
+        assert_eq!(super::turns(0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)[1], -std::f64::consts::FRAC_PI_2);
+        assert_eq!(super::turns(1.0, 0.0, 0.0, 1.0, f64::NAN, 0.0, 1.0)[1], std::f64::consts::FRAC_PI_2);
     }
 }
