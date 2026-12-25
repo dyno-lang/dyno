@@ -635,10 +635,11 @@ int main(void) {
   above that address free for turning the motors off. If your motor functions
   need more stack than that, name a higher address.
 - There is one thread, so a `parallel for` takes its turns one after the other.
-- There are no files and there is no network. A program that calls
-  `read_file`, `tcp_connect` or one of the others doesn't build for a chip, and
-  the error names the call. `split`, `to_int` and the other helpers of a text
-  are there.
+- There are no files, there is no network, and `serial_open` is not there. A
+  program that calls `read_file`, `tcp_connect` or one of the others doesn't
+  build for a chip, and the error names the call. The port of a chip is
+  reached through your own C functions. `split`, `to_int` and the other
+  helpers of a text are there.
 - Numbers are as wide as on a computer: an `int` has 64 bits and a measurement
   is a `double`. A small chip works those out in software, which is slow.
 - A list or a text that grows uses `malloc`. Apart from that the code takes
@@ -847,8 +848,9 @@ Built in: `print panic now sleep abs min max sqrt exp ln floor ceil round`, and
 a plain number. `asin`, `acos` and `atan` take a plain number and give an angle.
 `atan2(y, x)` takes two values with the same unit and gives an angle. `abs`,
 `min` and `max` keep the unit, and `sqrt` of an area is a length:
-`sqrt(3m * 3m)` is `3 m`. `read_file`, `udp_open`, `tcp_connect` and the others
-that reach outside are under "Files and the network", with what a text can do.
+`sqrt(3m * 3m)` is `3 m`. `read_file`, `tcp_connect`, `serial_open` and the
+others that reach outside are under "Files, the network and serial ports", with
+what a text can do.
 
 These words can't be names: `fn let var const struct enum type machine test if
 else match while for in return break continue true false mut own within every to
@@ -961,7 +963,7 @@ goes to has to: `let x: int? = pick()`.
 - The built program has one copy of the function for each type. One that calls
   itself with a type that grows each time, such as `grow([x])`, doesn't build.
 
-## Files and the network
+## Files, the network and serial ports
 
 ```
 fn limit(path: str) -> int ! str {
@@ -1149,8 +1151,7 @@ fn main() ! str {
   do a motor's rule and a `parallel for`: receive in the program, keep what
   came, and work with that.
 - `tcp_listen` and `udp_open` take the port on every network the computer is
-  on. A `Listener` on Linux and macOS gets its port back at once when the
-  program is started again.
+  on. A program that listens and is started again gets its port back at once.
 
 A test opens nothing. A function stands in for what is at an address:
 
@@ -1190,6 +1191,88 @@ on the other side, a network that loses packets, a name that takes longer to
 look up than the wait, and more than a few connections at a time. A library
 can use the network inside its functions. The program that links one on
 Windows adds `-lws2_32`.
+
+A serial port, on Linux and macOS:
+
+```
+fn position(port: Serial, id: int) -> int ! str {
+    port.clear()                                    // drops what is waiting to be read
+    port.send([255, 255, u8(id), 2, 1])?
+    var got: [u8] = []
+    while got.len < 6 {
+        let part = port.receive(6 - got.len, 20ms)? // `[u8] ! str`, as with a connection
+        if part.len == 0 {
+            fail "servo {id} is quiet"
+        }
+        for b in part {
+            got.push(b)
+        }
+    }
+    int(got[5])
+}
+
+fn main() ! str {
+    let port = serial_open("/dev/ttyUSB0", 115200)? // `Serial ! str`
+    print(position(port, 1)?)
+}
+```
+
+- `serial_open(path, speed)` opens the port with 8 bits, no parity, one stop
+  bit and no flow control. Every byte goes out and comes in as it is.
+- The speed is one of 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600,
+  115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000,
+  2000000, 2500000, 3000000, 3500000 and 4000000. Another number doesn't
+  build, and one that the program worked out is the error `no such speed`.
+  On macOS the number goes to the driver of the port as it is, and the driver
+  says whether it has that speed.
+- `port.send(bytes)` hands the bytes to the system and comes back before they
+  are on the wire. It doesn't wait: when the system has no room for all of
+  them the error is `the port is full`, and the bytes it took before that
+  still go out.
+- `port.receive(most, wait)` gives what has come, up to `most` bytes: an empty
+  list when nothing came in that time, and an error when the port is gone. The
+  bytes of one message can come in pieces, so a message is put together in a
+  loop, as above.
+- `port.clear()` drops what has come and was not received yet.
+- The wait of a `receive` is like every other: the rules of the motors are
+  looked at in it, the program doesn't count as stuck, and a `within` around
+  it ends it.
+- A `Serial` is like the handles of the network: it closes where its variable
+  ends or at `port.close()`, and it can't be copied, compared or kept in a
+  list.
+- A port that a Dyno program has open can't be opened a second time: the error
+  is `in use`. A program of another kind can still open it.
+- An error is a short text: `can't open /dev/ttyUSB0: no such port`, and in
+  the place of the last words `not allowed`, `in use`, `not a serial port` or
+  `no such speed`. `can't send: the port is full`. `can't send: the port is
+  gone` and `can't receive: the port is gone` when the device was pulled out.
+- A `steady` round, a motor's rule and a `parallel for` refuse all of it.
+- Only a built program opens a port, and `dyno run` and `dyno build` build
+  one. On Windows a program that opens a serial port doesn't build yet, and
+  `dyno build` says so.
+
+In a test a function stands in for the device, as for an address:
+
+```
+test "the position comes from the servo" {
+    given serial("/dev/ttyUSB0") = fn(sent: [u8]) -> [u8] { [255, 255, sent[2], 2, 0, 40] }
+    let port = serial_open("/dev/ttyUSB0", 115200) else panic("no port")
+    assert (position(port, 1) else 0) == 40
+    assert sent_to("/dev/ttyUSB0") == [255, 255, 1, 2, 1]
+}
+```
+
+- The function is called with each thing the program sends, and what it gives
+  is what the program receives next. `clear` drops what was not received.
+- A port that the test gave no stand-in for fails the test where it is opened.
+- These tests run inside `dyno` and built, on Windows too.
+
+This was tried with pseudo-terminals on Linux and macOS, and never with a real
+device: no byte of it was ever on a wire. A pseudo-terminal takes every speed
+and has no cable. So nothing here says that a speed is really set, that an
+adapter takes it, what the lines RTS and DTR do when a port is opened, or how
+long a system holds bytes for a slow port. `in use` was tried by opening a port
+twice from one program.
 
 ## Rules that must always hold
 
@@ -1296,9 +1379,10 @@ test "the pump stops when the lid opens" {
 - Every test starts with no readings, nothing sent, and the time at zero.
 - A test touches no disk: `given file("limits.txt") = "max 40\n"` says what a
   file holds, and `written("log.txt")` is what the program wrote. It opens no
-  socket either: `given tcp("192.168.1.20:502") = fn(sent) { ... }` answers
-  for an address, and `sent_to` is what the program sent there. "Files and the
-  network" has the rest.
+  socket and no serial port either: `given tcp("192.168.1.20:502") = fn(sent)
+  { ... }` answers for an address, `given serial("/dev/ttyUSB0") = ...` for a
+  port, and `sent_to` is what the program sent there. "Files, the network and
+  serial ports" has the rest.
 - `program_ends()` and `program_crashes()` give every motor what it gets at that
   moment, so a test can look at the `off` values with `sent`. After that every
   motor answers `false`, so they come last in a test.
@@ -1385,9 +1469,9 @@ dyno replay cart.dy run-20261225-140312.rec
 `--record` builds a program that writes down everything that reaches it from
 outside, in the order it came: every look at the clock, every reading of a
 sensor, every answer of an `extern fn`, everything it read from a file or
-received from the network, and each time it was told to look at the rules of
-its motors. What the motors got is in it too, and what the program wrote to a
-file or sent. `DYNO_RECORD=path` names
+received from the network or a serial port, and each time it was told to look
+at the rules of its motors. What the motors got is in it too, and what the
+program wrote to a file or sent. `DYNO_RECORD=path` names
 the file, and without it the name has the date and the time.
 `dyno build cart.dy cart.c --record` builds the program for the robot.
 
@@ -1420,10 +1504,10 @@ can't know what.
   an error too, and what the program writes is compared with what it wrote
   then, like the value of a motor. A file is on the recording whole, each time
   it is read, so a program that reads a large one makes a large recording.
-- A replay opens no socket and sends nothing. `receive`, `accept` and
-  `tcp_connect` give what they gave then, as late as then, and what the
-  program sends has to be what it sent then. So a run against a device is
-  played again without the device.
+- A replay opens no socket and no serial port, and sends nothing. `receive`,
+  `accept`, `tcp_connect` and `serial_open` give what they gave then, as late
+  as then, and what the program sends has to be what it sent then. So a run
+  against a device is played again without the device.
 - A loop at 100 Hz with a motor on writes about 15 KB a second. A program that is
   killed outright loses the last twentieth of a second.
 - A run that is paused with Ctrl+Z is on the recording up to the pause.
@@ -1459,8 +1543,8 @@ world, for a program that may have changed, so it is where a mistake that the
 robot found becomes a test. The file is looked for next to the program. A sensor
 that is asked with values isn't given by it, and a `given` for one sensor after
 it takes that sensor back. Only the sensors come from the recording. What the
-run read from a file or received from the network is given by the test itself,
-with `given file` and `given tcp`.
+run read from a file or received from the network or a port is given by the
+test itself, with `given file`, `given tcp` and `given serial`.
 
 ## A whole program
 
@@ -1547,6 +1631,9 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
   `udp_open(9000)?`, `tcp_connect("192.168.1.20:502", 1s)?` and
   `tcp_listen(8080)?` give something that closes by itself, and every
   `receive` and `accept` says how long it may wait.
+- A serial port is `serial_open("/dev/ttyUSB0", 115200)?`, always 8N1 and raw.
+  There is no timeout to set on it and no `read_until`: `port.receive(8, 20ms)?`
+  gives what came in that time, and `port.clear()` is `reset_input_buffer`.
 - A map is `["a": 1]` with the type `[str: int]`, and `[:]` when it is empty.
   It keeps the order in which its keys came. `m["a"]` panics when the key is
   not there, `m.get("a")` gives `int?`.
