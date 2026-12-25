@@ -412,6 +412,45 @@ async function main() {
         assert.strictEqual(r.code, 2);
     });
 
+    await it('a program reads a file of the page, writes none, and has no network', async () => {
+        const program = text(
+            'fn say(r: str ! str) {',
+            '    match r {',
+            '        ok(t) => print(t)',
+            '        err(e) => print(e)',
+            '    }',
+            '}',
+            'fn main() {',
+            '    say(read_file("limits.txt"))',
+            '    match write_file("log.txt", "x") {',
+            '        ok(_) => print("written")',
+            '        err(e) => print(e)',
+            '    }',
+            '    match udp_open(0) {',
+            '        ok(s) => print("open")',
+            '        err(e) => print(e)',
+            '    }',
+            '    match tcp_connect("robot.local:502", 100ms) {',
+            '        ok(c) => print("connected")',
+            '        err(e) => print(e)',
+            '    }',
+            '}',
+            'test "with stand-ins" {',
+            '    given file("limits.txt") = "max 7"',
+            '    given tcp("10.0.0.2:9") = fn(sent) { [u8(sent.len)] }',
+            '    assert (read_file("limits.txt") else "") == "max 7"',
+            '    let c = tcp_connect("10.0.0.2:9", 1s) else panic("no connection")',
+            '    c.send("abc") else panic("no send")',
+            '    assert (c.receive(4, 1s) else []) == [3]',
+            '}',
+        );
+        const files = { 'net.dy': program, 'limits.txt': 'max 40' };
+        const r = await dyno(['run', 'net.dy'], files);
+        assert.deepStrictEqual([r.all, r.code], [text('max 40', "can't write log.txt: not allowed", "can't open port 0: no network here", "can't connect to robot.local:502: no network here"), 0]);
+        const t = await dyno(['test', 'net.dy'], files);
+        assert.deepStrictEqual([t.out, t.code], [text('ok    with stand-ins', '', '1 passed, 0 failed'), 0]);
+    });
+
     await it('the guide is in there, and `dyno emit` prints C code', async () => {
         const guide = await dyno(['guide'], {});
         assert.deepStrictEqual([guide.out, guide.code], [readFileSync(new URL('../docs/guide.md', import.meta.url), 'utf8'), 0]);
