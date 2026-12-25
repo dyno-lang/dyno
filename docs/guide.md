@@ -50,6 +50,63 @@ let b = Volume.check(n) else 0      // `check` gives `Volume?`
 A constant is checked when you build. A value that is only known later has to go
 through `clamp` or `check`. A `Volume` can be used wherever an `int` can.
 
+## Frames, points and vectors
+
+A robot has several sets of axes: its base, each camera, the hand, the room. A
+number that is right in one of them is wrong in another, and nothing in the
+number says so. Give them names, and Dyno keeps them apart:
+
+```
+frame Base
+frame Camera
+
+let hand = Base.point(30cm, 0cm, 20cm)          // a place: a `point in Base`
+let push = Base.vec(10cm/s, 0cm/s, 0cm/s)       // a direction with a size: a `m/s in Base`
+```
+
+- A point is a place. A vector is a move, a speed or a force, with its unit.
+  `b - a` is the vector from point `a` to point `b`, and a point plus a vector
+  of lengths is a point again. Two points can't be added.
+- Vectors work like measurements: `+` and `-` need the same unit, `v * 2s`
+  turns a speed into a move, `-v` points the other way. `v.length` is how long
+  it is. `a.dot(b)` and `a.cross(b)` multiply two of them, and the units with
+  them.
+- Both sides of `+`, `-` and `==` have to be in the same frame, and a function
+  that takes a `point in Base` takes no other. Anything else doesn't build.
+- `p.x`, `p.y` and `p.z` are plain measurements, and from there on nothing
+  knows the frame. Work with points and vectors, and take a number out last.
+- There are always three numbers. A robot on a floor leaves `z` at zero.
+
+The way from one frame to another is a value too. Make it from where one frame
+sits on the other: where its origin is, and then how it is turned, as roll,
+pitch and yaw. This is what a robot description (URDF) calls `xyz` and `rpy`.
+
+```
+// 10 cm in front of the base and 30 cm up, tilted 20 degrees down
+const CAMERA = Camera.on(Base, 10cm, 0cm, 30cm, 0deg, 20deg, 0deg)     // a `Camera to Base`
+
+sensor fn seen() -> point in Camera? fresh 100ms
+
+fn target() -> point in Base? {
+    let p = seen() else { return none }
+    some(CAMERA.apply(p))
+}
+```
+
+- `way.apply(x)` takes a point or a vector from the first frame to the second.
+  A point is turned and shifted. A vector is only turned, so a speed keeps its
+  size. Which of the two it is comes from the type, not from you.
+- `a.then(b)` is one way after the other: a `Hand to Arm` then an `Arm to Base`
+  is a `Hand to Base`. `way.back()` is the way back.
+- Roll is a turn about x, pitch about y and yaw about z. They are done in that
+  order, about the axes of the frame it sits on. With x forward and z up, a
+  camera with a pitch of `20deg` looks down.
+- Leave the angles out for a frame that isn't turned: `Camera.on(Base, 10cm, 0cm, 30cm)`.
+- A joint is a way that changes. Make it from the reading each time:
+  `Arm.on(Base, 0cm, 0cm, 40cm, 0deg, 0deg, shoulder_angle)`.
+
+`reach.dy` in the examples is a hand that comes down on what a camera sees.
+
 ## Motors and sensors
 
 A program reaches the robot through functions written in C. Declare them before
@@ -148,10 +205,14 @@ name. Put the C file after the program: `dyno run tank.dy tank.c`.
 | `f32` | `float` |
 | `bool` | `bool` |
 | `-> T?` | `bool name(..., T *out)`, and `false` means no reading |
+| a point, and a vector | `const double p[3]`, and `double out[3]` when it comes back |
 
 A measurement reaches C as a plain number in metres, kilograms, seconds, amperes,
 kelvin and radians: `25cm` is `0.25`, `30deg` is `0.5236`, `60rpm` is `6.283`
 radians a second. If the driver wants degrees or millimetres, change it in C.
+A point or a vector is three of these, x, y and z: `bool seen(double out[3])`
+for `sensor fn seen() -> point in Camera?`. A motor takes one number, and a
+`Camera to Base` stays in the program.
 
 ```
 #include <stdbool.h>
@@ -219,6 +280,8 @@ void squeeze(double force /* N */);
   the plain type, and use `clamp` or `check`.
 - In C its name starts with the name of the library: `hold` is `gripper_hold`.
   So leave that name out of the function's own.
+- An `export fn` takes and gives numbers. For a point, take `x`, `y` and `z`
+  and make it inside: `Base.point(x, y, z)`.
 - Call the library from one thread.
 - Every call looks at the rules of the motors. While a motor is on, which is
   when it has another value than its `off` value, call at least every 50 ms,
@@ -633,6 +696,7 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 - `var x = 0` is a variable that changes. There is no `let mut`.
 - No `&`, no `as`, no `null`: a value is lent by itself, `float(n)` and `int(x)`
   convert, and a missing value is `none`.
+- There is no matrix and no `*` for one: `way.apply(p)`, `a.then(b)`, `way.back()`.
 - `Option` and `Result` are built in. Call your own enum something else, such as
   `Outcome`.
 - `xs.len` has no `()`. `print` takes one value: `print("{a} {b}")`.
