@@ -1,6 +1,6 @@
 //! Values as text, the way the runtime in C writes them.
 
-use super::{Run, V};
+use super::{Run, R, V};
 use crate::hir::Ty;
 use std::cmp::Ordering;
 
@@ -205,7 +205,7 @@ pub fn float_text(v: f64, single: bool) -> String {
 /// What C's `%g` writes, for the one message that uses it.
 pub fn general(v: f64) -> String {
     if v == 0.0 || !v.is_finite() {
-        return format!("{v}");
+        return if v.is_nan() { "nan".into() } else { format!("{v}") };
     }
     let s = format!("{v:.5e}");
     let (m, e) = s.split_once('e').unwrap();
@@ -219,11 +219,15 @@ pub fn general(v: f64) -> String {
 
 impl Run<'_> {
     /// `nested` is set inside another value, where a text stands in quotes.
-    pub fn show(&mut self, b: &mut Vec<u8>, t: &Ty, v: &V, nested: bool) {
+    /// A value that is nested very deeply fills the stack, as it does in C.
+    pub fn show(&mut self, b: &mut Vec<u8>, t: &Ty, v: &V, nested: bool) -> R<()> {
+        if matches!(v, V::L(_) | V::R(_) | V::E(_, Some(_))) && !self.room() {
+            return Err(self.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
+        }
         match (t, v) {
             (Ty::Range(n), _) => {
                 let base = self.ck.ranges[&**n].base.clone();
-                self.show(b, &base, v, nested)
+                self.show(b, &base, v, nested)?
             }
             (Ty::Int(_), V::I(n)) => b.extend(n.to_string().bytes()),
             (Ty::F64 | Ty::F32, V::F(f)) => {
@@ -255,7 +259,7 @@ impl Run<'_> {
                     if i > 0 {
                         b.extend(b", ");
                     }
-                    self.show(b, x, v, true);
+                    self.show(b, x, v, true)?;
                 }
                 b.push(b']');
             }
@@ -271,7 +275,7 @@ impl Run<'_> {
                     if i > 0 {
                         b.extend(b", ");
                     }
-                    self.show(b, x, &f[from + i], true);
+                    self.show(b, x, &f[from + i], true)?;
                 }
                 if from > 0 {
                     // roll, pitch and yaw again, as the C code works them out
@@ -293,7 +297,7 @@ impl Run<'_> {
                 b.extend(format!("{n} {{").bytes());
                 for (i, (name, x)) in fields.iter().enumerate() {
                     b.extend(format!("{} {name}: ", if i > 0 { "," } else { "" }).bytes());
-                    self.show(b, x, &f[i], true);
+                    self.show(b, x, &f[i], true)?;
                 }
                 b.extend(if fields.is_empty() { &b"}"[..] } else { b" }" });
             }
@@ -303,7 +307,7 @@ impl Run<'_> {
                 b.extend(name.bytes());
                 for (j, x) in tys.iter().enumerate() {
                     b.extend(if j > 0 { &b", "[..] } else { b"(" });
-                    self.show(b, x, &parts.as_ref().unwrap()[j], true);
+                    self.show(b, x, &parts.as_ref().unwrap()[j], true)?;
                 }
                 if !tys.is_empty() {
                     b.push(b')');
@@ -311,5 +315,6 @@ impl Run<'_> {
             }
             _ => unreachable!("a `{t}` that is {v:?}"),
         }
+        Ok(())
     }
 }

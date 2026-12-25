@@ -202,6 +202,8 @@ pub fn able(ck: &Checker, tests: bool) -> Result<(), String> {
             }
             if let E::Prim("recorded", _) = e.kind {
                 why = Some("a test plays a recording".to_string());
+            } else if let (E::Prim(p, _), true) = (&e.kind, OTHER_LIBM && matches!(e.kind, E::Prim(p, _) if FROM_LIBM.contains(&p))) {
+                why = Some(format!("`{p}` comes from the C library, and this `dyno` has another one than a built program"));
             } else if let (E::Prim(p, _), false) = (&e.kind, known(e)) {
                 why = Some(format!("`{p}` is not run here yet"));
             } else if !known(e) {
@@ -238,8 +240,6 @@ pub fn main(ck: &mut Checker, src: &Sources) -> i32 {
 /// In a program with motors a loop looks at their rules now and then. How
 /// often is decided where the C is written, so it is asked there.
 fn looks(ck: &mut Checker, src: &Sources) -> HashMap<usize, u64> {
-            } else if let (E::Prim(p, _), true) = (&e.kind, OTHER_LIBM && matches!(e.kind, E::Prim(p, _) if FROM_LIBM.contains(&p))) {
-                why = Some(format!("`{p}` comes from the C library, and this `dyno` has another one than a built program"));
     if !ck.insts.iter().any(|f| matches!(f.role, Role::Motor(..))) {
         return HashMap::new();
     }
@@ -799,11 +799,11 @@ impl<'a> Run<'a> {
                 match &c.kind {
                     E::Bin(op, a, b) if !matches!(*op, "&&" | "||") => {
                         let (x, y) = (self.eval(fr, a)?, self.eval(fr, b)?);
-                        if !self.compare(op, &x, &y)? {
+                        if !self.compare(op, &a.ty, &x, &y)? {
                             let mut msg = format!("assert {text}\n    left:  ").into_bytes();
-                            self.show(&mut msg, &a.ty, &x, true);
+                            self.show(&mut msg, &a.ty, &x, true)?;
                             msg.extend(b"\n    right: ");
-                            self.show(&mut msg, &b.ty, &y, true);
+                            self.show(&mut msg, &b.ty, &y, true)?;
                             let loc = self.src.loc(c.span);
                             return Err(self.panic_at(&loc, &msg));
                         }
@@ -899,13 +899,14 @@ impl<'a> Run<'a> {
     }
 
     /// `==`, field by field. A value that is nested very deeply fills the stack.
-    fn equal(&mut self, a: &V, b: &V) -> R<bool> {
+    /// `t` is the type of the two values that the program compares.
+    fn equal(&mut self, t: &Ty, a: &V, b: &V) -> R<bool> {
         let all = |g: &mut Self, a: &[V], b: &[V]| -> R<bool> {
             if !g.room() {
-                return Err(g.panic_at("a value", b"this value is nested too deeply, the stack is full"));
+                return Err(g.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
             }
             for (a, b) in a.iter().zip(b) {
-                if !g.equal(a, b)? {
+                if !g.equal(t, a, b)? {
                     return Ok(false);
                 }
             }
@@ -929,10 +930,10 @@ impl<'a> Run<'a> {
         })
     }
 
-    fn compare(&mut self, op: &str, a: &V, b: &V) -> R<bool> {
+    fn compare(&mut self, op: &str, t: &Ty, a: &V, b: &V) -> R<bool> {
         use std::cmp::Ordering::*;
         let order = match (a, b) {
-            _ if matches!(op, "==" | "!=") => return Ok(self.equal(a, b)? == (op == "==")),
+            _ if matches!(op, "==" | "!=") => return Ok(self.equal(t, a, b)? == (op == "==")),
             (V::I(a), V::I(b)) => Some(a.cmp(b)),
             (V::F(a), V::F(b)) => a.partial_cmp(b),
             (V::B(a), V::B(b)) => Some(a.cmp(b)),
@@ -983,7 +984,7 @@ impl<'a> Run<'a> {
                         HPart::Text(s) => t.extend(s.bytes()),
                         HPart::Value(v) => {
                             let x = self.eval(fr, v)?;
-                            self.show(&mut t, &v.ty, &x, false);
+                            self.show(&mut t, &v.ty, &x, false)?;
                         }
                     }
                 }
@@ -1034,7 +1035,7 @@ impl<'a> Run<'a> {
             E::Bin(op, a, b) => {
                 let (x, y) = (self.eval(fr, a)?, self.eval(fr, b)?);
                 if matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") {
-                    return Ok(V::B(self.compare(op, &x, &y)?));
+                    return Ok(V::B(self.compare(op, &a.ty, &x, &y)?));
                 }
                 if let (V::S(x), V::S(y)) = (&x, &y) {
                     let mut t = Vec::with_capacity(x.len() + y.len());
@@ -1198,7 +1199,7 @@ impl<'a> Run<'a> {
     /// The list that a built-in function changes.
     fn list<'f>(&mut self, fr: &'f mut Frame, p: &Path) -> R<&'f mut Vec<V>> {
         match self.slot(fr, p)? {
-            V::L(items) => Ok(Rc::make_mut(items)),
+            V::L(items) => Ok(&mut Rc::make_mut(items).0),
             v => unreachable!("a list that is {v:?}"),
         }
     }
@@ -1211,7 +1212,7 @@ impl<'a> Run<'a> {
                     self.line(s);
                 } else {
                     let mut t = vec![];
-                    self.show(&mut t, &args[0].ty, &v, false);
+                    self.show(&mut t, &args[0].ty, &v, false)?;
                     self.line(&t);
                 }
                 V::Unit
@@ -1360,15 +1361,15 @@ impl<'a> Run<'a> {
                     Const::B(b) => V::B(b),
                 };
                 let (lo, hi) = (bound(r.lo), bound(r.hi));
-                let inside = self.compare(">=", &v, &lo)? && self.compare("<=", &v, &hi)?;
+                let inside = self.compare(">=", &r.base, &v, &lo)? && self.compare("<=", &r.base, &v, &hi)?;
                 match p {
                     "check" if inside => some(v),
                     "check" => NONE,
                     "in_range" if inside => v,
                     "in_range" => return Err(self.panic(e.span, "a value left its range")),
                     _ if matches!(v, V::F(f) if f.is_nan()) => return Err(self.panic(e.span, "this is not a number, so it can't be limited")),
-                    _ if self.compare("<", &v, &lo)? => lo,
-                    _ if self.compare(">", &v, &hi)? => hi,
+                    _ if self.compare("<", &r.base, &v, &lo)? => lo,
+                    _ if self.compare(">", &r.base, &v, &hi)? => hi,
                     _ => v,
                 }
             }
@@ -1380,7 +1381,7 @@ impl<'a> Run<'a> {
             "min" | "max" => {
                 let (a, b) = (self.eval(fr, &args[0])?, self.eval(fr, &args[1])?);
                 // `b < a ? b : a`, and `b > a ? b : a`
-                if self.compare(if p == "min" { "<" } else { ">" }, &b, &a)? {
+                if self.compare(if p == "min" { "<" } else { ">" }, &e.ty, &b, &a)? {
                     b
                 } else {
                     a

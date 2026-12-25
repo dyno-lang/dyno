@@ -492,7 +492,9 @@ impl<'a> Run<'a> {
             Ok((V::E(1, e), _)) if self.fns[i].ret.as_result().is_some() => {
                 let mut line = b"error: ".to_vec();
                 if let (Some((_, t)), Some(e)) = (self.fns[i].ret.as_result(), e) {
-                    self.show(&mut line, &t.clone(), &e[0], false);
+                    if self.show(&mut line, &t.clone(), &e[0], false).is_err() {
+                        return 101;
+                    }
                 }
                 line.push(b'\n');
                 let _ = self.shut_down(true);
