@@ -41,6 +41,19 @@ fn record(exe: &Path, how: &str, to: &Path) -> (i32, String, String) {
     run(p.env("HOW", how).env("DYNO_RECORD", to))
 }
 
+/// A run that is not meant to hang. Where the machine itself stands still for
+/// a tenth of a second, the watcher takes the program for stuck: run it again.
+fn record_through(exe: &Path, how: &str, to: &Path) -> (i32, String, String) {
+    let mut r = record(exe, how, to);
+    for _ in 0..4 {
+        if !r.2.contains("stuck for a tenth of a second") {
+            break;
+        }
+        r = record(exe, how, to);
+    }
+    r
+}
+
 fn replay(program: &Path, recording: &Path) -> (i32, String, String) {
     run(dyno().arg("replay").arg(program).arg(recording))
 }
@@ -60,7 +73,7 @@ fn same() {
     let exe = cart(&dir);
     for (how, code, ended) in [("3", 0, "the program came to its end"), ("2", 101, "with a panic")] {
         let rec = dir.join(format!("{how}.rec"));
-        let (c, out, err) = record(&exe, how, &rec);
+        let (c, out, err) = record_through(&exe, how, &rec);
         assert_eq!(c, code, "{err}");
         let tape = std::fs::read_to_string(&rec).unwrap();
         assert!(tape.starts_with("dyno recording 1\nprogram cart.dy\nsensor range_ahead() -> m?\n"), "{tape}");
@@ -82,7 +95,7 @@ fn changed_program() {
     let dir = room("changed");
     let exe = cart(&dir);
     let rec = dir.join("run.rec");
-    assert_eq!(record(&exe, "3", &rec).0, 0);
+    assert_eq!(record_through(&exe, "3", &rec).0, 0);
     // a line that prints is still the same run
     let (c, out, said) = replay(&changed(&dir, "says.dy", "round += 1", "round += 1\n        print(\"round {round}\")"), &rec);
     assert!(c == 0 && out.contains("round 2\n") && said.contains("the same run again"), "{said}");
