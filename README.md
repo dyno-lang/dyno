@@ -151,6 +151,9 @@ With `--python` you get a shared library and a Python module, as in
 do can be anything, a trained policy too, and what reaches the motors still
 goes through the rules you wrote.
 
+[examples/ros2](examples/ros2) is a ROS 2 node around such a library. Its tests
+run in a ROS 2 container after every push.
+
 ## Making it fast
 
 Put one word in front of a struct and lists of it are stored field by field. A
@@ -243,8 +246,8 @@ Dyno adds is that a rule you declared holds even when the program is wrong.
 No files, no network, no maps, no closures.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
-needs no operating system, and every test program gives the same result that
-way with a stand-in firmware on my computer. It hasn't run on a real chip yet.
+needs no operating system, and the test programs give the same results that way
+on a Cortex-M3 that QEMU plays. It hasn't run on a real chip yet.
 
 ## License
 
