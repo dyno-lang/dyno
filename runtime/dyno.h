@@ -453,6 +453,12 @@ static void dy_wait_for_driver(double most) {
     if (GetCurrentThreadId() == dy_main_id || dy_was_stuck) return;
     for (double end = dy_clock() + most; dy_motors_busy() && dy_clock() < end;) Sleep(1);
 }
+#elif !defined(_WIN32) && !defined(DY_HOST_CLOCK)
+// Elsewhere a signal does it on the thread of the program. Another thread does
+// it only when that one keeps signals away from itself.
+#define DY_FENCE() __sync_synchronize()
+#define DY_PARK()
+static void dy_wait_for_driver(double most);
 #else
 #define DY_FENCE()
 #define DY_PARK()
@@ -513,6 +519,9 @@ static const char dy_stuck_text[] = "stopped: a motor was on, and the program wa
 static void dy_watch(void) {}
 #else
 static void dy_stuck(void);
+#ifndef _WIN32
+static void dy_unheard(double nap);
+#endif
 
 // Asks for a look at the rules every 5 ms. A program that doesn't come round to
 // it is stuck, maybe in C code, and is stopped from here.
@@ -526,6 +535,9 @@ static void *dy_watcher(void *arg) {
         // the computer may have been asleep, so a long nap counts only in part
         double s = dy_clock(), nap = s - last < 0.03 ? s - last : 0.03;
         last = s;
+#ifndef _WIN32
+        dy_unheard(nap);
+#endif
         if (dy_finished || !(dy_ended || dy_motors_on()) || !dy_due) {
             waited = 0;
             dy_due = true;
@@ -542,9 +554,64 @@ static const char dy_stuck_text[] = "stopped: a motor was on, and the program wa
 #include <unistd.h>
 static pthread_t dy_main;
 static volatile sig_atomic_t dy_stuck_here; // this watcher said so, and not another library's
+// The thread of the program may keep signals away from itself, as some drivers
+// do around their work, and hang there. Then what is sent to it never arrives.
+// After 20 ms another thread does what it would have done.
+static volatile sig_atomic_t dy_sent;  // went to the thread of the program and is not taken yet, or below zero: another thread did it
+static volatile sig_atomic_t dy_deaf;  // that thread doesn't take signals, so any thread does the work
+static volatile sig_atomic_t dy_acted; // how often a handler has done its work
+
+// A signal has come to this thread. False if it is one that was sent on to the
+// thread of the program, took too long, and has been dealt with elsewhere.
+static bool dy_take_it(int s) {
+    if (pthread_equal(pthread_self(), dy_main) && __sync_val_compare_and_swap(&dy_sent, s, 0) == -s) {
+        dy_sent = 0;
+        return false;
+    }
+    dy_acted++;
+    return true;
+}
+
+static void dy_tell(int s) {
+    dy_sent = s;
+    pthread_kill(dy_main, s);
+}
+static void *dy_stand_in(void *arg) {
+    int s = (int)(intptr_t)arg, n = dy_acted;
+    sigset_t one;
+    sigemptyset(&one);
+    sigaddset(&one, s);
+    pthread_sigmask(SIG_UNBLOCK, &one, NULL); // one that waits for the whole program arrives here
+    if (dy_acted == n) pthread_kill(pthread_self(), s);
+    return NULL;
+}
+static void dy_stand_in_for(int s) {
+    pthread_t t;
+    dy_deaf = 1;
+    if (pthread_create(&t, NULL, dy_stand_in, (void *)(intptr_t)s) != 0) dy_stand_in((void *)(intptr_t)s);
+    else pthread_detach(t);
+}
 static void dy_stuck(void) {
     dy_stuck_here = 1;
-    pthread_kill(dy_main, SIGXCPU);
+    if (dy_deaf) dy_stand_in_for(SIGXCPU);
+    else dy_tell(SIGXCPU);
+}
+static void dy_unheard(double nap) {
+    static double waited;
+    int s = dy_sent;
+    if (s <= 0) {
+        waited = 0;
+        return;
+    }
+    if ((waited += nap) < 0.018) return;
+    waited = 0;
+    if (__sync_bool_compare_and_swap(&dy_sent, s, -s)) dy_stand_in_for(s);
+}
+// A driver that is in the middle of a command on the thread of the program
+// gets a moment to finish it. That thread itself has nothing to wait for.
+static void dy_wait_for_driver(double most) {
+    if (!dy_deaf || dy_stuck_here || pthread_equal(pthread_self(), dy_main)) return;
+    for (double end = dy_clock() + most; dy_motors_busy() && dy_clock() < end;) dy_nap(0.001);
 }
 static void dy_watch(void) {
     sigset_t all, old;
@@ -704,7 +771,7 @@ static void dy_pass_on(int s) {
 
 static void dy_killed(int s) {
 #ifndef DY_HOST_CLOCK
-    if (!pthread_equal(pthread_self(), dy_main)) {
+    if (!dy_deaf && !pthread_equal(pthread_self(), dy_main)) {
 #ifdef DY_LIB
         // Ctrl+C and its kind come to any thread of the program around the
         // library, and that thread has to go on: the program may have its own
@@ -712,12 +779,19 @@ static void dy_killed(int s) {
         // library may be gone, so the signal goes straight on to the program.
         if (s != SIGXCPU && !dy_fault(s)) {
             if (dy_finished) dy_pass_on(s);
-            else pthread_kill(dy_main, s);
+            else dy_tell(s);
             return;
         }
 #endif
-        pthread_kill(dy_main, s);
+        dy_tell(s);
         for (;;) pause();
+    }
+    if (!dy_take_it(s)) {
+#ifdef DY_LIB
+        return;
+#else
+        for (;;) pause(); // the thread that does it ends the program
+#endif
     }
     static bool told;
     if (s == SIGXCPU && dy_stuck_here && !told) {
@@ -749,8 +823,12 @@ static void dy_killed(int s) {
 static void dy_paused(int s) {
     int err = errno;
 #ifndef DY_HOST_CLOCK
-    if (!pthread_equal(pthread_self(), dy_main)) {
-        pthread_kill(dy_main, s);
+    if (!dy_deaf && !pthread_equal(pthread_self(), dy_main)) {
+        dy_tell(s);
+        errno = err;
+        return;
+    }
+    if (!dy_take_it(s)) {
         errno = err;
         return;
     }
