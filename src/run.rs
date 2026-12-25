@@ -11,7 +11,7 @@ use crate::ast::{Mode, Role};
 use crate::check::{Checker, Const};
 use crate::diag::{Sources, Span};
 use crate::hir::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,7 +29,7 @@ const ROOM: usize = 16 << 20;
 /// The built-in functions that `prim` knows.
 const PRIMS: &[&str] = &[
     "print", "steady", "panic", "now", "program_ends", "program_crashes", "sleep", "push", "pop", "clear", "reserve", "swap", "len", "sum", "dot", "byte", "slice", "clamp", "check", "in_range", "abs", "min", "max", "turn_scale", "atan2", "sqrt",
-    "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln",
+    "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "map_put", "map_get", "map_has", "map_remove", "map_clear", "map_keys",
 ];
 
 /// Those of them that the C library works out, and not to the last digit the
@@ -51,6 +51,9 @@ pub enum V {
     R(Rc<Items>),
     /// A variant of an enum and what it holds.
     E(u32, Option<Rc<Items>>),
+    M(Rc<Pairs>),
+    /// A function as a value, and its own copies of what it uses from around it.
+    Fn(usize, Option<Rc<Items>>),
     /// The variable of a `for mut` loop is the item in the list itself.
     At(Rc<Path>),
 }
@@ -63,14 +66,128 @@ pub struct Items(Vec<V>);
 
 impl Drop for Items {
     fn drop(&mut self) {
-        let mut rest = std::mem::take(&mut self.0);
-        while let Some(v) = rest.pop() {
-            if let V::L(x) | V::R(x) | V::E(_, Some(x)) = v {
+        let_go(std::mem::take(&mut self.0));
+    }
+}
+
+fn let_go(mut rest: Vec<V>) {
+    while let Some(v) = rest.pop() {
+        match v {
+            V::L(x) | V::R(x) | V::E(_, Some(x)) | V::Fn(_, Some(x)) => {
                 if let Ok(mut only) = Rc::try_unwrap(x) {
                     rest.append(&mut only.0);
                 }
             }
+            V::M(x) => {
+                if let Ok(mut only) = Rc::try_unwrap(x) {
+                    rest.extend(only.row.drain(..).flatten().map(|p| p.1));
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// A key of a map, as something that can be looked up.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    I(i128),
+    S(Rc<Vec<u8>>),
+    B(bool),
+    E(u32),
+}
+
+impl Key {
+    fn of(v: &V) -> Key {
+        match v {
+            V::I(n) => Key::I(*n),
+            V::S(s) => Key::S(s.clone()),
+            V::B(b) => Key::B(*b),
+            V::E(tag, None) => Key::E(*tag),
+            v => unreachable!("a key that is {v:?}"),
+        }
+    }
+}
+
+/// The pairs of a map, in the order in which their keys came in. As in the
+/// built program, a pair that is taken out leaves a gap in the row until the
+/// row is full and written anew. A loop over the map takes a round for a gap
+/// too, and a round is when a program with motors looks at its rules.
+#[derive(Clone, Debug, Default)]
+pub struct Pairs {
+    row: Vec<Option<(V, V)>>,
+    at: HashMap<Key, usize>,
+    /// How many pairs the row of the built program has room for.
+    cap: usize,
+}
+
+impl Drop for Pairs {
+    fn drop(&mut self) {
+        let deep: Vec<V> = self.row.drain(..).flatten().map(|p| p.1).filter(|v| matches!(v, V::L(_) | V::R(_) | V::E(_, Some(_)) | V::M(_) | V::Fn(_, Some(_)))).collect();
+        if !deep.is_empty() {
+            let_go(deep);
+        }
+    }
+}
+
+impl Pairs {
+    fn len(&self) -> usize {
+        self.at.len()
+    }
+
+    /// `dy_map_room`: the row is written anew, without its gaps.
+    fn room(&mut self, least: usize) {
+        let mut cap = 1;
+        while cap < least || cap < self.at.len() * 2 {
+            cap *= 2;
+        }
+        if self.row.len() != self.at.len() {
+            self.row.retain(|p| p.is_some());
+            for (i, p) in self.row.iter().enumerate() {
+                if let Some((k, _)) = p {
+                    self.at.insert(Key::of(k), i);
+                }
+            }
+        }
+        self.cap = cap;
+    }
+
+    fn find(&self, k: &V) -> Option<usize> {
+        self.at.get(&Key::of(k)).copied()
+    }
+
+    fn value(&self, at: usize) -> &V {
+        &self.row[at].as_ref().unwrap().1
+    }
+
+    /// A new key goes to the end of the row, a known one keeps its place.
+    fn put(&mut self, k: V, v: V) {
+        let key = Key::of(&k);
+        if let Some(&i) = self.at.get(&key) {
+            self.row[i].as_mut().unwrap().1 = v;
+            return;
+        }
+        if self.row.len() == self.cap {
+            let n = self.at.len();
+            self.room(if n < 4 { 4 } else { n + 1 });
+        }
+        self.at.insert(key, self.row.len());
+        self.row.push(Some((k, v)));
+    }
+
+    fn take(&mut self, k: &V) -> Option<V> {
+        let i = self.at.remove(&Key::of(k))?;
+        self.row[i].take().map(|p| p.1)
+    }
+
+    /// `dy_map_reset`: no pairs, and the room it had.
+    fn reset(&mut self) {
+        self.row.clear();
+        self.at.clear();
+    }
+
+    fn pairs(&self) -> impl Iterator<Item = &(V, V)> {
+        self.row.iter().flatten()
     }
 }
 
@@ -128,6 +245,8 @@ pub struct Path {
 enum Step {
     Field(usize),
     Item(i128, Span),
+    /// The value of a key of a map. The type of the key is for the message when it is not there.
+    Key(V, Rc<Ty>, Span),
 }
 
 pub struct Run<'a> {
@@ -150,6 +269,9 @@ pub struct Run<'a> {
     /// Which field a node names, and the order of the fields of a `New`.
     field_at: HashMap<usize, usize>,
     order: HashMap<usize, Rc<Vec<usize>>>,
+    /// The program has maps, and which types hold one.
+    maps: bool,
+    with_map: HashMap<Ty, bool>,
     world: world::World,
     /// The clock of a test, which only moves when the program looks at it or sleeps.
     now: f64,
@@ -166,7 +288,8 @@ fn kept(t: &Ty) -> bool {
         Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Never | Ty::Range(_) => true,
         Ty::List(x) | Ty::Array(x, _) => kept(x),
         Ty::Named(_, args) => args.iter().all(kept),
-        Ty::Map(..) | Ty::Fn(..) => false,
+        Ty::Map(k, v) => kept(k) && kept(v),
+        Ty::Fn(takes, gives) => takes.iter().all(kept) && kept(gives),
     }
 }
 
@@ -177,7 +300,7 @@ fn known(e: &TE) -> bool {
         E::Unit | E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Interp(_) | E::Var(_) | E::Field(..) | E::Index(..) | E::Move(_) | E::Copy(_) | E::Neg(_) | E::Not(_) => true,
         E::Bin(..) | E::Call(..) | E::New(_) | E::Variant(..) | E::List(_) | E::Repeat(..) | E::If(..) | E::Match(..) | E::Block(_) | E::Within(..) | E::Arena(_) => true,
         E::Try(_) | E::Else(..) | E::Cast(_) | E::Retag(_) | E::Return(_) | E::Break | E::Continue => true,
-        E::Map(_) | E::Closure(..) | E::CallValue(..) => false,
+        E::Map(_) | E::Closure(..) | E::CallValue(..) => true,
     }
 }
 
@@ -266,10 +389,16 @@ impl<'a> Run<'a> {
         let has_motors = fns.iter().any(|f| matches!(f.role, Role::Motor(..)));
         let world = world::World::new(fns, ck, testing);
         let mut deep = vec![];
+        let reach: Vec<HashSet<usize>> = (0..fns.len()).map(|i| ck.reach(i)).collect();
         for (i, f) in fns.iter().enumerate() {
-            deep.push((!f.ext && ck.reach(i).contains(&i)).then(|| {
+            // a list helper only gets back to itself through a function of the program, which looks
+            deep.push((!f.ext && !f.name.ends_with("'list") && reach[i].contains(&i)).then(|| {
                 // before the first statement that can lead back to it, as in the C
-                let back = |e: &TE| matches!(e.kind, E::Call(to, _) if to == i || ck.reach(to).contains(&i));
+                let back = |e: &TE| match &e.kind {
+                    E::Call(to, _) => *to == i || reach[*to].contains(&i),
+                    E::CallValue(f, _) => ck.targets(&f.ty).iter().any(|(to, _)| *to == i || reach[*to].contains(&i)),
+                    _ => false,
+                };
                 let mut first = None;
                 let parts = f.body.stmts.iter().map(|s| HB { stmts: vec![s.clone()], tail: None }).chain(f.body.tail.iter().map(|t| HB { stmts: vec![], tail: Some(t.clone()) }));
                 for (k, part) in parts.enumerate() {
@@ -285,14 +414,18 @@ impl<'a> Run<'a> {
                         break;
                     }
                 }
-                let (k, at) = first.unwrap_or((0, f.name.clone()));
-                (k, at, format!("`{}` called itself too deeply, the stack is full", f.name))
+                let title = match f.anon {
+                    true => format!("fn({})", f.params[f.held..].iter().map(|p| f.vars[p.0].name.as_str()).collect::<Vec<_>>().join(", ")),
+                    false => f.name.split('\'').next().unwrap().to_string(),
+                };
+                let (k, at) = first.unwrap_or((0, title.clone()));
+                (k, at, format!("`{title}` called itself too deeply, the stack is full"))
             }));
         }
         let here = 0u8;
         let size = STACK.load(Ordering::Relaxed);
         let stack_low = (&here as *const u8 as usize).saturating_sub(size.saturating_sub(ROOM.min(size / 4)));
-        Run {
+        let mut run = Run {
             fns,
             ck,
             src,
@@ -306,13 +439,95 @@ impl<'a> Run<'a> {
             variants: HashMap::new(),
             field_at: HashMap::new(),
             order: HashMap::new(),
+            maps: false,
+            with_map: HashMap::new(),
             world,
             now: 0.0,
             looked: 0.0,
             due: false,
             start: std::time::Instant::now(),
             stack_low,
+        };
+        // what a function value holds is a variable of its function
+        run.maps = fns.iter().any(|f| f.vars.iter().any(|v| run.has_map(&v.ty)));
+        run.with_map.clear();
+        run
+    }
+
+    /// Is there a map somewhere in a value of this type?
+    fn has_map(&mut self, t: &Ty) -> bool {
+        if let Some(b) = self.with_map.get(t) {
+            return *b;
         }
+        let b = self.holds_map(t, &mut HashSet::new());
+        self.with_map.insert(t.clone(), b);
+        b
+    }
+
+    fn holds_map(&mut self, t: &Ty, seen: &mut HashSet<Ty>) -> bool {
+        match t {
+            Ty::Map(..) => true,
+            Ty::List(x) | Ty::Array(x, _) => self.holds_map(x, seen),
+            Ty::Named(..) => {
+                if !seen.insert(t.clone()) {
+                    return false;
+                }
+                let (f, v) = (self.fields(t), self.variants(t));
+                f.iter().any(|f| self.holds_map(&f.1, seen)) || v.iter().any(|v| v.1.iter().any(|x| self.holds_map(x, seen)))
+            }
+            // what it holds is not in its type
+            Ty::Fn(..) => self.maps,
+            _ => false,
+        }
+    }
+
+    /// `.copy()`. Values are shared here until one of them changes, so a copy
+    /// is the value itself. But the copy of a map is a row without gaps, in
+    /// the built program, and so is every map inside what is copied.
+    fn copied(&mut self, t: &Ty, v: &V) -> R {
+        if !self.maps || !matches!(v, V::L(_) | V::R(_) | V::E(_, Some(_)) | V::M(_) | V::Fn(_, Some(_))) || !self.has_map(t) {
+            return Ok(v.clone());
+        }
+        if !self.room() {
+            return Err(self.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
+        }
+        let all = |g: &mut Self, ts: &mut dyn Iterator<Item = &Ty>, vs: &[V]| -> R<Rc<Items>> {
+            let mut out = Vec::with_capacity(vs.len());
+            for (t, v) in ts.zip(vs) {
+                out.push(g.copied(t, v)?);
+            }
+            Ok(held(out))
+        };
+        Ok(match (t, v) {
+            (Ty::Map(_, x), V::M(m)) => {
+                let (n, deep) = (m.len(), self.has_map(x));
+                let cap = if n == 0 { 0 } else { n.next_power_of_two() };
+                if !deep && m.row.len() == n && m.cap == cap {
+                    return Ok(v.clone());
+                }
+                let mut to = Pairs { row: Vec::with_capacity(n), at: HashMap::with_capacity(n), cap };
+                for (k, v) in m.pairs() {
+                    let v = self.copied(x, v)?;
+                    to.at.insert(Key::of(k), to.row.len());
+                    to.row.push(Some((k.clone(), v)));
+                }
+                V::M(Rc::new(to))
+            }
+            (Ty::List(x) | Ty::Array(x, _), V::L(items)) => V::L(all(self, &mut std::iter::repeat(&**x), items)?),
+            (Ty::Named(..), V::R(f)) => {
+                let fields = self.fields(t);
+                V::R(all(self, &mut fields.iter().map(|f| &f.1), f)?)
+            }
+            (Ty::Named(..), V::E(tag, Some(parts))) => {
+                let vs = self.variants(t);
+                V::E(*tag, Some(all(self, &mut vs[*tag as usize].1.iter(), parts)?))
+            }
+            (Ty::Fn(..), V::Fn(i, Some(has))) => {
+                let f = &self.fns[*i];
+                V::Fn(*i, Some(all(self, &mut f.params[..f.held].iter().map(|p| &f.vars[p.0].ty), has)?))
+            }
+            _ => v.clone(),
+        })
     }
 
     fn fields(&mut self, t: &Ty) -> Rc<Vec<(String, Ty)>> {
@@ -518,7 +733,7 @@ impl<'a> Run<'a> {
         let mut back = vec![];
         for (k, (m, a)) in args.iter().enumerate() {
             if *m == Mode::Mut && rooted(a) {
-                back.push((k, self.path(fr, a)?));
+                back.push((k, self.place(fr, a)?));
                 vals.push(V::Unit);
             } else {
                 vals.push(self.eval(fr, a)?);
@@ -555,8 +770,17 @@ impl<'a> Run<'a> {
             }
             E::Index(b, i) => {
                 let mut p = self.path(fr, b)?;
-                let at = self.int(fr, i)?;
-                p.steps.push(Step::Item(at, i.span));
+                // the list or the map has to be there before its index is worked out
+                if p.steps.iter().any(|s| !matches!(s, Step::Field(_))) {
+                    self.spot(fr, &p)?;
+                }
+                if let Ty::Map(k, _) = &b.ty {
+                    let key = self.eval(fr, i)?;
+                    p.steps.push(Step::Key(key, k.clone(), i.span));
+                } else {
+                    let at = self.int(fr, i)?;
+                    p.steps.push(Step::Item(at, i.span));
+                }
                 Ok(p)
             }
             E::Retag(x) => self.path(fr, x),
@@ -564,8 +788,40 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// A place that is there: a wrong index or a missing key on the way to it
+    /// stops the program now, before anything after it is worked out.
+    fn place(&mut self, fr: &mut Frame, e: &'a TE) -> R<Path> {
+        let p = self.path(fr, e)?;
+        if !p.steps.is_empty() {
+            self.spot(fr, &p)?;
+        }
+        Ok(p)
+    }
+
     fn bad_index(&mut self, i: i128, n: usize, span: Span) -> Flow {
         self.panic(span, &format!("index {i} is outside a list of {n}"))
+    }
+
+    /// `dy_map_missing`: the key as it is printed, and of a long one the start.
+    fn no_key(&mut self, t: &Ty, k: &V, span: Span) -> Flow {
+        let mut key = vec![];
+        if self.show(&mut key, t, k, true).is_err() {
+            return Flow::Stop;
+        }
+        let mut n = key.len();
+        if n > 80 {
+            n = 80;
+            while n > 0 && key[n] & 0xC0 == 0x80 {
+                n -= 1; // not in the middle of a character
+            }
+        }
+        let mut msg = b"this map has no key ".to_vec();
+        msg.extend(&key[..n]);
+        if n < key.len() {
+            msg.extend(b"...");
+        }
+        let loc = self.src.loc(span);
+        self.panic_at(&loc, &msg)
     }
 
     fn slot<'f>(&mut self, fr: &'f mut Frame, p: &Path) -> R<&'f mut V> {
@@ -579,6 +835,10 @@ impl<'a> Run<'a> {
                     }
                     &mut Rc::make_mut(items)[*i as usize]
                 }
+                (Step::Key(k, t, span), V::M(m)) => match m.find(k) {
+                    Some(i) => &mut Rc::make_mut(m).row[i].as_mut().unwrap().1,
+                    None => return Err(self.no_key(t, k, *span)),
+                },
                 (_, at) => unreachable!("a place in {at:?}"),
             };
         }
@@ -586,6 +846,11 @@ impl<'a> Run<'a> {
     }
 
     fn get(&mut self, fr: &Frame, p: &Path) -> R {
+        Ok(self.spot(fr, p)?.clone())
+    }
+
+    /// What is at a place, if the place is there.
+    fn spot<'f>(&mut self, fr: &'f Frame, p: &Path) -> R<&'f V> {
         let mut at = &fr.vars[p.var];
         for s in &p.steps {
             at = match (s, at) {
@@ -596,10 +861,14 @@ impl<'a> Run<'a> {
                     }
                     &items[*i as usize]
                 }
+                (Step::Key(k, t, span), V::M(m)) => match m.find(k) {
+                    Some(i) => m.value(i),
+                    None => return Err(self.no_key(t, k, *span)),
+                },
                 (_, at) => unreachable!("a place in {at:?}"),
             };
         }
-        Ok(at.clone())
+        Ok(at)
     }
 
     /// A variable or a field of one, without a copy, when nothing has to run for it.
@@ -625,7 +894,27 @@ impl<'a> Run<'a> {
         Ok(items[at as usize].clone())
     }
 
+    /// A map to read from.
+    fn map_of(&mut self, fr: &mut Frame, e: &'a TE) -> R<Rc<Pairs>> {
+        let v = match self.peek(fr, e) {
+            Some(v) => v.clone(),
+            None => self.eval(fr, e)?,
+        };
+        match v {
+            V::M(m) => Ok(m),
+            v => unreachable!("a map that is {v:?}"),
+        }
+    }
+
     fn index(&mut self, fr: &mut Frame, b: &'a TE, i: &'a TE) -> R {
+        if let Ty::Map(k, _) = &b.ty {
+            let m = self.map_of(fr, b)?;
+            let key = self.eval(fr, i)?;
+            return match m.find(&key) {
+                Some(at) => Ok(m.value(at).clone()),
+                None => Err(self.no_key(k, &key, i.span)),
+            };
+        }
         if self.peek(fr, b).is_none() {
             let base = if rooted(b) {
                 let p = self.path(fr, b)?;
@@ -671,7 +960,23 @@ impl<'a> Run<'a> {
 
     fn stmt(&mut self, fr: &mut Frame, s: &'a HS) -> R<()> {
         match s {
-            HS::ForPairs(..) => unreachable!("a map is not run here"),
+            HS::ForPairs(kv, vv, e, body) => {
+                // nothing can change the map while the loop goes through it
+                let m = self.map_of(fr, e)?;
+                for (i, pair) in m.row.iter().enumerate() {
+                    if self.due(body, i as i128) {
+                        self.look()?;
+                    }
+                    let Some((k, v)) = pair else { continue };
+                    self.checkpoint(fr)?;
+                    fr.vars[*kv] = k.clone();
+                    fr.vars[*vv] = v.clone();
+                    let r = self.block(fr, body);
+                    if !Self::round(r)? {
+                        break;
+                    }
+                }
+            }
             HS::Let(v, e) => {
                 let x = self.eval(fr, e)?;
                 fr.vars[*v] = x;
@@ -932,6 +1237,25 @@ impl<'a> Run<'a> {
                         _ => true,
                     }
             }
+            // the same pairs, in whatever order they came
+            (V::M(a), V::M(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                if !self.room() {
+                    return Err(self.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
+                }
+                for (k, x) in a.pairs() {
+                    let same = match b.find(k) {
+                        Some(j) => self.equal(t, x, b.value(j))?,
+                        None => false,
+                    };
+                    if !same {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
             (a, b) => unreachable!("`==` between {a:?} and {b:?}"),
         })
     }
@@ -975,8 +1299,39 @@ impl<'a> Run<'a> {
 
     fn eval(&mut self, fr: &mut Frame, e: &'a TE) -> R {
         Ok(match &e.kind {
-            E::Map(_) => unreachable!("a map is not run here"),
-            E::Closure(..) | E::CallValue(..) => unreachable!("a function value is not run here"),
+            E::Map(pairs) => {
+                let mut m = Pairs::default();
+                if !pairs.is_empty() {
+                    m.room(pairs.len());
+                }
+                for (k, v) in pairs {
+                    let (k, v) = (self.eval(fr, k)?, self.eval(fr, v)?);
+                    m.put(k, v);
+                }
+                V::M(Rc::new(m))
+            }
+            E::Closure(i, has) => {
+                let mut vals = Vec::with_capacity(has.len());
+                for h in has {
+                    vals.push(self.eval(fr, h)?);
+                }
+                V::Fn(*i, (!vals.is_empty()).then(|| held(vals)))
+            }
+            E::CallValue(f, args) => {
+                // the value is read first: working out what it is called with can't swap it for another
+                let V::Fn(i, has) = self.eval(fr, f)? else { unreachable!() };
+                let mut vals = Vec::with_capacity(self.fns[i].params.len());
+                if let Some(has) = &has {
+                    vals.extend(has.iter().cloned());
+                }
+                for a in args {
+                    vals.push(self.eval(fr, a)?);
+                }
+                if self.fns[i].ext {
+                    return self.outside(i, vals);
+                }
+                self.invoke(i, vals)?.0
+            }
             E::Unit => V::Unit,
             E::Int(n) => match e.ty {
                 Ty::F64 | Ty::F32 | Ty::Qty(_) => V::F(*n as f64),
@@ -1026,7 +1381,11 @@ impl<'a> Run<'a> {
                 }
                 _ => std::mem::replace(&mut fr.vars[*v], V::Unit),
             },
-            E::Copy(x) | E::Retag(x) => self.eval(fr, x)?,
+            E::Copy(x) => {
+                let v = self.eval(fr, x)?;
+                self.copied(&x.ty, &v)?
+            }
+            E::Retag(x) => self.eval(fr, x)?,
             E::Neg(x) => match self.eval(fr, x)? {
                 V::I(n) => self.math("-", &e.ty, V::I(0), V::I(n), e.span)?,
                 V::F(f) => V::F(-f),
@@ -1100,7 +1459,15 @@ impl<'a> Run<'a> {
                 if count > 1 << 30 || items.try_reserve_exact(count as usize).is_err() {
                     return Err(self.panic_at("memory", b"out of memory"));
                 }
-                items.resize(count as usize, x);
+                match &e.ty {
+                    // each item is a copy of its own
+                    Ty::List(t) if self.has_map(t) => {
+                        for _ in 0..count {
+                            items.push(self.copied(t, &x)?);
+                        }
+                    }
+                    _ => items.resize(count as usize, x),
+                }
                 V::L(held(items))
             }
             E::If(c, a, b) => match self.eval(fr, c)? {
@@ -1248,25 +1615,25 @@ impl<'a> Run<'a> {
                 V::Unit
             }
             "push" => {
-                let to = self.path(fr, &args[0])?;
+                let to = self.place(fr, &args[0])?;
                 let v = self.eval(fr, &args[1])?;
                 self.list(fr, &to)?.push(v);
                 V::Unit
             }
             "pop" => {
-                let to = self.path(fr, &args[0])?;
+                let to = self.place(fr, &args[0])?;
                 match self.list(fr, &to)?.pop() {
                     Some(v) => some(v),
                     None => NONE,
                 }
             }
             "clear" => {
-                let to = self.path(fr, &args[0])?;
+                let to = self.place(fr, &args[0])?;
                 self.list(fr, &to)?.clear();
                 V::Unit
             }
             "reserve" => {
-                let to = self.path(fr, &args[0])?;
+                let to = self.place(fr, &args[0])?;
                 let n = self.int(fr, &args[1])?;
                 if n < 0 || n > 1 << 47 {
                     return Err(self.panic(e.span, "can't make room for this many items"));
@@ -1275,7 +1642,7 @@ impl<'a> Run<'a> {
                 V::Unit
             }
             "swap" => {
-                let to = self.path(fr, &args[0])?;
+                let to = self.place(fr, &args[0])?;
                 let (i, j) = (self.int(fr, &args[1])?, self.int(fr, &args[2])?);
                 let n = self.list(fr, &to)?.len();
                 for at in [i, j] {
@@ -1289,12 +1656,61 @@ impl<'a> Run<'a> {
             "len" => match self.peek(fr, &args[0]) {
                 Some(V::L(items)) => V::I(items.len() as i128),
                 Some(V::S(s)) => V::I(s.len() as i128),
+                Some(V::M(m)) => V::I(m.len() as i128),
                 _ => match self.eval(fr, &args[0])? {
                     V::L(items) => V::I(items.len() as i128),
                     V::S(s) => V::I(s.len() as i128),
+                    V::M(m) => V::I(m.len() as i128),
                     v => unreachable!("the length of {v:?}"),
                 },
             },
+            // the value first, as in every assignment, then the map and the key
+            "map_put" => {
+                let v = self.eval(fr, &args[2])?;
+                let to = self.place(fr, &args[0])?;
+                let k = self.eval(fr, &args[1])?;
+                let V::M(m) = self.slot(fr, &to)? else { unreachable!() };
+                Rc::make_mut(m).put(k, v);
+                V::Unit
+            }
+            "map_has" => {
+                let m = self.map_of(fr, &args[0])?;
+                let k = self.eval(fr, &args[1])?;
+                V::B(m.find(&k).is_some())
+            }
+            // a copy of the value, or nothing
+            "map_get" => {
+                let Ty::Map(_, x) = &args[0].ty else { unreachable!() };
+                let m = self.map_of(fr, &args[0])?;
+                let k = self.eval(fr, &args[1])?;
+                match m.find(&k) {
+                    Some(at) => some(self.copied(x, m.value(at))?),
+                    None => NONE,
+                }
+            }
+            // the value goes to the caller
+            "map_remove" => {
+                let to = self.place(fr, &args[0])?;
+                let k = self.eval(fr, &args[1])?;
+                let V::M(m) = self.slot(fr, &to)? else { unreachable!() };
+                match m.find(&k) {
+                    Some(_) => some(Rc::make_mut(m).take(&k).unwrap()),
+                    None => NONE,
+                }
+            }
+            "map_clear" => {
+                let to = self.place(fr, &args[0])?;
+                let V::M(m) = self.slot(fr, &to)? else { unreachable!() };
+                match Rc::get_mut(m) {
+                    Some(m) => m.reset(),
+                    None => *m = Rc::new(Pairs { row: vec![], at: HashMap::new(), cap: m.cap }),
+                }
+                V::Unit
+            }
+            "map_keys" => {
+                let m = self.map_of(fr, &args[0])?;
+                V::L(held(m.pairs().map(|p| p.0.clone()).collect()))
+            }
             "sum" | "dot" => {
                 let V::L(a) = self.eval(fr, &args[0])? else { unreachable!() };
                 let b = match args.get(1) {

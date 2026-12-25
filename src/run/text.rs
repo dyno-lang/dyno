@@ -221,7 +221,7 @@ impl Run<'_> {
     /// `nested` is set inside another value, where a text stands in quotes.
     /// A value that is nested very deeply fills the stack, as it does in C.
     pub fn show(&mut self, b: &mut Vec<u8>, t: &Ty, v: &V, nested: bool) -> R<()> {
-        if matches!(v, V::L(_) | V::R(_) | V::E(_, Some(_))) && !self.room() {
+        if matches!(v, V::L(_) | V::R(_) | V::E(_, Some(_)) | V::M(_)) && !self.room() {
             return Err(self.panic_at(&format!("a `{t}`"), b"this value is nested too deeply, the stack is full"));
         }
         match (t, v) {
@@ -263,6 +263,23 @@ impl Run<'_> {
                 }
                 b.push(b']');
             }
+            (Ty::Map(k, x), V::M(m)) => {
+                b.push(b'[');
+                if m.len() == 0 {
+                    b.push(b':');
+                }
+                for (i, (key, v)) in m.pairs().enumerate() {
+                    if i > 0 {
+                        b.extend(b", ");
+                    }
+                    self.show(b, k, key, true)?;
+                    b.extend(b": ");
+                    self.show(b, x, v, true)?;
+                }
+                b.push(b']');
+            }
+            // there is nothing of a function to show but what it takes and gives
+            (Ty::Fn(..), V::Fn(..)) => b.extend(t.to_string().bytes()),
             (Ty::Named(n, a), V::R(f)) if matches!(&**n, "vector" | "point" | "pose") => {
                 let fields = self.fields(t);
                 let (head, from) = match &**n {
