@@ -661,6 +661,33 @@ test "the pump stops when the lid opens" {
   list. A value that was refused shows as the `off` value the motor got instead:
   `assert all_sent(set_pusher) == [-1, 0]`.
 
+A test can also say how the world answers the motors. `changing by` gives a
+reading a rate, and the reading moves on with the clock of the test:
+
+```
+test "it gets there, and stops" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to(40cm)
+    assert abs((height() else 0cm) - 40cm) < 2mm
+    assert sent(lift) == 0cm/s
+}
+```
+
+Here the platform rises as fast as the motor was told to go, so `go_to` runs
+against something that moves, and its loop is closed without a simulator.
+
+- The rate is what the reading gains in a second: a sensor in `cm` takes
+  `cm/s`. A rate in another unit doesn't build.
+- It is worked out again and again while time passes, a millisecond at a time,
+  so it can use `sent(...)`, other sensors and the sensor itself.
+  `changing by -warmth() / 10s` loses a tenth of what is left every second. It
+  can't use the variables of the test.
+- It is for a sensor that is asked without values and reads a measurement or a
+  `float`. A later `given` for that sensor without a rate takes it back.
+- The model is yours, and as rough as you write it. It finds what a fixed
+  reading can't, such as a controller that stops short under a load. It doesn't
+  say that the robot is like the model.
+
 Write a test for every "never" and every limit of the task: bring the robot into
 the bad situation with `given`, and assert what the motors got. Try each rule in
 every direction the motor can go. A rule that is wrong passes a test that only
