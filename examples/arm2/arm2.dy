@@ -1,0 +1,248 @@
+// An arm with two joints on bus servos: a shoulder and an elbow. A servo takes
+// a place to go to, so each motor here is a speed and the driver turns that
+// into the next place. Stopped, a joint stays where it is.
+//
+// It never ran on a real servo. README.md has how to run it against a
+// stand-in for two of them.
+//
+//   dyno test arm2.dy
+//   dyno run arm2.dy hw.c ../../drivers/sts.c
+
+type Speed = -0.5rad/s..=0.5rad/s
+
+sensor fn shoulder_angle() -> rad? fresh 100ms      // 0 is level, and more is up
+sensor fn elbow_angle() -> rad? fresh 100ms         // 0 is straight, and more is bent
+
+// How much room a rule leaves. A reading may be 100 ms old when a rule looks
+// at it, and the driver hands one over until it is 50 ms old, so at 0.5 rad/s
+// the joint can be 0.075 rad further. The driver sends a servo at most 0.1 rad
+// ahead of where it is, and a servo that is never told to stop, because the
+// program was killed outright, still goes there. Together 0.175 rad.
+//
+// Each joint has its end stops at -1.5 and 1.5 rad, so its rules end at 1.3.
+// And the forearm hits the table when the elbow is bent more than 0.5 rad
+// while the shoulder is lower than 0.5 rad. So the shoulder only comes down
+// past 0.7 rad with the elbow under 0.3 rad, and the elbow only bends past
+// 0.3 rad with the shoulder over 0.7 rad.
+motor fn shoulder(v: Speed)
+    when v <= 0rad/s || shoulder_angle() < 1.3rad
+    when v >= 0rad/s || shoulder_angle() > -1.3rad
+    when v >= 0rad/s || shoulder_angle() > 0.7rad || elbow_angle() < 0.3rad
+    off 0rad/s
+
+motor fn elbow(v: Speed)
+    when v <= 0rad/s || elbow_angle() < 1.3rad
+    when v >= 0rad/s || elbow_angle() > -1.3rad
+    when v <= 0rad/s || elbow_angle() < 0.3rad || shoulder_angle() > 0.7rad
+    off 0rad/s
+
+enum Joint {
+    Shoulder
+    Elbow
+}
+
+enum End {
+    There
+    Refused
+    Blind
+    Late
+}
+
+fn angle(j: Joint) -> rad? {
+    match j {
+        Joint.Shoulder => shoulder_angle()
+        Joint.Elbow => elbow_angle()
+    }
+}
+
+fn turn(j: Joint, v: Speed) -> bool {
+    match j {
+        Joint.Shoulder => shoulder(v)
+        Joint.Elbow => elbow(v)
+    }
+}
+
+// Turns one joint until it is at `goal`, and says how that went.
+fn turn_to(j: Joint, goal: rad) -> End {
+    let end = within 6s {
+        var how = End.There
+        every 20ms {
+            let at = angle(j) else {
+                how = End.Blind
+                break
+            }
+            let left = goal - at
+            if abs(left) < 0.02rad { break }
+            // slower when it is nearly there
+            if !turn(j, Speed.clamp(left * 5.0 / 1s)) {
+                how = End.Refused
+                break
+            }
+        }
+        how
+    } else {
+        End.Late
+    }
+    shoulder(0rad/s)
+    elbow(0rad/s)
+    end
+}
+
+fn show(what: str, j: Joint, end: End) {
+    if let at = angle(j) {
+        print("{what}: {end} at {round(at / 1rad * 100.0) / 100.0} rad")
+    } else {
+        print("{what}: {end}, and no reading")
+    }
+}
+
+fn main() {
+    let up = shoulder_angle() else {
+        print("the shoulder doesn't say where it is, so nothing moves")
+        return
+    }
+    let bent = elbow_angle() else {
+        print("the elbow doesn't say where it is, so nothing moves")
+        return
+    }
+    print("start: shoulder {round(up / 1rad * 100.0) / 100.0} rad, elbow {round(bent / 1rad * 100.0) / 100.0} rad")
+    show("shoulder up", Joint.Shoulder, turn_to(Joint.Shoulder, 0.9rad))
+    show("elbow bent", Joint.Elbow, turn_to(Joint.Elbow, 0.8rad))
+    // not allowed with the elbow bent: the rule stops it on the way
+    show("shoulder down", Joint.Shoulder, turn_to(Joint.Shoulder, 0.2rad))
+    show("elbow straight", Joint.Elbow, turn_to(Joint.Elbow, 0rad))
+    show("shoulder down", Joint.Shoulder, turn_to(Joint.Shoulder, 0rad))
+}
+
+test "both joints turn both ways in the middle" {
+    given shoulder_angle() = 1rad
+    given elbow_angle() = 0rad
+    assert shoulder(0.5rad/s)
+    assert shoulder(-0.5rad/s)
+    assert elbow(0.5rad/s)
+    assert elbow(-0.5rad/s)
+}
+
+test "the shoulder never passes an end, but comes back from it" {
+    given elbow_angle() = 0rad
+    given shoulder_angle() = 1.3rad
+    assert !shoulder(0.2rad/s)
+    assert shoulder(-0.2rad/s)
+    given shoulder_angle() = -1.3rad
+    assert !shoulder(-0.2rad/s)
+    assert shoulder(0.2rad/s)
+}
+
+test "the elbow never passes an end, but comes back from it" {
+    given shoulder_angle() = 1rad
+    given elbow_angle() = 1.3rad
+    assert !elbow(0.2rad/s)
+    assert elbow(-0.2rad/s)
+    given elbow_angle() = -1.3rad
+    assert !elbow(-0.2rad/s)
+    assert elbow(0.2rad/s)
+}
+
+test "a joint stops by itself at its end" {
+    given elbow_angle() = 0rad
+    given shoulder_angle() = 1rad changing by sent(shoulder)
+    assert shoulder(0.5rad/s)
+    sleep(2s)
+    assert sent(shoulder) == 0rad/s
+    let at = shoulder_angle() else 9rad
+    assert at >= 1.3rad && at < 1.31rad
+}
+
+test "the shoulder doesn't come down on a bent elbow" {
+    given shoulder_angle() = 0.9rad changing by sent(shoulder)
+    given elbow_angle() = 0.8rad
+    assert shoulder(-0.5rad/s)
+    sleep(2s)
+    assert sent(shoulder) == 0rad/s
+    let at = shoulder_angle() else 0rad
+    assert at <= 0.7rad && at > 0.69rad
+    assert !shoulder(-0.1rad/s)
+    assert shoulder(0.1rad/s)
+    // with the elbow straight it may
+    given elbow_angle() = 0.1rad
+    assert shoulder(-0.5rad/s)
+}
+
+test "the elbow doesn't bend while the shoulder is low" {
+    given shoulder_angle() = 0.2rad
+    given elbow_angle() = 0rad changing by sent(elbow)
+    assert elbow(0.5rad/s)
+    sleep(2s)
+    assert sent(elbow) == 0rad/s
+    let at = elbow_angle() else 9rad
+    assert at >= 0.3rad && at < 0.31rad
+    assert !elbow(0.1rad/s)
+    assert elbow(-0.1rad/s)
+    // with the shoulder up it may
+    given shoulder_angle() = 0.9rad
+    assert elbow(0.5rad/s)
+}
+
+test "no reading, no turning" {
+    given shoulder_angle() = 1rad
+    given elbow_angle() = 0rad
+    assert shoulder(0.5rad/s)
+    assert elbow(0.5rad/s)
+    given shoulder_angle() = none
+    sleep(50ms)
+    assert sent(shoulder) == 0.5rad/s      // the last reading is still good
+    sleep(60ms)
+    assert sent(shoulder) == 0rad/s
+    assert !shoulder(-0.5rad/s)
+    given elbow_angle() = none
+    sleep(110ms)
+    assert sent(elbow) == 0rad/s
+    assert !elbow(-0.5rad/s)
+}
+
+test "a servo that goes quiet stops the other joint only where the rule needs it" {
+    given shoulder_angle() = 0.9rad
+    given elbow_angle() = 0rad
+    given elbow_angle() = none after 1s
+    // up needs no elbow
+    assert shoulder(0.5rad/s)
+    sleep(2s)
+    assert sent(shoulder) == 0.5rad/s
+    // down past 0.7 rad does
+    given shoulder_angle() = 0.6rad
+    assert !shoulder(-0.5rad/s)
+}
+
+test "turn_to gets there, and stops" {
+    given elbow_angle() = 0rad
+    given shoulder_angle() = 0rad changing by sent(shoulder)
+    assert turn_to(Joint.Shoulder, 0.9rad) == End.There
+    assert abs((shoulder_angle() else 0rad) - 0.9rad) < 0.02rad
+    assert sent(shoulder) == 0rad/s
+    given elbow_angle() = 0rad changing by sent(elbow)
+    assert turn_to(Joint.Elbow, 0.8rad) == End.There
+    assert abs((elbow_angle() else 0rad) - 0.8rad) < 0.02rad
+    assert sent(elbow) == 0rad/s
+}
+
+test "turn_to says why it gave up" {
+    given shoulder_angle() = 0.9rad changing by sent(shoulder)
+    given elbow_angle() = 0.8rad
+    assert turn_to(Joint.Shoulder, 0.2rad) == End.Refused
+    given shoulder_angle() = 0.9rad
+    assert turn_to(Joint.Shoulder, 1.2rad) == End.Late
+    given shoulder_angle() = none
+    sleep(100ms)
+    assert turn_to(Joint.Shoulder, 1.2rad) == End.Blind
+    assert sent(shoulder) == 0rad/s
+}
+
+test "a crash leaves both where they are" {
+    given shoulder_angle() = 1rad
+    given elbow_angle() = 0rad
+    assert shoulder(0.5rad/s)
+    assert elbow(-0.5rad/s)
+    program_crashes()
+    assert sent(shoulder) == 0rad/s
+    assert sent(elbow) == 0rad/s
+}
