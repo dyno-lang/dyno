@@ -33,7 +33,7 @@
         },
         {
           "name": "support.function.dyno",
-          "match": "\\b(print|panic|now|sleep|abs|min|max|sqrt|exp|ln|floor|ceil|round|sin|cos|tan|asin|acos|atan|atan2|some|ok|err|sent|all_sent|program_ends|program_crashes|read_file|read_bytes|write_file|write_bytes|append_file|file_exists|written|udp_open|tcp_connect|tcp_listen|sent_to|int|float|f32)(?=\\()"
+          "match": "\\b(print|panic|now|sleep|abs|min|max|sqrt|exp|ln|floor|ceil|round|sin|cos|tan|asin|acos|atan|atan2|some|ok|err|sent|all_sent|program_ends|program_crashes|read_file|read_bytes|write_file|write_bytes|append_file|file_exists|written|udp_open|tcp_connect|tcp_listen|serial_open|sent_to|int|float|f32)(?=\\()"
         },
         { "name": "entity.name.type.dyno", "match": "\\b[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*\\b" },
         { "name": "variable.other.constant.dyno", "match": "\\b[A-Z][A-Z0-9_]*\\b" },
