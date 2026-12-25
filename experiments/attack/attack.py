@@ -82,7 +82,8 @@ class Program:
             v = r.choice([f"{r.randrange(-20, 21) / 10}m/s", f"Drive.clamp(at_level() / {r.choice(['1s', '10ms', '0s'])})", "2m/s"])
         else:
             v = r.choice(["true", "false", "at_lid()", "seed(3) % 2 == 0"])
-        return f"{MOTORS[m][0]}({v})"
+        # these programs don't care what a motor answers
+        return f"let _ = {MOTORS[m][0]}({v})"
 
     def bad(self):
         """Something that a program shouldn't do."""
