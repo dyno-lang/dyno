@@ -2,13 +2,19 @@
 //! runtime, in the part that starts at "a number from a text".
 use super::*;
 
+mod net;
+pub(super) use net::uses_net;
+
 macro_rules! ln {
     ($g:expr, $($t:tt)*) => { writeln!($g.out, $($t)*).unwrap() };
 }
 
 /// The built-in functions that this file writes. None of them gives the same
 /// value twice for sure, or it makes something new.
-pub(super) const PRIMS: &[&str] = &["to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file"];
+pub(super) const PRIMS: &[&str] = &[
+    "to_float", "bytes", "text", "read_file", "read_bytes", "write_file", "write_bytes", "append_file", "file_exists", "written", "given_file", "udp_open", "tcp_listen", "tcp_connect", "udp_send",
+    "tcp_send", "udp_receive", "tcp_receive", "accept", "close", "given_net", "sent_to",
+];
 
 /// Does the program use a file? Then the runtime brings its part for them.
 pub(super) fn uses_files(ck: &Checker, tests: bool) -> bool {
@@ -35,6 +41,9 @@ impl Gen<'_> {
     }
 
     pub(super) fn io_prim(&mut self, p: &str, args: &[TE], e: &TE) -> Option<String> {
+        if net::PRIMS.contains(&p) {
+            return self.net_prim(p, args, e);
+        }
         Some(match p {
             "to_float" => {
                 let c = self.val(&args[0]);

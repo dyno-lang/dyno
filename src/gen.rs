@@ -536,6 +536,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     if io::uses_files(g.ck, tests) {
         settings.push_str("#define DY_IO\n");
     }
+    if io::uses_net(g.ck, tests) {
+        settings.push_str("#define DY_IO\n#define DY_NET\n");
+    }
     if tests && !sensors.is_empty() {
         // every test starts without readings
         settings.push_str("#define DY_GIVEN\n");
@@ -1064,6 +1067,9 @@ impl Gen<'_> {
     }
 
     fn drop_call(&mut self, t: &Ty, c: &str) -> String {
+        if let Some(d) = self.handle_drop(t, c) {
+            return d;
+        }
         match t {
             Ty::Str => format!("dy_str_drop(&{c});"),
             Ty::Fn(..) => format!("dy_fn_drop(&{c});"),
@@ -1093,6 +1099,9 @@ impl Gen<'_> {
     }
 
     fn show(&mut self, t: &Ty, b: &str, c: &str, nested: bool) -> String {
+        if let Some(s) = self.handle_show(t, b) {
+            return s;
+        }
         match t {
             Ty::Int(k) if k.signed => format!("dy_show_i({b}, {c});"),
             Ty::Int(_) => format!("dy_show_u({b}, {c});"),
@@ -1296,7 +1305,8 @@ impl Gen<'_> {
     }
 
     fn drop_body(&mut self, t: &Ty) -> String {
-        let skip = "    if (dy_arenas) return;\n";
+        // a handle closes what it stands for, in an arena too
+        let skip = if self.ck.holds_handle(t) { "" } else { "    if (dy_arenas) return;\n" };
         match t {
             Ty::Map(k, v) => {
                 let n = self.cty(t);

@@ -573,7 +573,7 @@ fn start() {
     k.arg(&c).args(linked).arg("-o").arg(&exe).args(["-lm", "-pthread"]);
     if windows {
         // nothing to install next to the program, and as much stack as elsewhere
-        k.args(["-static", "-lwinmm"]);
+        k.args(["-static", "-lwinmm", "-lws2_32"]);
         if !shared {
             k.arg("-Wl,--stack,8388608");
         }
