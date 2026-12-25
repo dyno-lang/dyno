@@ -14,6 +14,7 @@ the joint free and a hand on the power.
 
 - `sts.c`, `sts.h`: Feetech STS and SMS, such as the STS3215 of the SO-100 and
   SO-101 arms
+- `dxl.c`, `dxl.h`: Dynamixel with Protocol 2.0, the X series
 - `bus.h`: what the drivers share. A driver needs it next to it
 - `standin.py`: the stand-in
 
@@ -50,7 +51,9 @@ STS_PORT=/dev/ttyUSB0 dyno run arm.dy hw.c sts.c
 
 The port can also stand in the C file, `static sts_bus bus = {"/dev/ttyUSB0"};`,
 and a second bus is a second `sts_bus`. `STS_BAUD` or a second value there is
-the rate, when it is not the one the servos are sold with. An angle is in
+the rate, when it is not the one the servos are sold with. On Linux that can
+be a rate that termios has a name for, such as 57600, 115200, 500000, 1000000
+or 2000000. An angle is in
 radians, with 0 in the middle of the servo's turn. If your joint counts from
 somewhere else or the other way round, change it in these two functions.
 
@@ -119,10 +122,10 @@ program stops its motors by its own rules. Nothing else is ever printed.
 **What a driver leaves alone.** The id of a servo, its rate, its mode and its
 limits are kept in the servo when the power is off, and a driver doesn't write
 them: set them once with the maker's tool. A servo in another mode than "go to
-a place" counts as not there. A driver doesn't read temperature, voltage,
-load or the error bits of an answer. A port that goes away while the program
-runs is not opened again. A turn has one round: no joint that goes round and
-round.
+a place" counts as not there. A driver doesn't read temperature, voltage or
+load. A port that goes away while the program runs is not opened again. And
+a servo is used inside one turn: a joint that goes round and round is not for
+these drivers.
 
 The numbers above are at the top of `bus.h`.
 
@@ -174,8 +177,59 @@ Check this on a real servo first:
   reading is older than the driver thinks.
 - Instruction 0x83, the write to several servos, is taken to be known to every
   STS and SMS servo.
+- The byte in an answer that says what is wrong with the servo, such as too
+  hot or too much load, is not looked at.
 - A place below 0 is read as the documents give it, with the top bit as the
   sign. It only comes up past the ends of the turn.
+
+## Dynamixel with Protocol 2.0: `dxl.c`
+
+For the X series, XL330, XL430, XC430, XM430, XH430 and their kind, which have
+4096 steps in a turn and the goal at address 116. Not for servos that speak
+Protocol 1.0, and not for the PRO series, which has other addresses.
+
+The functions are `dxl_speed` and `dxl_angle`, the bus is a `dxl_bus`, and the
+port is `DXL_PORT`. It expects 57,600 baud, 8 bits, no parity, which is how
+the servos are sold, on an adapter such as the U2D2. `DXL_BAUD` says another
+rate if you have set one in the servos. Every servo needs an id of its own.
+They are sold with id 1.
+
+At the start it reads the operating mode of the servo (address 11), which has
+to be 3, the one where it goes to a place inside one turn. With the first
+speed it writes the place of the servo as its goal (address 116) and then 1 to
+the torque switch (address 64). After that it writes goals, to all driven
+servos in one packet (instruction 0x83) that no servo answers, and reads the
+four bytes of the place at address 132 from each servo. Step 2048 is 0 rad,
+and a radian is 651.9 steps.
+
+Check this on a real servo first:
+
+- The same first four as for a Feetech servo above: only ask and turn it by
+  hand, a slow first move, the speed, and Ctrl+C and a pulled wire in the
+  middle of a move. Here too I don't know whether a goal that is written while
+  the torque is off is kept.
+- The servo's own profile for speed and acceleration (addresses 112 and 108)
+  is left as it is. 0, as the servos are sold, is no profile.
+- The U2D2 has an FTDI chip, which holds answers back for 16 ms unless it is
+  told not to. On Linux the driver asks for that, and it was never tried. If
+  it doesn't work, or on a Mac, every answer takes 16 ms. Three servos then
+  take about 50 ms a round, which is as old as a reading may get before it is
+  thrown away: lower the timer of the adapter by hand, or expect "no reading"
+  much of the time.
+- At 57,600 baud a question and its answer are 29 bytes, which is 5 ms on the
+  wire. By that count a round with six servos takes about 40 ms. A higher
+  rate, set in the servos with the maker's tool, makes the rounds shorter.
+- An answer that says an error (any number but 0 in its error byte) is no
+  reading. The top bit of that byte, which a servo sets when it has shut
+  itself down, is not looked at.
+- The servo has to answer a read: its "status return level" (address 68) must
+  be 1 or 2. It is sold with 2.
+- The protocol puts one more FD behind the bytes FF FF FD where they come up
+  inside a packet. The driver doesn't do that and doesn't undo it. In what it
+  sends they can't come up, and a place inside the turn doesn't have them. An
+  answer that has them is longer than expected and is thrown away.
+- The CRC is the one of the example packets in the e-Manual: the stand-in
+  checks itself against one of them when it starts.
 
 ## The stand-in
 
@@ -184,7 +238,8 @@ python3 standin.py sts --ids 1,2
 ```
 
 It prints the name of a port that is not there, a pseudo-terminal, and plays
-servos 1 and 2 behind it. Give that name to the program as `STS_PORT`. Each
+servos 1 and 2 behind it. Give that name to the program as `STS_PORT`. With
+`dxl` in the place of `sts` they are Dynamixel servos. Each
 time a servo is sent somewhere new it prints a line with the time, and Ctrl+C
 ends it with where every servo ended. A made-up servo follows the place it is
 sent to with a lag of 30 ms.
