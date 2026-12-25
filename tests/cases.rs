@@ -35,7 +35,7 @@ fn sanitizers(name: &str) -> &'static [&'static str] {
 
 /// What a microcontroller does in another way: no process can end there, and a
 /// motor function that gets stuck inside the interrupt stays there.
-const NOT_BARE: [&str; 3] = ["C code that ends the program", "a stuck one goes last", "io: files:"];
+const NOT_BARE: [&str; 4] = ["C code that ends the program", "a stuck one goes last", "io: files:", "io: net:"];
 
 /// The firmware for the tests is written for Unix.
 fn bare(c: &Case) -> bool {
@@ -186,7 +186,7 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
     let objects: String = ids.iter().map(|i| format!("\"{}\"\n", dir.join(format!("{name}{i}.o")).display().to_string().replace('\\', "/"))).collect();
     let list = dir.join(format!("{name}.objects"));
     std::fs::write(&list, objects).unwrap();
-    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(more).arg(format!("@{}", list.display())).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
+    let (s, _, e) = run(Command::new(cc()).args(flags).args(sanitizers(name)).arg(&src).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hw.c")).args(more).arg(format!("@{}", list.display())).args(["-lm", "-pthread"]).args(if windows() { &["-static", "-lwinmm", "-lws2_32", "-Wl,--stack,8388608"][..] } else { &[] }).arg("-o").arg(dir.join(name).with_extension(if windows() { "exe" } else { "" })));
     assert!(s == 0, "linking failed\n{e}");
 }
 

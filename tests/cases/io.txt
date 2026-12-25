@@ -691,3 +691,619 @@ fn main() {
 }
 --- out
 2
+=== net: a made-up device answers
+fn ask(conn: Tcp, n: int) -> [u8] ! str {
+    let frame: [u8] = [1, 3, 0, 0, 0, 2]
+    conn.send(frame)?
+    conn.receive(n, 200ms)
+}
+fn speed() -> int ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    let got = ask(conn, 64)?
+    if got.len < 2 {
+        fail "short answer"
+    }
+    int(got[0]) * 256 + int(got[1])
+}
+test "it answers" {
+    given tcp("192.168.1.20:502") = fn(sent: [u8]) -> [u8] { [sent[0], sent[1] + 1] }
+    let v = speed() else panic("no answer")
+    assert v == 260
+    assert sent_to("192.168.1.20:502") == [1, 3, 0, 0, 0, 2]
+    assert sent_to("192.168.1.20:503") == []
+}
+test "it is quiet" {
+    given tcp("192.168.1.20:502") = fn(sent) { [] }
+    let t0 = now()
+    match speed() {
+        ok(v) => panic("{v}")
+        err(e) => assert e == "short answer"
+    }
+    assert now() - t0 >= 200ms && now() - t0 < 201ms
+}
+test "in pieces" {
+    given tcp("10.0.0.2:23") = fn(sent) { sent.copy() }
+    let conn = tcp_connect("10.0.0.2:23", 1s) else panic("no")
+    conn.send("hello ") else panic("no")
+    conn.send("there") else panic("no")
+    let a = conn.receive(4, 1s) else panic("no")
+    let b = conn.receive(0, 1s) else panic("no")
+    let c = conn.receive(64, 1s) else panic("no")
+    assert a.text() == some("hell") && b.len == 0 && c.text() == some("o there")
+    assert now() < 1ms
+    print("{conn}")
+}
+--- tests
+ok    it answers
+ok    it is quiet
+Tcp
+ok    in pieces
+
+3 passed, 0 failed
+=== net: packets from a stand-in
+struct Robot { sock: Udp, seen: int }
+fn poll(mut r: Robot) -> str ! str {
+    r.sock.send("10.0.0.5:9000", "state?")?
+    if let p = r.sock.receive(50ms) {
+        r.seen += 1
+        return "{p.from}: {p.data.text() else "?"}"
+    }
+    "nothing"
+}
+test "an answer, and none" {
+    let words = "ready"
+    given udp("10.0.0.5:9000") = fn(sent) { if sent.len == 6 { words.bytes() } else { [] } }
+    let sock = udp_open(9000) else panic("no socket")
+    assert sock.port == 9000
+    var r = Robot { sock: sock, seen: 0 }
+    assert (poll(mut r) else "failed") == "10.0.0.5:9000: ready"
+    given udp("10.0.0.5:9000") = fn(sent) { [] }
+    let t0 = now()
+    assert (poll(mut r) else "failed") == "nothing"
+    assert now() - t0 >= 50ms
+    assert r.seen == 1
+    assert sent_to("10.0.0.5:9000") == "state?state?".bytes()
+    let any = udp_open(0) else panic("no socket")
+    let more = udp_open(0) else panic("no socket")
+    print("{any.port} {more.port} {r.sock}")
+    match udp_open(70000) {
+        ok(_) => panic("a port")
+        err(e) => print(e)
+    }
+}
+--- tests
+49152 49153 Udp
+can't open port 70000: not a port
+ok    an answer, and none
+
+1 passed, 0 failed
+=== net: nobody calls in a test
+test "a listener waits" {
+    let server = tcp_listen(8080) else panic("no listener")
+    let t0 = now()
+    if let c = server.accept(1s) {
+        panic("a caller")
+    }
+    assert now() - t0 >= 1s && server.port == 8080
+}
+--- tests
+ok    a listener waits
+
+1 passed, 0 failed
+=== net: an address without a stand-in fails the test
+test "tcp" {
+    let c = tcp_connect("1.2.3.4:5", 1s) else panic("an error")
+}
+test "udp" {
+    let s = udp_open(0) else panic("an error")
+    s.send("1.2.3.4:5", [1]) else panic("an error")
+}
+--- fails this test gave `1.2.3.4:5` no stand-in. Write `given tcp("1.2.3.4:5") = fn(sent: [u8]) -> [u8] { ... }` first
+=== net: the rules of a motor hold while a test waits for a packet
+type Power = 0..=100
+sensor fn lid_closed() -> bool
+motor fn set_pump(p: Power) when lid_closed() off 0
+test "the lid opens during the wait" {
+    given lid_closed() = true
+    given lid_closed() = false after 20ms
+    let sock = udp_open(0) else panic("no socket")
+    assert set_pump(60)
+    assert sock.receive(1s) == none
+    assert all_sent(set_pump) == [60, 0]
+    assert now() >= 1s
+}
+--- tests
+ok    the lid opens during the wait
+
+1 passed, 0 failed
+=== net: a wait ends at the limit around it, in a test
+test "within" {
+    given tcp("10.0.0.2:23") = fn(sent) { [] }
+    let conn = tcp_connect("10.0.0.2:23", 1s) else panic("no")
+    var late = false
+    within 100ms {
+        let got = conn.receive(8, 5s) else panic("no")
+        panic("the receive came back")
+    } else {
+        late = true
+    }
+    assert late && now() >= 100ms && now() < 101ms
+}
+--- tests
+ok    within
+
+1 passed, 0 failed
+=== net: udp on this computer
+fn main() ! str {
+    let a = udp_open(0)?
+    let b = udp_open(0)?
+    print(a.port != b.port && a.port > 0)
+    a.send("127.0.0.1:{b.port}", "ping")?
+    if let p = b.receive(2s) {
+        print("{p.data.text() else "?"} {p.from == "127.0.0.1:{a.port}"}")
+        b.send(p.from, [1, 2, 255])?
+    } else {
+        print("nothing came")
+    }
+    if let p = a.receive(2s) {
+        print(p.data)
+    }
+    let t0 = now()
+    print(a.receive(100ms) == none)
+    let waited = now() - t0
+    print(waited >= 100ms && waited < 2s)
+    print(a.receive(0s) == none)
+    match a.send("robot.local:9000", "x") {
+        ok(_) => print("sent")
+        err(e) => print(e)
+    }
+    match a.send("127.0.0.1:0", "x") {
+        ok(_) => print("sent")
+        err(e) => print(e)
+    }
+    match udp_open(b.port) {
+        ok(_) => print("twice")
+        err(e) => print(e == "can't open port {b.port}: taken")
+    }
+    match udp_open(-1) {
+        ok(_) => print("a port")
+        err(e) => print(e)
+    }
+}
+--- out
+true
+ping true
+[1, 2, 255]
+true
+true
+true
+can't send to robot.local:9000: the address has to be numbers and a port, as in 192.168.1.20:9000
+can't send to 127.0.0.1:0: the address has to be numbers and a port, as in 192.168.1.20:9000
+true
+can't open port -1: not a port
+=== net: tcp on this computer
+fn main() ! str {
+    let server = tcp_listen(0)?
+    let conn = tcp_connect("127.0.0.1:{server.port}", 2s)?
+    conn.send("hello")?
+    if let c = server.accept(2s) {
+        let got = c.receive(64, 2s)?
+        print(got.text() else "?")
+        c.send([7, 8])?
+        c.send([9])?
+        var all: [u8] = []
+        while all.len < 3 {
+            let part = conn.receive(2, 2s)?
+            if part.len == 0 {
+                break
+            }
+            for b in part {
+                all.push(b)
+            }
+        }
+        print(all)
+        print(conn.receive(64, 50ms)?)
+        c.close()
+        match conn.receive(64, 2s) {
+            ok(b) => print("still {b}")
+            err(e) => print(e)
+        }
+    } else {
+        print("nobody called")
+    }
+    let t0 = now()
+    if let c = server.accept(100ms) {
+        print("a second caller")
+    }
+    print(now() - t0 >= 100ms && now() - t0 < 2s)
+    let named = tcp_connect("localhost:{server.port}", 5s)?
+    print(named)
+    for bad in ["no-colon", "host:", ":80", "host:0", "host:70000", "a:b:80"] {
+        match tcp_connect(bad, 1s) {
+            ok(_) => print("connected")
+            err(e) => print(e)
+        }
+    }
+}
+--- out
+hello
+[7, 8, 9]
+[]
+can't receive: the other side closed
+true
+Tcp
+can't connect to no-colon: the address has to be a host and a port, as in 192.168.1.20:502
+can't connect to host:: the address has to be a host and a port, as in 192.168.1.20:502
+can't connect to :80: the address has to be a host and a port, as in 192.168.1.20:502
+can't connect to host:0: the address has to be a host and a port, as in 192.168.1.20:502
+can't connect to host:70000: the address has to be a host and a port, as in 192.168.1.20:502
+can't connect to a:b:80: the address has to be a host and a port, as in 192.168.1.20:502
+=== net: a handle closes where its variable ends
+struct Link { sock: Udp, name: str }
+fn keep(own s: Udp) -> int { s.port }
+fn hold(s: Udp) -> int { s.port }
+fn free(port: int) -> bool {
+    match udp_open(port) {
+        ok(_) => true
+        err(_) => false
+    }
+}
+fn early(port: int) -> bool {
+    let s = udp_open(port) else { return false }
+    if port > 0 {
+        return true
+    }
+    false
+}
+fn room(port: int) -> bool {
+    var taken = false
+    arena {
+        let t = udp_open(port) else { return false }
+        taken = !free(port)
+    }
+    taken
+}
+fn main() ! str {
+    var port = 0
+    {
+        let s = udp_open(0)?
+        port = s.port
+        print(free(port))
+    }
+    print(free(port))
+    let s = udp_open(port)?
+    print(hold(s) == port && !free(port))
+    print(keep(s) == port && free(port))
+    {
+        let l = Link { sock: udp_open(port)?, name: "a" }
+        print(!free(port))
+    }
+    print(free(port))
+    var l = Link { sock: udp_open(port)?, name: "b" }
+    l = Link { sock: udp_open(0)?, name: "c" }
+    print(free(port))
+    for i in 0..3 {
+        let again = udp_open(port)?
+    }
+    print(early(port) && free(port))
+    if let got = some(udp_open(port)?) {
+        print(!free(port))
+    }
+    print(free(port))
+    var k = udp_open(port)?
+    k = udp_open(0)?
+    print(free(port))
+    udp_open(port)?.send("127.0.0.1:9", "x")?
+    print(free(port))
+    print(room(port) && free(port))
+    let last = udp_open(port)?
+    last.close()
+    print(free(port))
+}
+--- out
+false
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+=== net: the rules of a motor hold while it waits for a packet
+type Power = 0..=100
+sensor fn hw_lid() -> bool
+motor fn hw_power(p: Power) when hw_lid() off 0
+fn main() ! str {
+    let sock = udp_open(0)?
+    print(hw_power(7))
+    let start = now()
+    print(sock.receive(300ms) == none)
+    print(now() - start >= 300ms && now() - start < 2s)
+}
+--- out
+power 7
+true
+power 0
+true
+true
+power 0
+=== net: a program that waits for the network is not stuck
+type Speed = -1m/s..=1m/s
+motor fn hw_speed(v: Speed) when true off 0m/s
+fn main() ! str {
+    let server = tcp_listen(0)?
+    print(hw_speed(1m/s))
+    if let c = server.accept(400ms) {
+        print("a caller")
+    }
+    match tcp_connect("127.0.0.1:{server.port}", 400ms) {
+        ok(c) => print(c.receive(8, 400ms)?)
+        err(e) => print(e)
+    }
+}
+--- out
+speed 1
+true
+[]
+speed 0
+=== net: a wait ends at the limit around it
+fn main() ! str {
+    let sock = udp_open(0)?
+    let t0 = now()
+    within 150ms {
+        let p = sock.receive(30s)
+        print("the receive came back")
+    } else {
+        print("late")
+    }
+    print(now() - t0 >= 150ms && now() - t0 < 5s)
+    let server = tcp_listen(0)?
+    within 150ms {
+        if let c = server.accept(30s) {
+            print("a caller")
+        }
+        print("the accept came back")
+    } else {
+        print("late")
+    }
+}
+--- out
+late
+true
+late
+=== net: main ends with the error
+fn main() ! str {
+    let conn = tcp_connect("nowhere", 1s)?
+    conn.send("x")?
+}
+--- exit error: can't connect to nowhere: the address has to be a host and a port, as in 192.168.1.20:502
+=== net: a send that is dropped
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    conn.send("x")
+    print("sent")
+}
+--- error D045 this can fail
+=== net: a receive without a time
+fn main() ! str {
+    let sock = udp_open(9000)?
+    let p = sock.receive()
+}
+--- error D087 `receive` waits, and a wait needs its longest time
+=== net: a receive of bytes without a time
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    let got = conn.receive(64)?
+}
+--- error D087 say how long at most: `conn.receive(64, 200ms)`
+=== net: a connect without a time
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502")?
+}
+--- error D087 `tcp_connect` waits, and a wait needs its longest time
+=== net: an accept without a time
+fn main() ! str {
+    let server = tcp_listen(8080)?
+    if let c = server.accept() { }
+}
+--- error D087 say how long at most: `server.accept(1s)`
+=== net: a wait is a time
+fn main() ! str {
+    let sock = udp_open(9000)?
+    let p = sock.receive(50)
+}
+--- error D011 a wait is a time, found `int`
+=== net: a handle can't be copied
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    let other = conn.copy()
+}
+--- error D088 a `Tcp` can't be copied
+=== net: what holds a handle can't be copied
+struct Robot { conn: Tcp, n: int }
+fn main() ! str {
+    let r = Robot { conn: tcp_connect("192.168.1.20:502", 1s)?, n: 1 }
+    let q = r.copy()
+}
+--- error D088 a `Robot` holds a `Tcp`, and that can't be copied
+=== net: a function value can't take a handle along
+fn main() ! str {
+    let sock = udp_open(9000)?
+    let f = fn(x: int) -> int { x + sock.port }
+}
+--- error D088 a function value takes its own copy of `sock`, and a `Udp` can't be copied
+=== net: a handle that was given away
+fn keep(own c: Tcp) { }
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    keep(conn)
+    conn.send("x")?
+}
+--- error D040 `conn` was given away earlier
+=== net: a handle that was closed
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    conn.close()
+    conn.send("x")?
+}
+--- error D040 `conn` was given away earlier
+=== net: a borrowed handle can't be closed
+fn done(conn: Tcp) { conn.close() }
+fn main() { }
+--- error D041 `conn` is borrowed, so it can't be closed here
+=== net: a handle in a field can't be closed by itself
+struct Robot { conn: Tcp }
+fn done(own r: Robot) { r.conn.close() }
+fn main() { }
+--- error D041 this `Tcp` is a part of `r`, so it can't be closed by itself
+=== net: handles can't be compared
+fn main() ! str {
+    let a = udp_open(0)?
+    let b = udp_open(0)?
+    print(a == b)
+}
+--- error D091 a `Udp` can't be compared
+=== net: no list of handles
+fn main() ! str {
+    var all: [Tcp] = []
+}
+--- error D091 a list or a map can't hold a `Tcp` yet
+=== net: no map of handles
+struct Robot { conn: Tcp }
+fn main() ! str {
+    var all: [str: Robot] = [:]
+}
+--- error D091 a list or a map can't hold a `Tcp` yet
+=== net: no handle by hand
+fn main() { let c = Listener { port: 80, id: 3 } }
+--- error D091 it comes from `tcp_listen(8080)?`
+=== net: what is inside a handle
+fn main() ! str {
+    let sock = udp_open(0)?
+    print(sock.id)
+}
+--- error D017 `Udp` has no field `id`
+=== net: a method of another library
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    let got = conn.recv(64, 1s)?
+}
+--- error D017 it is called `receive`
+=== net: a listener doesn't send
+fn main() ! str {
+    let server = tcp_listen(8080)?
+    server.send("x")?
+}
+--- error D017 `accept` gives the connection, and that one sends and receives
+=== net: a packet needs an address
+fn main() ! str {
+    let sock = udp_open(0)?
+    sock.send("x")?
+}
+--- error D018 a packet needs to know where it goes
+=== net: a connection has its address
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    conn.send("192.168.1.20:502", "x")?
+}
+--- error D018 a connection has its other side already
+=== net: what goes out is bytes or a text
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    conn.send(42)?
+}
+--- error D010 `send` takes bytes or a text, found `int`
+=== net: a handle can't go to C
+extern fn hw_take(c: Tcp)
+fn main() { }
+--- error D054 `c` can't be passed to C
+=== net: a name that is built in
+struct Packet { n: int }
+fn main() { }
+--- error D005 `Packet` is built in
+=== net: sent_to is for tests
+fn main() { print(sent_to("192.168.1.20:502")) }
+--- error D061 `sent_to` is for tests
+=== net: a stand-in is a function
+test "t" { given tcp("192.168.1.20:502") = [1, 2] }
+--- error D090 the stand-in of an address is a `fn([u8]) -> [u8]`
+=== net: a stand-in has no later
+test "t" { given udp("192.168.1.20:502") = fn(sent) { [] } after 2s }
+--- error D090 a stand-in is there from then on, and not later
+=== net: a stand-in takes one address
+test "t" { given tcp() = fn(sent) { [] } }
+--- error D090 `given tcp` takes one address
+=== net: not in a steady round
+fn main() ! str {
+    let sock = udp_open(9000)?
+    every 10ms steady {
+        if let p = sock.receive(1ms) { }
+    }
+}
+--- error D066 `receive` waits for the network, and a `steady` round can't wait
+=== net: no send in a steady round
+fn main() ! str {
+    let conn = tcp_connect("192.168.1.20:502", 1s)?
+    every 10ms steady {
+        conn.send("x") else { }
+    }
+}
+--- error D066 `send` goes through the system, which can make it wait, and a `steady` round can't wait
+=== net: not through a function in a steady round
+fn open() -> bool {
+    match tcp_connect("192.168.1.20:502", 1s) {
+        ok(_) => true
+        err(_) => false
+    }
+}
+fn main() {
+    every 10ms steady {
+        if open() { }
+    }
+}
+--- error D066 `open` has `tcp_connect` in it, and a `steady` round can't wait
+=== net: not in the rule of a motor
+type Power = 0..=100
+fn up() -> bool {
+    match tcp_connect("192.168.1.20:502", 10ms) {
+        ok(_) => true
+        err(_) => false
+    }
+}
+motor fn set_pump(p: Power) when up() off 0
+fn main() { let _ = set_pump(60) }
+--- error D067 the rule of `set_pump` can't use the network, and `up` calls `tcp_connect`
+=== net: not in a parallel loop
+fn main() ! str {
+    let sock = udp_open(9000)?
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        if let p = sock.receive(1ms) {
+            x = 0
+        }
+    }
+}
+--- error D053 a parallel loop can't use `receive`, a connection belongs to one thread
+=== net: not in a function that a parallel loop calls
+fn ask(n: int) -> int {
+    let conn = tcp_connect("192.168.1.20:502", 1s) else { return 0 }
+    n
+}
+fn main() {
+    var xs = [1, 2, 3]
+    parallel for mut x in xs {
+        x = ask(x)
+    }
+}
+--- error D053 a parallel loop can't use `tcp_connect`, a connection belongs to one thread
+=== net: a function of the program with the same name
+fn udp_open(port: int) -> int { port + 1 }
+fn main() { print(udp_open(1)) }
+--- out
+2
