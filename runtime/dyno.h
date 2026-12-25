@@ -1015,6 +1015,14 @@ static DY_COLD void dy_panic(const char *loc, const char *msg) {
 // Python functions. What stops it doesn't end Python: it goes back to the call
 // that Python made, with its message, after the motors got their `off` values.
 #include <stdarg.h>
+// On Windows `longjmp` lets the system unwind the stack, and in optimised code
+// that Python called that fails. Without a frame to unwind to it only jumps,
+// and between the two ends there is nothing but C code of the program.
+#if defined(_WIN32) && defined(__x86_64__)
+#define DY_SIM_SET(b) _setjmp((b), NULL)
+#else
+#define DY_SIM_SET(b) setjmp(b)
+#endif
 static jmp_buf *dy_sim_back; // that call, while the program is inside it
 static int dy_sim_how;       // what stopped the program, and 1 is a panic
 static char dy_sim_text[2048];

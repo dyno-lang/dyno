@@ -126,7 +126,7 @@ static void dy_sim_leave(void) {
     jmp_buf here; \
     if (dy_sim_back || dy_sim_how) break; \
     dy_sim_back = &here; \
-    if (setjmp(here) == 0) { \
+    if (DY_SIM_SET(here) == 0) { \
         call; \
         dy_sim_leave(); \
     } \
