@@ -1,0 +1,24 @@
+// The first thing to run on the real robot: it only asks where the pan servo is,
+// for five seconds. Nothing is sent to the servo.
+//
+//   PINCER_URL=ws://ROBOT:9090 PINCER_LOOK_ONLY=1 dyno run look.dy pincer1_hw.c
+//
+// Turn the joint a little by hand meanwhile: the angle should follow, and it
+// shows which way is positive.
+
+sensor fn pan_angle() -> rad? fresh 600ms
+
+fn main() {
+    let began = now()
+    var blind = 0
+    every 250ms {
+        if now() - began > 5s { break }
+        if let at = pan_angle() {
+            print("{round((at to deg) * 10.0) / 10.0} degrees")
+        } else {
+            blind += 1
+            print("no reading")
+        }
+    }
+    print("{blind} times without a reading that is at most 600 ms old")
+}

@@ -1,0 +1,189 @@
+// The first Dyno program that moved a real robot: the pan joint of Pincer1's arm
+// looks a little to each side and comes back. Keep a hand on the power switch.
+//
+//   PINCER_URL=ws://ROBOT:9090 dyno run pincer1.dy pincer1_hw.c
+//
+// The servo takes positions, so the motor here is its speed and pincer1_hw.c
+// turns that into small moves. Stopped, it stays where it is.
+
+// At 0.3 rad/s and with readings that may be 600 ms old, the joint can be 0.18 rad
+// further than a rule thinks. So the window of the rules is 0.35 rad, and the
+// driver's own limit is 130 counts (0.54 rad) from where the servo started.
+type Speed = -0.3rad/s..=0.3rad/s
+
+sensor fn pan_angle() -> rad? fresh 600ms      // where the servo says it is, 0 is straight ahead
+sensor fn pan_behind() -> rad? fresh 600ms     // how far it is from where it was sent
+
+motor fn pan_speed(v: Speed)
+    when v <= 0rad/s || pan_angle() < 0.35rad      // never further than this to one side
+    when v >= 0rad/s || pan_angle() > -0.35rad     // or to the other
+    when v == 0rad/s || pan_behind() < 0.17rad     // it has run into something
+    off 0rad/s
+
+enum End {
+    There
+    Refused
+    Blind
+    Late
+}
+
+// Turns until the joint is at `goal`, and says how that went.
+fn turn_to(goal: rad) -> End {
+    var blind = 0
+    let end = within 8s {
+        var how = End.There
+        every 50ms {
+            let at = pan_angle() else {
+                blind += 1
+                if blind > 20 {
+                    how = End.Blind
+                    break
+                }
+                continue
+            }
+            blind = 0
+            let left = goal - at
+            if abs(left) < 0.04rad { break }
+            // slower when it is nearly there
+            if !pan_speed(Speed.clamp(left * 2.0 / 1s)) {
+                how = End.Refused
+                break
+            }
+        }
+        how
+    } else {
+        End.Late
+    }
+    pan_speed(0rad/s)
+    end
+}
+
+fn show(what: str) {
+    if let at = pan_angle() {
+        print("{what}: {round((at to deg) * 10.0) / 10.0} degrees")
+    } else {
+        print("{what}: no reading")
+    }
+}
+
+fn main() {
+    show("start")
+    let home = pan_angle() else {
+        print("the servo doesn't say where it is, so nothing moves")
+        return
+    }
+    for goal in [home + 0.25rad, home - 0.25rad, home] {
+        let end = turn_to(goal)
+        show("{end}")
+        if end != End.There { break }
+        sleep(500ms)
+    }
+}
+
+test "it turns while it is inside the window" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    assert pan_speed(0.3rad/s)
+    assert pan_speed(-0.3rad/s)
+    assert pan_speed(0rad/s)
+}
+
+test "never past the window, but back from it" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0.35rad
+    assert !pan_speed(0.2rad/s)
+    assert pan_speed(-0.2rad/s)
+    given pan_angle() = -0.35rad
+    assert !pan_speed(-0.2rad/s)
+    assert pan_speed(0.2rad/s)
+}
+
+test "it stops when it gets to the edge of the window" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0.2rad
+    assert pan_speed(0.3rad/s)
+    given pan_angle() = 0.36rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s
+    given pan_angle() = -0.2rad
+    assert pan_speed(-0.3rad/s)
+    given pan_angle() = -0.36rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "it stops when something is in its way" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0.05rad
+    assert pan_speed(0.3rad/s)
+    given pan_behind() = 0.25rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s
+    assert !pan_speed(-0.3rad/s)
+    assert pan_speed(0rad/s)
+}
+
+test "no reading, no turning" {
+    given pan_angle() = none
+    given pan_behind() = 0rad
+    assert !pan_speed(0.3rad/s)
+    assert !pan_speed(-0.3rad/s)
+    given pan_angle() = 0rad
+    given pan_behind() = none
+    assert !pan_speed(0.3rad/s)
+}
+
+test "it stops when the robot goes quiet" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    assert pan_speed(0.3rad/s)
+    given pan_angle() = none
+    sleep(500ms)
+    assert sent(pan_speed) == 0.3rad/s
+    sleep(200ms)
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "a crash leaves it standing" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    assert pan_speed(0.3rad/s)
+    program_crashes()
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "turn_to slows down and stops at the goal" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0rad
+    given pan_angle() = 0.1rad after 1s
+    given pan_angle() = 0.2rad after 2s
+    given pan_angle() = 0.24rad after 3s
+    assert turn_to(0.25rad) == End.There
+    let got = all_sent(pan_speed)
+    assert got[0] == 0.3rad/s
+    assert got[got.len - 1] == 0rad/s
+    var slowed = false
+    for v in got {
+        if v > 0rad/s && v < 0.15rad/s { slowed = true }
+    }
+    assert slowed
+}
+
+test "turn_to gives up when the servo never gets there" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0rad
+    assert turn_to(0.25rad) == End.Late
+    assert sent(pan_speed) == 0rad/s
+}
+
+test "turn_to says when the motor is refused" {
+    given pan_behind() = 0rad
+    given pan_angle() = 0.36rad
+    assert turn_to(0.5rad) == End.Refused
+}
+
+test "turn_to gives up when the robot goes quiet" {
+    given pan_behind() = 0rad
+    given pan_angle() = none
+    assert turn_to(0.25rad) == End.Blind
+}
