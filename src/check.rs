@@ -218,16 +218,16 @@ pub fn fold(e: &TE) -> Option<Const> {
         E::Bool(b) => B(*b),
         E::Retag(x) => fold(x)?,
         E::Neg(x) => match fold(x)? {
-            I(n) => I(-n),
+            I(n) => I(n.checked_neg()?),
             F(n) => F(-n),
             B(_) => return None,
         },
         E::Bin(op, a, b) => match (*op, fold(a)?, fold(b)?) {
-            ("+", I(a), I(b)) => I(a + b),
-            ("-", I(a), I(b)) => I(a - b),
+            ("+", I(a), I(b)) => I(a.checked_add(b)?),
+            ("-", I(a), I(b)) => I(a.checked_sub(b)?),
             ("*", I(a), I(b)) => I(a.checked_mul(b)?),
-            ("/", I(a), I(b)) if b != 0 => I(a / b),
-            ("%", I(a), I(b)) if b != 0 => I(a % b),
+            ("/", I(a), I(b)) if b != 0 => I(a.checked_div(b)?),
+            ("%", I(a), I(b)) if b != 0 => I(a.checked_rem(b)?),
             ("+", F(a), F(b)) => F(a + b),
             ("-", F(a), F(b)) => F(a - b),
             ("*", F(a), F(b)) => F(a * b),
@@ -1553,9 +1553,24 @@ impl Checker {
     }
 
     pub fn check(&mut self, e: &Expr, h: H) -> Res<TE> {
-        let r = self.check_expr(e, h);
+        let r = self.check_expr(e, h).and_then(Self::fits);
         self.saw(e, &r);
         r
+    }
+
+    /// A sum of constants is worked out here with room to spare, and in C with
+    /// the 64 bits of an `int`. One that doesn't fit would be another number
+    /// there, so it is a mistake here.
+    fn fits(t: TE) -> Res<TE> {
+        if let (E::Bin(..) | E::Neg(_), Ty::Int(k)) = (&t.kind, &t.ty) {
+            if let Some(Const::I(n)) = fold(&t) {
+                if n < k.min() || n > k.max() {
+                    let (k, way) = (k.name(), if n < 0 { "less" } else { "more" });
+                    return err_hint("D068", t.span, format!("this is {n}, {way} than `{k}` can hold"), "a `float` or a measurement can be this large");
+                }
+            }
+        }
+        Ok(t)
     }
 
     fn check_expr(&mut self, e: &Expr, h: H) -> Res<TE> {
