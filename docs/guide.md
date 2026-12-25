@@ -21,6 +21,12 @@ A value that never changes can stand outside the functions: `const REACH = 40cm`
 by itself. `/` on whole numbers drops the rest, `%` gives it. A whole number
 that is written out and doesn't fit 64 bits doesn't build.
 
+`+`, `-`, `*` and `/` on a `float` are each rounded by themselves: the C
+compiler is told not to make one step of `a * b + c`, which some processors
+can and others can't. So the same program gives the same numbers on an ARM
+board and on an x86 laptop. `sin` and its kind come from the C library, and
+their last digit can differ from one system to the next.
+
 `&`, `|`, `^`, `<<` and `>>` work on the bits of whole numbers, which `0xff` and
 `0b1010` write out. `^` is a power only inside a unit, as in `m/s^2`. Between
 numbers it flips bits, so `n ^ 2` doesn't build: a square is `n * n`, and the
@@ -459,7 +465,9 @@ real robot, with what was measured there.
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
 system. Build `arm.c` with your firmware, next to the C functions of the motors
 and sensors. `arm_main()` runs `main`, and every `export fn` can be called as
-in a library.
+in a library. Give the C compiler `-fwrapv -fno-strict-aliasing` for `arm.c`,
+which the code counts on, and `-ffp-contract=off` to get the same floats on
+the chip as in the tests.
 
 The firmware has four functions for the program, and calls two:
 
@@ -1080,8 +1088,12 @@ every time. Only where a `for` over a range asks a list for item `i`, `i + k`
 or `i - k`, and nothing in the loop can change the list or `k`, the first and
 the last round are looked at before the loop and the rounds between run
 without. A loop that would leave its list stops in the same round, with the
-same panic, as it does without `--release`. `--host-clock` takes the time from
-two C functions, `dyno_now` and `dyno_sleep`.
+same panic, as it does without `--release`. `--native` uses every instruction
+this computer has and lets the C compiler round `a * b + c` once where the
+processor can. Some loops with floats get faster, one of ours by three
+quarters, and the last digit can then differ from another machine and from
+the tests. `--host-clock` takes the time from two C functions, `dyno_now` and
+`dyno_sleep`.
 
 `dyno fmt arm.dy hand.dy` rewrites each file in one layout, the one on this
 page: four spaces for every bracket that is open, the `when`, `off` and `fresh`
