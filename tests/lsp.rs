@@ -43,8 +43,8 @@ fn main() {
     let w = Wheel { turn: 2rad/s, size: 10cm }
     let p = Camera.point(1m, 0m, 0m)
     let push = Base.vec(v, 0m/s, 0m/s)
-    let s = Speed.clamp(v)
-    print(\"{v to m/s} {w.over_ground() to m/s} {p.x to m} {push.x to m/s} {s to m/s}\")
+    let top = Speed.clamp(v)
+    print(\"{v to m/s} {w.over_ground() to m/s} {p.x to m} {push.x to m/s} {top to m/s}\")
 }
 ";
 
@@ -373,7 +373,7 @@ fn hover() {
     // a point and a vector with their frame, and a type with a range
     says("let p", 4, "p: point in Camera\\n");
     says("let push", 4, "push: m/s in Base\\n");
-    says("let s", 4, "s: Speed\\n");
+    says("let top", 4, "top: Speed\\n");
     says("let w", 4, "w: Wheel\\n");
     // a field, and a number with its unit
     says("{p.x to m}", 3, "x: m\\n");

@@ -60,11 +60,56 @@ fn main() { print(10inch to cm) }
 25.4
 === spaces divide by a variable
 fn main() {
-    let s = 2.0
-    print(10m / s)
+    let t = 2.0
+    print(10m / t)
 }
 --- out
 5 m
+=== a variable with the name of a unit, and spaces
+fn main() {
+    let s = 4s
+    print(8m / s)
+}
+--- error D069 this divides by the variable `s`, and without the spaces it would be the unit `s`
+=== a variable with the name of a unit, and no spaces
+fn main() {
+    let s = 4s
+    print(8m/s)
+}
+--- error D069 `s` is the unit here, and this program also has a variable `s`
+=== a constant with the name of a unit
+const g = 9.81m/s^2
+fn main() { print(5kg*g) }
+--- error D069 `g` is the unit here, and this program also has a constant `g`
+=== a constant with the name of a unit, and spaces
+const g = 9.81m/s^2
+fn main() { print(5kg * g) }
+--- error D069 this multiplies by the constant `g`
+=== a unit after to, with a variable of that name
+fn main() {
+    let s = 2.0
+    print(36km/h to m/s)
+}
+--- error D069 `s` is the unit here
+=== the name of a unit for something that is not a number
+struct Step { len: m }
+fn main() {
+    let s = Step { len: 2m }
+    let m = "text"
+    let h = [1, 2]
+    print("{s.len / 4s} {8m/s} {m} {h.len} {90min to h}")
+}
+--- out
+0.5 m/s 8 m/s text 2 1.5
+=== a number with the name of a unit, where nothing is divided
+fn main() {
+    let s = 4s
+    let m = 3
+    let d = 10m
+    print("{d / s} {m * 2} {d to cm} {5m}")
+}
+--- out
+2.5 m/s 6 1000.0 5 m
 === rpm
 fn main() { print(round(60rpm to rev/s)) }
 --- out
