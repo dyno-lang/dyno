@@ -24,7 +24,7 @@ struct Wheel {
 
 // How fast a wheel of this size goes over the ground.
 fn Wheel.over_ground(self) -> m/s {
-    self.turn * self.size / 1rad
+    self.turn * self.size
 }
 
 // The speed that is safe at this distance from a wall.

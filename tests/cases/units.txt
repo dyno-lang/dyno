@@ -243,11 +243,62 @@ fn main() {
     print(round((3rev * per_turn) to mm))
     let torque = 2N*m
     print(torque / 1rad)
+    print(torque / 1rad * 90deg)
+    let arc = 10cm
+    print(arc / 0.5rad * 1rad)
 }
 --- out
 3.141592653589793
 15.0
-2 J
+2 J/rad
+3.141592653589793 J
+0.2 m
+=== what is for each turn stays so until it meets an angle
+fn travel(lead: mm/rev, turns: float) -> mm { lead * turns }
+fn main() {}
+--- error D011 this is still for each bit of angle
+=== a spring in a joint needs the angle, not a number
+fn torque(k: N*m/rad, error_in_degrees: float) -> N*m { k * error_in_degrees }
+fn main() {}
+--- error D011 this is still for each bit of angle
+=== a product is one thing, however it is grouped
+fn main() {
+    let turns = 2.5rev
+    let a = turns * 80cm / 1rev
+    let b = turns * (80cm / 1rev)
+    let c = turns / 1rev * 80cm
+    let d = 80cm / 1rev * turns
+    let e = (turns * 80cm) / 1rev
+    print("{round(a to cm)} {round(b to cm)} {round(c to cm)} {round(d to cm)} {round(e to cm)}")
+    let part = turns * 80cm
+    print(round(part / 1rev * 1rad to cm))
+}
+--- out
+200.0 200.0 200.0 200.0 200.0
+200.0
+=== once a product has a name it is a length
+fn main() {
+    let part = 2.5rev * 80cm
+    let left: m = part / 1rev
+}
+--- error D011 this is still for each bit of angle
+=== a radius from an arc, a torque from a power
+fn radius(arc: m, angle: rad) -> m { arc / angle * 1rad }
+fn torque(power: W, speed: rad/s) -> N*m { power / speed * 1rad }
+fn bare(power: W, speed: rad/s) -> N*m { power / speed }
+fn main() {}
+--- error D011 expected `J`, found `J/rad`
+=== for each turn, times the turns
+fn travel(lead: mm/rev, turns: float) -> mm { lead * turns * 1rev }
+fn torque(k: N*m/rad, error: deg) -> N*m { k * error }
+fn main() {
+    print("{round(travel(5mm/rev, 3.0) to mm)} {round(torque(2N*m/rad, 10deg) to J * 1000.0)}")
+    let lead: mm/rev = 15mm / 3rev
+    print(round((lead * 2rev) to mm))
+}
+--- out
+15.0 349.0
+10.0
 === turns and angles stay apart
 fn f(v: m/s, r: m) -> rad/s { v / r }
 fn main() {}
