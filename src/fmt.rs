@@ -21,7 +21,7 @@ const BEFORE_BLOCK: &[&str] = &["if", "else", "while", "for", "match", "within",
 /// Words that are names in one place and part of the language in another. In
 /// front of a bracket they stay the way they were written. A new word of this
 /// kind belongs here.
-const WORDS: &[&str] = &["when", "off", "on", "fresh", "given", "after", "never", "together", "arena", "parallel"];
+const WORDS: &[&str] = &["when", "off", "on", "fresh", "given", "after", "changing", "by", "never", "together", "arena", "parallel"];
 
 /// The lines under a `motor fn` or `sensor fn` that start with one of these
 /// belong to it, and stand one step in.
