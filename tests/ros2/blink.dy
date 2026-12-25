@@ -1,0 +1,9 @@
+// A program that ends by itself.
+
+motor fn lamp(on: bool) when true off false
+
+fn main() {
+    sleep(1s)
+    lamp(true)
+    sleep(1s)
+}

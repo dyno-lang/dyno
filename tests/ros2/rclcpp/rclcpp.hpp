@@ -1,0 +1,144 @@
+// A stand-in for rclcpp, to try a node where there is no ROS. A topic is a
+// line of text: `range_ahead 2.0` on stdin is a message that comes in, and what
+// the node publishes is printed in the same way. `listeners 2` on stdin says
+// how many listen to each topic of the node.
+#pragma once
+#include <poll.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace rclcpp {
+
+namespace stand_in {
+inline std::atomic<bool> running{false}, over{false};
+inline std::atomic<bool> told{false}; // to end, by Ctrl+C
+inline std::atomic<size_t> listeners{1};
+inline std::vector<std::function<void()>> before_shutdown, timers;
+inline std::map<std::string, std::function<void(std::istream &)>> topics;
+inline std::mutex out;
+} // namespace stand_in
+
+inline bool ok() { return stand_in::running; }
+
+inline void init(int, char **) {
+    stand_in::running = true;
+    struct sigaction a = {};
+    a.sa_handler = [](int) { stand_in::told = true; };
+    sigaction(SIGINT, &a, nullptr);
+    sigaction(SIGTERM, &a, nullptr);
+}
+
+inline void shutdown() {
+    if (stand_in::over.exchange(true)) return;
+    for (auto &f : stand_in::before_shutdown) f();
+    stand_in::running = false;
+}
+
+struct QoS {
+    QoS(int) {}
+};
+struct SensorDataQoS : QoS {
+    SensorDataQoS() : QoS(5) {}
+};
+
+template <class M>
+struct Publisher {
+    using SharedPtr = std::shared_ptr<Publisher>;
+    std::string topic;
+    size_t get_subscription_count() const { return stand_in::listeners; }
+    void publish(const M &m) {
+        std::lock_guard<std::mutex> hold(stand_in::out);
+        printf("%s ", topic.c_str());
+        m.write(stdout);
+        printf("\n");
+        fflush(stdout);
+    }
+};
+
+struct Context {
+    void add_pre_shutdown_callback(std::function<void()> f) { stand_in::before_shutdown.push_back(f); }
+};
+struct NodeBase {
+    std::shared_ptr<Context> get_context() { return std::make_shared<Context>(); }
+};
+struct Logger {};
+
+struct Node {
+    explicit Node(const std::string &) {}
+    template <class M, class F>
+    std::shared_ptr<int> create_subscription(const std::string &topic, const QoS &, F f) {
+        stand_in::topics[topic] = [f](std::istream &in) {
+            M m;
+            m.read(in);
+            f(m);
+        };
+        return std::make_shared<int>(0);
+    }
+    template <class M>
+    typename Publisher<M>::SharedPtr create_publisher(const std::string &topic, const QoS &) {
+        auto p = std::make_shared<Publisher<M>>();
+        p->topic = topic;
+        return p;
+    }
+    template <class D, class F>
+    std::shared_ptr<int> create_wall_timer(D, F f) {
+        stand_in::timers.push_back(f);
+        return std::make_shared<int>(0);
+    }
+    NodeBase *get_node_base_interface() {
+        static NodeBase base;
+        return &base;
+    }
+    Logger get_logger() { return {}; }
+};
+
+inline void spin(std::shared_ptr<Node>) {
+    std::string kept;
+    int in = 0;
+    while (ok()) {
+        if (stand_in::told) {
+            shutdown();
+            break;
+        }
+        for (auto &t : stand_in::timers) t();
+        pollfd p = {in, POLLIN, 0};
+        if (poll(&p, 1, 2) <= 0) {
+            if (in < 0) usleep(2000);
+            continue;
+        }
+        char buf[4096];
+        ssize_t n = read(in, buf, sizeof buf);
+        if (n <= 0) {
+            in = -1; // nobody talks to the node any more
+            continue;
+        }
+        kept.append(buf, n);
+        for (size_t end; (end = kept.find('\n')) != std::string::npos; kept.erase(0, end + 1)) {
+            std::istringstream line(kept.substr(0, end));
+            std::string topic;
+            line >> topic;
+            if (topic == "listeners") {
+                size_t n;
+                line >> n;
+                stand_in::listeners = n;
+            } else if (stand_in::topics.count(topic)) {
+                stand_in::topics[topic](line);
+            }
+        }
+    }
+}
+
+} // namespace rclcpp
+
+#define RCLCPP_WARN(logger, ...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))

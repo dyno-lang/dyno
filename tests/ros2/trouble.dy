@@ -1,0 +1,40 @@
+// What can go wrong in a node: the program is stuck in C code, it panics, or
+// its C code crashes. Each time the fan has to get its `off` value on its topic.
+
+frame Camera
+
+type Power = 0..=100
+
+sensor fn seen() -> point in Camera? fresh 200ms
+sensor fn lid_closed() -> bool? fresh 300ms
+
+motor fn fan(power: Power)
+    when power == 0 || lid_closed()
+    off 0
+
+extern fn wait_forever()
+extern fn fall_over()
+
+export fn start() -> bool {
+    fan(40)
+}
+
+// How far away the thing is that the camera sees, as the power of the fan.
+export fn follow() -> bool {
+    let p = seen() else { return false }
+    fan(Power.clamp(int(p.z / 1cm)))
+}
+
+export fn hang() {
+    wait_forever()
+}
+
+export fn give_up(code: int) {
+    if code == 7 {
+        panic("gave up with {code}")
+    }
+}
+
+export fn crash() {
+    fall_over()
+}

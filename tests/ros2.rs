@@ -1,0 +1,276 @@
+//! Tries the node that `dyno ros2` writes where there is no ROS. In tests/ros2
+//! is a stand-in for rclcpp in which a topic is a line of text: what the test
+//! writes to the node comes in on a topic, and what the node publishes is
+//! printed. The real thing runs in the `ros2` job on GitHub.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn run(what: &str, c: &mut Command) {
+    let out = c.output().unwrap_or_else(|e| panic!("can't {what}: {e}"));
+    assert!(out.status.success(), "can't {what}:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// Writes the package and builds its node against the stand-in.
+fn build(name: &str, files: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dyno-ros2-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    run("write the package", Command::new(env!("CARGO_BIN_EXE_dyno")).arg("ros2").args(files).arg("-o").arg(dir.join(name)));
+    let src = dir.join(name).join("src");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    let mut objects = vec![];
+    for f in std::fs::read_dir(&src).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "c")) {
+        let o = f.with_extension("o");
+        run("build the C code", Command::new(&cc).args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-c"]).arg(&f).arg("-o").arg(&o));
+        objects.push(o);
+    }
+    let exe = dir.join("node");
+    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
+    run(
+        "build the node",
+        Command::new(cxx).args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", "tests/ros2", "-I"]).arg(&src).arg(src.join(format!("{name}_node.cpp"))).args(objects).arg("-o").arg(&exe).args(["-lm", "-pthread"]),
+    );
+    exe
+}
+
+struct Node {
+    child: Child,
+    to: ChildStdin,
+    /// every line the node published, and when
+    got: Arc<Mutex<Vec<(Instant, String)>>>,
+    said: Arc<Mutex<String>>,
+}
+
+const LONG: Duration = Duration::from_secs(10);
+
+impl Node {
+    fn start(exe: &Path) -> Node {
+        let mut child = Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (got, said) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(String::new())));
+        let (out, got2) = (child.stdout.take().unwrap(), got.clone());
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                got2.lock().unwrap().push((Instant::now(), line));
+            }
+        });
+        let (mut err, said2) = (child.stderr.take().unwrap(), said.clone());
+        std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = err.read(&mut buf) {
+                said2.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        let to = child.stdin.take().unwrap();
+        Node { child, to, got, said }
+    }
+
+    fn say(&mut self, line: &str) {
+        // a node that has ended takes nothing
+        let _ = writeln!(self.to, "{line}");
+    }
+
+    fn mark(&self) -> usize {
+        self.got.lock().unwrap().len()
+    }
+
+    fn since(&self, mark: usize) -> Vec<String> {
+        self.got.lock().unwrap()[mark..].iter().map(|l| l.1.clone()).collect()
+    }
+
+    /// Lets time pass, with these lines every 50 ms. Ends early, with the time
+    /// it came at, when the node publishes `want` after the mark.
+    fn wait(&mut self, time: Duration, feed: &[&str], mark: usize, want: &str) -> Option<Instant> {
+        let end = Instant::now() + time;
+        let mut next = Instant::now();
+        while Instant::now() < end {
+            if Instant::now() >= next {
+                for line in feed {
+                    self.say(line);
+                }
+                next += Duration::from_millis(50);
+            }
+            if let Some(l) = self.got.lock().unwrap()[mark..].iter().find(|l| l.1 == want) {
+                return Some(l.0);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        None
+    }
+
+    fn pass(&mut self, time: Duration, feed: &[&str]) {
+        let mark = self.mark();
+        self.wait(time, feed, mark, "no such line");
+    }
+
+    /// The exit code, or minus the signal that ended it.
+    fn ends(&mut self) -> i32 {
+        let end = Instant::now() + LONG;
+        loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                std::thread::sleep(Duration::from_millis(100)); // for its last lines
+                return s.code().unwrap_or_else(|| -s.signal().unwrap());
+            }
+            if Instant::now() > end {
+                let _ = self.child.kill();
+                panic!("the node didn't end. It published {:?} and said {:?}", self.since(0), self.said.lock().unwrap());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn ctrl_c(&self) {
+        run("send Ctrl+C", Command::new("kill").arg("-INT").arg(self.child.id().to_string()));
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+const FAR: &[&str] = &["range_ahead 2"];
+const NEAR: &[&str] = &["range_ahead 0.2"];
+const HALF: Duration = Duration::from_millis(500);
+
+/// The functions the program exports are topics.
+#[test]
+fn exports() {
+    let mut n = Node::start(&build("base", &["examples/ros2/base.dy"]));
+    n.pass(HALF, FAR);
+
+    // far from the wall, a command reaches the motor
+    n.say("go 0.3");
+    assert!(n.wait(LONG, FAR, 0, "drive 0.3").is_some(), "a command inside the rule didn't reach the motor: {:?}", n.since(0));
+
+    // and nothing more is published while nothing changes
+    let mark = n.mark();
+    n.pass(HALF, FAR);
+    assert_eq!(n.since(mark), [""; 0]);
+
+    // somebody who starts to listen later is told what the motor has
+    n.say("listeners 2");
+    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+
+    // the wall comes near, and nobody says stop
+    let mark = n.mark();
+    assert!(n.wait(LONG, NEAR, mark, "drive 0").is_some(), "the motor wasn't stopped near the wall");
+    assert_eq!(n.since(mark), ["drive 0"]);
+
+    // near the wall a command is refused
+    let mark = n.mark();
+    n.say("go 0.3");
+    assert!(n.wait(LONG, NEAR, mark, "drive 0").is_some());
+    n.pass(HALF, NEAR);
+    assert!(!n.since(mark).contains(&"drive 0.3".to_string()));
+    assert!(n.said.lock().unwrap().contains("`go` said no"));
+
+    // the range topic goes quiet while the base drives
+    n.pass(HALF, FAR);
+    let mark = n.mark();
+    n.say("go 0.3");
+    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+    let last = Instant::now();
+    let stopped = n.wait(LONG, &[], mark, "drive 0").expect("the motor kept running without readings");
+    // `fresh 300ms` in base.dy, and a reading was at most 50 ms old
+    let took = stopped - last;
+    assert!(took >= Duration::from_millis(240), "stopped {took:?} after the last reading, and one is good for 300 ms");
+
+    // Ctrl+C while the base drives
+    n.pass(HALF, FAR);
+    let mark = n.mark();
+    n.say("go 0.3");
+    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+    let mark = n.mark();
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    assert_eq!(n.since(mark), ["drive 0"]);
+}
+
+/// A program with a `main` runs as it is, and asks its topics.
+#[test]
+fn main_runs() {
+    let mut n = Node::start(&build("wall", &["tests/ros2/wall.dy"]));
+    let both = &["range_ahead 2", "wanted 0.3"];
+    assert!(n.wait(LONG, both, 0, "drive 0.3").is_some(), "{:?}", n.since(0));
+
+    // nobody repeats the speed
+    let mark = n.mark();
+    assert!(n.wait(LONG, FAR, mark, "drive 0").is_some());
+
+    // Ctrl+C: `main` never comes back, and the node ends all the same
+    let mark = n.mark();
+    assert!(n.wait(LONG, both, mark, "drive 0.3").is_some());
+    let mark = n.mark();
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    assert_eq!(n.since(mark), ["drive 0"]);
+}
+
+/// When `main` comes back, the motors have their `off` values and the node ends.
+#[test]
+fn main_ends() {
+    let mut n = Node::start(&build("blink", &["tests/ros2/blink.dy"]));
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    assert_eq!(n.since(0), ["lamp 1", "lamp 0"]);
+}
+
+/// However the program fails, the `off` value still goes out on the topic.
+#[test]
+fn failures() {
+    let exe = build("trouble", &["tests/ros2/trouble.dy", "tests/ros2/trouble.c"]);
+    let lid = &["lid_closed 1"];
+    for (how, code, says) in [("hang", 101, "stuck"), ("give_up 7", 101, "gave up with 7"), ("crash", -11, "")] {
+        let mut n = Node::start(&exe);
+        n.pass(HALF, lid);
+        n.say("give_up 3"); // not the number it gives up at
+        n.say("start");
+        assert!(n.wait(LONG, lid, 0, "fan 40").is_some(), "{how}: the fan didn't start: {:?}", n.since(0));
+        let mark = n.mark();
+        n.say(how);
+        let code_was = n.ends();
+        assert_eq!(n.since(mark), ["fan 0"], "{how}");
+        // on a Mac the same crash is a bus error
+        assert!(code_was == code || (code == -11 && code_was == -10), "{how}: ended with {code_was}");
+        assert!(n.said.lock().unwrap().contains(says), "{how}: said {:?}", n.said.lock().unwrap());
+    }
+
+    // a point comes over its topic
+    let mut n = Node::start(&exe);
+    n.pass(HALF, &["lid_closed 1", "seen 0 0 0.253"]);
+    n.say("follow");
+    assert!(n.wait(LONG, &["lid_closed 1", "seen 0 0 0.253"], 0, "fan 25").is_some(), "{:?}", n.since(0));
+}
+
+/// What can't be a topic is said before anything is written.
+#[test]
+fn refused() {
+    let dir = std::env::temp_dir().join(format!("dyno-ros2-{}-refused", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("sensor fn range() -> m\nexport fn far() -> bool { range() > 1m }", "a topic can be quiet. Write `-> m?`"),
+        ("sensor fn at(i: int) -> m? fresh 1s\nexport fn far() -> bool { (at(1) else 0m) > 1m }", "a topic can't be asked"),
+        ("export fn add(a: int, b: int) {}", "takes 2 values, and a message brings one"),
+        ("export fn twice(a: int) -> int { a * 2 }", "a topic has nowhere to put it yet"),
+        ("export fn go() {}\nfn main() {}", "has a `main`, and the node runs that"),
+        ("extern fn beep()\nexport fn go() { beep() }", "the node has no C code for it"),
+        ("fn helper() {}", "has no `fn main()` and exports nothing"),
+    ];
+    for (program, want) in cases {
+        let file = dir.join("it.dy");
+        std::fs::write(&file, program).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_dyno")).arg("ros2").arg(&file).arg("-o").arg(dir.join("it")).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(want), "{program}\nsaid: {said}");
+        assert!(!dir.join("it").exists(), "{program}\nwrote a package all the same");
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_dyno")).args(["ros2", "examples/ros2/base.dy", "-o"]).arg(dir.join("Base")).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't be the name of a ROS 2 package"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
