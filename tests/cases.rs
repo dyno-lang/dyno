@@ -317,3 +317,34 @@ fn cases() {
     println!("{} cases, {} failed", all.len(), bad.len());
     assert!(bad.is_empty(), "\n{}\n{} of {} cases failed", bad.join("\n"), bad.len(), all.len());
 }
+
+/// The tests inside the examples give the same lines run directly and built.
+#[test]
+fn examples() {
+    let mut files = vec![];
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "dy") && std::fs::read_to_string(&p).unwrap().contains("\ntest \"") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut both = 0;
+    for f in &files {
+        let way = |flag: &str| run(Command::new(env!("CARGO_BIN_EXE_dyno")).arg("test").arg(f).arg(flag));
+        let direct = way("--direct");
+        if direct.0 == 4 {
+            println!("built only: {}", direct.2);
+            continue;
+        }
+        assert_eq!(direct, way("--built"), "{}", f.display());
+        both += 1;
+    }
+    println!("{both} of {} examples with tests ran both ways", files.len());
+    assert!(both > 0);
+}
