@@ -30,7 +30,7 @@ This is very early. Things will break and change.
 ## Try it
 
 You need a C compiler: `cc` on macOS and Linux, and `gcc` from MinGW-w64 on
-Windows. On an Apple Silicon Mac:
+Windows. You don't need Rust. On an Apple Silicon Mac:
 
 ```sh
 curl -L https://github.com/dyno-lang/dyno/releases/latest/download/dyno-macos-arm64.tar.gz | tar xz
@@ -49,7 +49,8 @@ type of what the cursor is on, and where a name is declared.
 [editors](editors) says how to point an editor at it, and has an extension for
 VS Code with colours.
 
-To build it yourself you need Rust:
+Dyno itself is written in Rust, so that is what you need to build it from the
+source:
 
 ```sh
 git clone https://github.com/dyno-lang/dyno && cd dyno
