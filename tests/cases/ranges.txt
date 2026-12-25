@@ -230,3 +230,53 @@ fn main() {
     xs[FAR] = 7
 }
 --- error D068
+=== a limit missed by the last digit is the limit
+type Reach = 0cm..=30cm
+type Part = -0.3..=0.3
+fn main() {
+    let r: Reach = 10cm + 20cm
+    let low: Reach = 30cm - 10cm - 20cm
+    let p: Part = -0.1 - 0.2
+    print("{r} {low} {p} {r == 30cm}")
+}
+--- out
+0.3 m 0 m -0.3 true
+=== a limit missed by more is missed
+type Reach = 0cm..=30cm
+fn main() {
+    let r: Reach = 10cm + 20cm + 0.000001mm
+}
+--- error D020 is outside `Reach`
+=== what is not a number is in no range
+type Duty = 0.0..=1.0
+fn main() {
+    let d: Duty = min(0.0 / 0.0, 1.0)
+    print(d)
+}
+--- error D021 this value could be outside `Duty`
+=== nor is it a constant in one
+type Duty = 0.0..=1.0
+fn main() {
+    let d: Duty = 0.0 / 0.0
+}
+--- error D020 is outside `Duty`
+=== the smallest whole number has no opposite
+type Any = -9223372036854775807 - 1..=9223372036854775807
+type Power = 0..=100
+fn f(w: Any) -> Power { min(abs(w), 100) }
+fn main() {}
+--- error D021 this value could be outside `Power`
+=== nor one with a minus
+type Any = -9223372036854775807 - 1..=9223372036854775807
+type Low = -9223372036854775807..=5
+fn f(w: Any) -> Low { min(-w, 5) }
+fn main() {}
+--- error D021 this value could be outside `Low`
+=== a range that stops short of the smallest number has both
+type Most = -9223372036854775807..=9223372036854775807
+type Power = 0..=100
+fn f(w: Most) -> Power { min(abs(w), 100) }
+fn g(w: Most) -> Power { min(max(-w, 0), 100) }
+fn main() { print("{f(Most.clamp(-250))} {g(Most.clamp(-7))}") }
+--- out
+100 7

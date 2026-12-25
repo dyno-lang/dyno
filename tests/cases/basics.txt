@@ -42,9 +42,29 @@ fn main() { print(-9223372036854775808) }
 --- out
 -9223372036854775808
 === bit operators
-fn main() { print((6 & 3) + (6 | 3) * 10 + (6 ^ 3) * 100) }
+fn main() { print((6 & 3) + (6 | 3) * 10 + (6 ^ 0b011) * 100) }
 --- out
 572
+=== ^ is not a power
+fn main() {
+    let n = 3
+    print(n ^ 2)
+}
+--- error D010 between whole numbers `^` flips bits, it is not a power
+=== ^ is not a power of two either
+fn main() {
+    let n = 10
+    print(2 ^ n)
+}
+--- error D010 multiply for a power: `n * n`
+=== ^ with the bits written out
+fn main() {
+    let n = 3
+    let mask = 6
+    print("{n ^ 0b10} {n ^ 0x2} {0xff ^ 15} {n ^ mask} {-n ^ mask}")
+}
+--- out
+1 1 240 5 -5
 === shifts
 fn main() { print((1 << 10) + (1024 >> 3)) }
 --- out
