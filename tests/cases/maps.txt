@@ -708,6 +708,11 @@ fn main() {
     print(t.rows.len)
 }
 --- error D072 found `float`
+=== key: a type parameter, where the type is only named
+struct Table<K, V> { rows: [K: V] }
+fn size(t: Table<float, str>) -> int { t.rows.len }
+fn main() {}
+--- error D072 found `float`
 === key: nothing
 fn nothing() {}
 fn main() { let m = [nothing(): 1] }
