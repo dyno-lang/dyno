@@ -41,7 +41,7 @@ jobs:
         run: |
           dir=dyno-${{ matrix.name }}
           mkdir $dir
-          cp -r target/${{ matrix.target }}/release/dyno${{ matrix.exe }} README.md LICENSE examples $dir/
+          cp -r target/${{ matrix.target }}/release/dyno${{ matrix.exe }} README.md LICENSE examples editors $dir/
           if [ "$RUNNER_OS" = Windows ]; then 7z a $dir.zip $dir; else tar czf $dir.tar.gz $dir; fi
       - name: try it
         working-directory: dyno-${{ matrix.name }}
