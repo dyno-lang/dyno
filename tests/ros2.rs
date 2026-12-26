@@ -197,6 +197,33 @@ fn exports() {
     assert_eq!(n.since(mark), ["drive 0"]);
 }
 
+/// examples/pincer1/arm.dy as a node: it waits for its topics, moves its
+/// joints, and one joint that looks held ends the move of all four.
+#[test]
+fn pincer1_arm() {
+    let mut n = Node::start(&build("arm", &["examples/pincer1/arm.dy"]));
+    let angles = ["pan_angle 0", "shoulder_angle 0", "elbow_angle 0", "tilt_angle 0"];
+    let behind = ["pan_behind 0", "shoulder_behind 0", "elbow_behind 0", "tilt_behind 0"];
+    let moving = |l: &String| l.contains("_speed ") && !l.ends_with("_speed 0");
+
+    // half of its topics are still quiet, and no motor is asked for anything
+    n.pass(HALF, &angles);
+    assert!(!n.since(0).iter().any(moving), "it moved without all of its readings: {:?}", n.since(0));
+
+    // the first pose turns the pan joint one way and the tilt joint the other
+    let all = [angles, behind].concat();
+    assert!(n.wait(LONG, &all, 0, "pan_speed 0.3").is_some(), "{:?}", n.since(0));
+    assert!(n.wait(LONG, &all, 0, "tilt_speed -0.3").is_some(), "{:?}", n.since(0));
+
+    // the pan servo is far from where it was sent
+    let mark = n.mark();
+    let held = [&angles[..], &["pan_behind 0.3"], &behind[1..]].concat();
+    assert!(n.wait(LONG, &held, mark, "pan_speed 0").is_some(), "the held joint wasn't stopped: {:?}", n.since(mark));
+    assert!(n.wait(LONG, &held, mark, "tilt_speed 0").is_some(), "the other joints went on: {:?}", n.since(mark));
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    assert!(n.since(mark).iter().any(|l| l.starts_with("Refused:")), "{:?}", n.since(mark));
+}
+
 /// A program with a `main` runs as it is, and asks its topics.
 #[test]
 fn main_runs() {
