@@ -1,0 +1,373 @@
+// The four joints of Pincer1's arm move at the same time: the camera at its end
+// looks to one side and down, the arm leans back and bends, it looks to the
+// other side and up, and comes back. Keep a hand on the power switch.
+//
+//   PINCER_URL=ws://ROBOT:9090 dyno run arm.dy arm_hw.c
+//
+// The servos take positions, so each motor here is the speed of a joint and
+// arm_hw.c turns that into small moves. Stopped, a joint stays where it is.
+//
+// The same file is a ROS 2 node with `dyno ros2 arm.dy`: then every sensor and
+// every motor is a topic, and `servos.py` stands between those topics and
+// the robot's own nodes.
+
+// At 0.3 rad/s and with readings that may be 600 ms old, a joint can be 0.18 rad
+// further than a rule thinks. The driver has limits of its own behind these.
+type Speed = -0.3rad/s..=0.3rad/s
+
+// 0 is where a joint rests, with the camera up
+sensor fn pan_angle() -> rad? fresh 600ms
+sensor fn shoulder_angle() -> rad? fresh 600ms
+sensor fn elbow_angle() -> rad? fresh 600ms
+sensor fn tilt_angle() -> rad? fresh 600ms
+
+// how far a servo is from where it was sent
+sensor fn pan_behind() -> rad? fresh 600ms
+sensor fn shoulder_behind() -> rad? fresh 600ms
+sensor fn elbow_behind() -> rad? fresh 600ms
+sensor fn tilt_behind() -> rad? fresh 600ms
+
+motor fn pan_speed(v: Speed)
+    when v <= 0rad/s || pan_angle() < 0.35rad       // never further than this to one side
+    when v >= 0rad/s || pan_angle() > -0.35rad      // or to the other
+    when v == 0rad/s || pan_behind() < 0.17rad      // it has run into something
+    off 0rad/s
+
+motor fn shoulder_speed(v: Speed)
+    when v <= 0rad/s || shoulder_angle() < 0.2rad
+    when v >= 0rad/s || shoulder_angle() > -0.2rad
+    when v == 0rad/s || shoulder_behind() < 0.17rad
+    off 0rad/s
+
+// the elbow rests near its end, so it only bends one way
+motor fn elbow_speed(v: Speed)
+    when v <= 0rad/s || elbow_angle() < 0.33rad
+    when v >= 0rad/s || elbow_angle() > -0.02rad
+    when v == 0rad/s || elbow_behind() < 0.17rad
+    off 0rad/s
+
+motor fn tilt_speed(v: Speed)
+    when v <= 0rad/s || tilt_angle() < 0.3rad
+    when v >= 0rad/s || tilt_angle() > -0.3rad
+    when v == 0rad/s || tilt_behind() < 0.17rad
+    off 0rad/s
+
+enum End {
+    There
+    Refused
+    Blind
+    Late
+}
+
+const PAN = 0
+const SHOULDER = 1
+const ELBOW = 2
+const TILT = 3
+
+fn angle(joint: int) -> rad? {
+    if joint == PAN { return pan_angle() }
+    if joint == SHOULDER { return shoulder_angle() }
+    if joint == ELBOW { return elbow_angle() }
+    tilt_angle()
+}
+
+fn behind(joint: int) -> rad? {
+    if joint == PAN { return pan_behind() }
+    if joint == SHOULDER { return shoulder_behind() }
+    if joint == ELBOW { return elbow_behind() }
+    tilt_behind()
+}
+
+fn drive(joint: int, v: Speed) -> bool {
+    if joint == PAN { return pan_speed(v) }
+    if joint == SHOULDER { return shoulder_speed(v) }
+    if joint == ELBOW { return elbow_speed(v) }
+    tilt_speed(v)
+}
+
+fn stop() {
+    pan_speed(0rad/s)
+    shoulder_speed(0rad/s)
+    elbow_speed(0rad/s)
+    tilt_speed(0rad/s)
+}
+
+// Moves every joint towards its angle in `goal` at the same time, and says how
+// that went. One joint that is refused or blind stops all four.
+fn move_to(goal: [rad]) -> End {
+    var blind = 0
+    let end = within 10s {
+        var how = End.There
+        every 50ms {
+            var there = 0
+            var seen = 0
+            for joint in 0..4 {
+                let at = angle(joint) else { continue }
+                seen += 1
+                let left = goal[joint] - at
+                if abs(left) < 0.04rad {
+                    there += 1
+                    let _ = drive(joint, 0rad/s)
+                    continue
+                }
+                // slower when it is nearly there
+                if !drive(joint, Speed.clamp(left * 2.0 / 1s)) {
+                    how = End.Refused
+                }
+            }
+            if how == End.Refused { break }
+            if seen < 4 {
+                blind += 1
+                if blind > 20 {
+                    how = End.Blind
+                    break
+                }
+                continue
+            }
+            blind = 0
+            if there == 4 { break }
+        }
+        how
+    } else {
+        End.Late
+    }
+    stop()
+    end
+}
+
+// From topics the first readings come a moment after the start, and a motor
+// with a rule that has no reading yet is refused.
+fn readings_came() -> bool {
+    within 3s {
+        every 50ms {
+            var seen = 0
+            for joint in 0..4 {
+                if angle(joint) != none && behind(joint) != none { seen += 1 }
+            }
+            if seen == 4 { break }
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn tenth(a: rad) -> float { round((a to deg) * 10.0) / 10.0 }
+
+fn show(what: str) {
+    var line = what + ":"
+    for joint in 0..4 {
+        if let at = angle(joint) {
+            line = line + " {tenth(at)}"
+        } else {
+            line = line + " ?"
+        }
+    }
+    print(line + " degrees")
+}
+
+fn main() {
+    if !readings_came() {
+        print("a servo doesn't say where it is, so nothing moves")
+        return
+    }
+    show("start")
+    let poses = [
+        [0.25rad, 0rad, 0rad, -0.2rad],         // to one side, and down
+        [0rad, 0.12rad, 0.25rad, 0rad],         // leaning back, bent
+        [-0.25rad, -0.1rad, 0.1rad, 0.2rad],    // to the other side, forward, and up
+        [0rad, 0rad, 0rad, 0rad],
+    ]
+    for pose in poses {
+        let end = move_to(pose)
+        sleep(500ms)
+        show("{end}")
+        if end != End.There { break }
+    }
+}
+
+test "every joint turns while it is inside its window" {
+    given pan_angle() = 0.1rad
+    given shoulder_angle() = 0.1rad
+    given elbow_angle() = 0.1rad
+    given tilt_angle() = 0.1rad
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = 0rad
+    assert pan_speed(0.3rad/s) && pan_speed(-0.3rad/s)
+    assert shoulder_speed(0.3rad/s) && shoulder_speed(-0.3rad/s)
+    assert elbow_speed(0.3rad/s) && elbow_speed(-0.3rad/s)
+    assert tilt_speed(0.3rad/s) && tilt_speed(-0.3rad/s)
+    stop()
+}
+
+test "no joint leaves its window" {
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = 0rad
+    given pan_angle() = 0.36rad
+    assert !pan_speed(0.1rad/s) && pan_speed(-0.1rad/s)
+    given pan_angle() = -0.36rad
+    assert !pan_speed(-0.1rad/s) && pan_speed(0.1rad/s)
+    given shoulder_angle() = 0.21rad
+    assert !shoulder_speed(0.1rad/s) && shoulder_speed(-0.1rad/s)
+    given shoulder_angle() = -0.21rad
+    assert !shoulder_speed(-0.1rad/s) && shoulder_speed(0.1rad/s)
+    given tilt_angle() = 0.31rad
+    assert !tilt_speed(0.1rad/s) && tilt_speed(-0.1rad/s)
+    given tilt_angle() = -0.31rad
+    assert !tilt_speed(-0.1rad/s) && tilt_speed(0.1rad/s)
+    stop()
+}
+
+test "the elbow never bends back past where it rests" {
+    given elbow_behind() = 0rad
+    given elbow_angle() = -0.02rad
+    assert !elbow_speed(-0.1rad/s)
+    assert elbow_speed(0.1rad/s)
+    given elbow_angle() = 0.33rad
+    assert !elbow_speed(0.1rad/s)
+    assert elbow_speed(-0.1rad/s)
+}
+
+test "a joint stops at the edge of its window, and the others go on" {
+    given shoulder_angle() = 0rad
+    given tilt_angle() = 0rad
+    given shoulder_behind() = 0rad
+    given tilt_behind() = 0rad
+    assert shoulder_speed(0.3rad/s)
+    assert tilt_speed(0.3rad/s)
+    given shoulder_angle() = 0.21rad after 1s
+    sleep(2s)
+    assert sent(shoulder_speed) == 0rad/s
+    assert sent(tilt_speed) == 0.3rad/s
+}
+
+test "a joint that is held stops, and may not start again" {
+    given pan_angle() = 0rad
+    given shoulder_angle() = 0rad
+    given elbow_angle() = 0rad
+    given tilt_angle() = 0rad
+    given pan_behind() = 0.05rad
+    given shoulder_behind() = 0.05rad
+    given elbow_behind() = 0.05rad
+    given tilt_behind() = 0.05rad
+    assert pan_speed(0.3rad/s) && shoulder_speed(0.1rad/s) && elbow_speed(0.3rad/s) && tilt_speed(0.3rad/s)
+    given pan_behind() = 0.25rad after 1s
+    given shoulder_behind() = 0.25rad after 1s
+    given elbow_behind() = 0.25rad after 1s
+    sleep(2s)
+    assert sent(pan_speed) == 0rad/s && sent(shoulder_speed) == 0rad/s && sent(elbow_speed) == 0rad/s
+    assert !pan_speed(-0.3rad/s) && !shoulder_speed(-0.1rad/s) && !elbow_speed(0.1rad/s)
+    assert sent(tilt_speed) == 0.3rad/s
+    given tilt_behind() = 0.25rad
+    assert !tilt_speed(-0.2rad/s)
+}
+
+test "no reading of a joint, no turning of that joint" {
+    given pan_angle() = 0rad
+    given pan_behind() = 0rad
+    given tilt_angle() = none
+    given tilt_behind() = 0rad
+    assert !tilt_speed(0.3rad/s)
+    assert pan_speed(0.3rad/s)
+}
+
+test "all four stop when the robot goes quiet" {
+    given pan_angle() = 0rad
+    given shoulder_angle() = 0rad
+    given elbow_angle() = 0rad
+    given tilt_angle() = 0rad
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = 0rad
+    assert pan_speed(0.3rad/s) && shoulder_speed(0.1rad/s) && elbow_speed(0.3rad/s) && tilt_speed(-0.3rad/s)
+    given pan_angle() = none
+    given shoulder_angle() = none
+    given elbow_angle() = none
+    given tilt_angle() = none
+    sleep(700ms)
+    assert sent(pan_speed) == 0rad/s && sent(shoulder_speed) == 0rad/s
+    assert sent(elbow_speed) == 0rad/s && sent(tilt_speed) == 0rad/s
+}
+
+test "a crash leaves all four standing" {
+    given pan_angle() = 0rad
+    given elbow_angle() = 0rad
+    given pan_behind() = 0rad
+    given elbow_behind() = 0rad
+    assert pan_speed(0.3rad/s) && elbow_speed(0.3rad/s)
+    program_crashes()
+    assert sent(pan_speed) == 0rad/s && sent(elbow_speed) == 0rad/s
+}
+
+test "move_to brings all four there against servos that follow" {
+    given pan_angle() = 0rad changing by sent(pan_speed)
+    given shoulder_angle() = 0rad changing by sent(shoulder_speed)
+    given elbow_angle() = 0rad changing by sent(elbow_speed)
+    given tilt_angle() = 0rad changing by sent(tilt_speed)
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = 0rad
+    assert move_to([0.25rad, 0.12rad, 0.25rad, -0.2rad]) == End.There
+    assert abs((pan_angle() else 9rad) - 0.25rad) < 0.05rad
+    assert abs((shoulder_angle() else 9rad) - 0.12rad) < 0.05rad
+    assert abs((elbow_angle() else 9rad) - 0.25rad) < 0.05rad
+    assert abs((tilt_angle() else 9rad) + 0.2rad) < 0.05rad
+    assert sent(pan_speed) == 0rad/s && sent(tilt_speed) == 0rad/s
+    assert move_to([0rad, 0rad, 0rad, 0rad]) == End.There
+    assert abs(elbow_angle() else 9rad) < 0.05rad
+}
+
+test "move_to stops all four when one joint is asked past its window" {
+    given pan_angle() = 0rad changing by sent(pan_speed)
+    given shoulder_angle() = 0rad changing by sent(shoulder_speed)
+    given elbow_angle() = 0rad changing by sent(elbow_speed)
+    given tilt_angle() = 0rad changing by sent(tilt_speed)
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = 0rad
+    assert move_to([0.2rad, 0.5rad, 0.1rad, 0rad]) == End.Refused
+    assert (shoulder_angle() else 9rad) < 0.25rad
+    assert sent(pan_speed) == 0rad/s && sent(shoulder_speed) == 0rad/s && sent(elbow_speed) == 0rad/s
+}
+
+test "nothing starts before every sensor has a reading" {
+    given pan_angle() = 0rad
+    given shoulder_angle() = 0rad
+    given elbow_angle() = 0rad
+    given tilt_angle() = 0rad
+    given pan_behind() = 0rad
+    given shoulder_behind() = 0rad
+    given elbow_behind() = 0rad
+    given tilt_behind() = none
+    assert !readings_came()
+    given tilt_behind() = 0rad after 1s
+    assert readings_came()
+    given elbow_angle() = none
+    sleep(700ms)
+    assert !readings_came()
+}
+
+test "move_to gives up when the robot is quiet" {
+    given pan_angle() = none
+    given shoulder_angle() = none
+    given elbow_angle() = none
+    given tilt_angle() = none
+    assert move_to([0.1rad, 0rad, 0rad, 0rad]) == End.Blind
+}
+
+test "move_to gives up on a joint that never gets there" {
+    given pan_angle() = 0rad
+    given shoulder_angle() = 0rad
+    given elbow_angle() = 0rad
+    given tilt_angle() = 0rad
+    given pan_behind() = 0rad
+    assert move_to([0.25rad, 0rad, 0rad, 0rad]) == End.Late
+    assert sent(pan_speed) == 0rad/s
+}
