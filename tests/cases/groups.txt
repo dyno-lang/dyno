@@ -1,0 +1,233 @@
+=== a motor and a sensor for every case of an enum
+type Speed = -0.3rad/s..=0.3rad/s
+enum Joint { Pan, Shoulder, Elbow, Tilt }
+sensor fn hw_bend(j: Joint) -> rad? fresh 200ms
+motor fn hw_joint(j: Joint, v: Speed)
+    when v == 0rad/s || hw_bend(j) < 0.8rad
+    off 0rad/s
+fn main() {
+    print(hw_joint(Joint.Shoulder, 0.1rad/s))
+    for j in Joint.all {
+        print("{hw_bend(j)} {hw_joint(j, -0.2rad/s)}")
+    }
+    print("{sent(hw_joint, Joint.Pan)} {sent(hw_joint, Joint.Elbow)}")
+}
+--- out
+joint 1 gets 0.1
+true
+joint 0 gets -0.2
+some(0 rad) true
+joint 1 gets -0.2
+some(0.5 rad) true
+joint 2 gets 0
+some(1 rad) false
+joint 3 gets 0
+none false
+-0.2 rad/s 0 rad/s
+joint 0 gets 0
+joint 1 gets 0
+=== a group by two enums
+enum Side { Left, Right }
+enum End { Front, Back }
+type Power = -9..=9
+motor fn hw_wheel(s: Side, e: End, v: Power) when true off 0
+fn main() {
+    let _ = hw_wheel(Side.Right, End.Front, 3)
+    for s in Side.all {
+        let _ = hw_wheel(s, End.Back, 5)
+    }
+    print(sent(hw_wheel, Side.Right, End.Back))
+}
+--- out
+wheel 1 0 gets 3
+wheel 0 1 gets 5
+wheel 1 1 gets 5
+5
+wheel 0 1 gets 0
+wheel 1 0 gets 0
+wheel 1 1 gets 0
+=== each one of a group has its own readings and its own rule
+type Speed = -0.3rad/s..=0.3rad/s
+enum Joint { Pan, Shoulder, Elbow, Tilt }
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+sensor fn behind(j: Joint) -> rad? fresh 600ms
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || abs(behind(j)) < 0.2rad
+    when v == 0rad/s || abs(angle(j)) < 1.5rad
+    off 0rad/s
+test "by its name" {
+    given angle(Joint.Pan) = 0rad
+    given behind(Joint.Pan) = 0rad
+    assert speed(Joint.Pan, 0.1rad/s)
+    assert sent(speed, Joint.Pan) == 0.1rad/s
+    assert sent(speed, Joint.Tilt) == 0rad/s
+    given behind(Joint.Pan) = 0.3rad
+    assert !speed(Joint.Pan, 0.1rad/s)
+    assert all_sent(speed, Joint.Pan) == [0.1rad/s, 0rad/s]
+    assert all_sent(speed, Joint.Elbow) == []
+}
+test "by a value" {
+    for j in Joint.all {
+        given angle(j) = 0rad
+        given behind(j) = 0rad
+        assert speed(j, 0.2rad/s)
+        assert sent(speed, j) == 0.2rad/s
+    }
+    given angle(Joint.Elbow) = 2rad
+    sleep(10ms)
+    assert sent(speed, Joint.Elbow) == 0rad/s
+    assert sent(speed, Joint.Tilt) == 0.2rad/s
+    let last = Joint.Tilt
+    assert all_sent(speed, last) == [0.2rad/s]
+}
+test "one of them goes quiet" {
+    for j in Joint.all {
+        given angle(j) = 0rad
+        given behind(j) = 0rad
+        assert speed(j, 0.2rad/s)
+    }
+    given angle(Joint.Shoulder) = none
+    sleep(700ms)
+    assert sent(speed, Joint.Shoulder) == 0rad/s
+    assert sent(speed, Joint.Pan) == 0.2rad/s
+}
+test "one of them turns" {
+    given angle(Joint.Pan) = 0rad changing by sent(speed, Joint.Pan)
+    given behind(Joint.Pan) = 0rad
+    assert speed(Joint.Pan, 0.3rad/s)
+    sleep(4s)
+    assert (angle(Joint.Pan) else 0rad) > 1.1rad
+    sleep(2s)
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
+--- tests
+ok    by its name
+ok    by a value
+ok    one of them goes quiet
+ok    one of them turns
+
+4 passed, 0 failed
+=== a rule of a group that no test tried is named once
+type Power = 0..=9
+enum Joint { Pan, Shoulder, Elbow }
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+sensor fn warm(j: Joint) -> bool
+motor fn power(j: Joint, p: Power)
+    when p == 0 || abs(angle(j)) < 1.5rad
+    when p == 0 || !warm(j)
+    off 0
+test "one joint too far" {
+    given angle(Joint.Elbow) = 2rad
+    given warm(Joint.Elbow) = false
+    assert !power(Joint.Elbow, 5)
+}
+--- tests
+ok    one joint too far
+
+1 passed, 0 failed
+
+no test made these rules stop their motor:
+  case.dy:7  when p == 0 || !warm(j)
+=== every case of an enum
+enum Joint { Pan, Shoulder, Elbow }
+fn main() {
+    print(Joint.all.len)
+    let two: [Joint] = Joint.all
+    for j in two {
+        print(match j {
+            Joint.Pan => 1
+            Joint.Shoulder => 2
+            Joint.Elbow => 3
+        })
+    }
+}
+--- out
+3
+1
+2
+3
+=== all is for an enum whose cases hold no values
+enum Command { Stop, Turn(deg) }
+fn main() {
+    print(Command.all.len)
+}
+--- error D017 `Command` has no `all`
+=== which one of a group was sent
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+motor fn power(j: Joint, p: Power) when true off 0
+fn main() {
+    print(sent(power))
+}
+--- error D018 `power` is 2 motors
+=== the answer of one of a group is heard too
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+sensor fn warm(j: Joint) -> bool
+motor fn power(j: Joint, p: Power)
+    when p == 0 || !warm(j)
+    off 0
+fn main() {
+    power(Joint.Pan, 3)
+}
+--- error D081 `power` can say no, and the answer is ignored
+=== and of one that is picked by a value
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+sensor fn warm(j: Joint) -> bool
+motor fn power(j: Joint, p: Power)
+    when p == 0 || !warm(j)
+    off 0
+fn main() {
+    for j in Joint.all {
+        power(j, 3)
+    }
+}
+--- error D081 `power` can say no, and the answer is ignored
+=== a mistake in a rule of a group is said once
+type Power = 0..=9
+enum Joint { Pan, Shoulder, Elbow }
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+motor fn power(j: Joint, p: Power)
+    when p == 0 || angle(j) < 2
+    off 0
+fn main() {}
+--- error D011 `<` needs the same unit on both sides
+=== the name of one of a group is taken
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+motor fn power(j: Joint, p: Power) when true off 0
+fn power_pan() -> int { 1 }
+fn main() {}
+--- error D005 `power_pan` is one of `power`
+=== the case of a group can't be named again in its rule
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+motor fn power(j: Joint, p: Power)
+    when p == 0 || [1rad].all(fn(j) { j < 2rad })
+    off 0
+fn main() {}
+--- error D095 `j` says which of `power` this is
+=== a motor with two values that are no cases
+motor fn power(a: int, p: int) off 0
+fn main() {}
+--- error D003 a motor takes one value and gives nothing back
+=== a rate for one of a group needs its case
+enum Joint { Pan, Shoulder }
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+test "t" {
+    let j = Joint.Pan
+    given angle(j) = 0rad changing by 1rad/s
+}
+--- error D003 a sensor that is asked with values can't be given a rate
+=== what a group still has to say names the group
+enum Joint { Pan, Shoulder }
+sensor fn angle(j: Joint) -> rad?
+fn main() {}
+--- error D058 how long is a reading from `angle` good for?
+=== a group of motors needs its rule too
+type Power = 0..=9
+enum Joint { Pan, Shoulder }
+motor fn power(j: Joint, p: Power) off 0
+fn main() {}
+--- error D056 when may `power` run?

@@ -899,7 +899,7 @@ fn main() {
     let xs = [1, 2, 3]
     print(xs.map(fn(x) { x }, 2))
 }
---- error D018 `map` takes 1 values, found 2
+--- error D018 `map` takes 1 value, found 2
 === arrays have no map
 fn main() {
     let xs: [int; 3] = [1, 2, 3]
