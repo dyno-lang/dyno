@@ -1,0 +1,29 @@
+// Four joints with one rule: a joint moves while it is not too far round.
+
+type Speed = -0.3rad/s..=0.3rad/s
+
+enum Joint { Pan, Shoulder, Elbow, Tilt }
+
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || abs(angle(j)) < 1.5rad
+    off 0rad/s
+
+export fn turn(which: int, v: rad/s) -> bool {
+    let j = match which {
+        0 => Joint.Pan
+        1 => Joint.Shoulder
+        2 => Joint.Elbow
+        _ => Joint.Tilt
+    }
+    speed(j, Speed.clamp(v))
+}
+
+fn main() {
+    print(speed(Joint.Pan, 0.1rad/s))
+    for j in [Joint.Shoulder, Joint.Elbow, Joint.Tilt] {
+        print("{speed(j, -0.2rad/s)} {angle(j)}")
+    }
+    print(sent(speed, Joint.Shoulder))
+}
