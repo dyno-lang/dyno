@@ -1199,12 +1199,21 @@ test "the speed comes from the pump" {
 The tests of the compiler send and receive over UDP and TCP on the computer
 itself, at `127.0.0.1`, in a built program and inside `dyno`, and both give the
 same. Inside `dyno` a wait looks every millisecond, so what came in is noticed
-up to a millisecond later than in a built program. Not tried: another computer
-on the other side, a network that loses packets, a name that takes longer to
-look up than the wait, a packet to a broadcast address, and more than a few
-connections at a time. A library
-can use the network inside its functions. The program that links one on
-Windows adds `-lws2_32`.
+up to a millisecond later than in a built program.
+
+Between two computers it was tried on one day: `echo.dy` of the examples on a
+Raspberry Pi 5 and `ask.dy` on a laptop, over Wi-Fi, twice. Each time 900
+packets of 16, 1200 and 8000 bytes and 300 lines over a connection came back,
+none lost and none changed, in 5 to 11 ms in the middle and 100 ms at worst,
+and a megabyte went there and back in about a second with every byte right. A
+port that nothing listens on was refused. An address that no computer has and
+a name that nobody has gave `no answer in time` when their wait of a second
+was over, and the Pi was found by its `.local` name. Not tried: a network that
+loses packets, a name that takes longer to look up than the wait, a packet to
+a broadcast address, and more than a few connections at a time.
+
+A library can use the network inside its functions. The program that links one
+on Windows adds `-lws2_32`.
 
 A serial port, on Linux and macOS:
 
