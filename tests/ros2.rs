@@ -260,6 +260,27 @@ fn settings() {
     }
 }
 
+/// Each one of a group is a topic of its own.
+#[test]
+fn group() {
+    let mut n = Node::start(&build("joints", &["tests/ros2/joints.dy"]));
+    let near = ["angle_pan 0", "angle_shoulder 0.2", "angle_elbow 0.4"];
+    assert!(n.wait(LONG, &near, 0, "speed_elbow 0.2").is_some(), "{:?}", n.since(0));
+    let moved = n.since(0);
+    assert!(moved.contains(&"speed_pan 0.2".to_string()) && moved.contains(&"speed_shoulder 0.2".to_string()), "{moved:?}");
+
+    // the shoulder is too far round: it stops, and the other two go on
+    let mark = n.mark();
+    let far = ["angle_pan 0", "angle_shoulder 1.7", "angle_elbow 0.4"];
+    assert!(n.wait(LONG, &far, mark, "speed_shoulder 0").is_some(), "{:?}", n.since(mark));
+    let mark = n.mark();
+    n.pass(HALF, &far);
+    let after = n.since(mark);
+    assert!(after.contains(&"speed_pan 0.2".to_string()) && !after.iter().any(|l| l.starts_with("speed_shoulder 0.2")), "{after:?}");
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+}
+
 /// A program with a `main` runs as it is, and asks its topics.
 #[test]
 fn main_runs() {

@@ -1,0 +1,20 @@
+// Three joints as a group: a topic for the angle and one for the speed of each.
+
+type Speed = -0.3rad/s..=0.3rad/s
+
+enum Joint { Pan, Shoulder, Elbow }
+
+sensor fn angle(j: Joint) -> rad? fresh 300ms
+
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || abs(angle(j)) < 1.5rad
+    off 0rad/s
+
+fn main() {
+    while true {
+        for j in Joint.all {
+            let _ = speed(j, 0.2rad/s)
+        }
+        sleep(20ms)
+    }
+}
