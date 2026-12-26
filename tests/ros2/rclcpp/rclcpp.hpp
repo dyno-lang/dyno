@@ -1,7 +1,8 @@
 // A stand-in for rclcpp, to try a node where there is no ROS. A topic is a
 // line of text: `range_ahead 2.0` on stdin is a message that comes in, and what
 // the node publishes is printed in the same way. `listeners 2` on stdin says
-// how many listen to each topic of the node.
+// how many listen to each topic of the node. A parameter is given as ROS takes
+// it: `--ros-args -p name:=value`.
 #pragma once
 #include <poll.h>
 #include <unistd.h>
@@ -27,11 +28,16 @@ inline std::atomic<size_t> listeners{1};
 inline std::vector<std::function<void()>> before_shutdown, timers;
 inline std::map<std::string, std::function<void(std::istream &)>> topics;
 inline std::mutex out;
+inline std::map<std::string, std::string> given; // the parameters from the command line
 } // namespace stand_in
 
 inline bool ok() { return stand_in::running; }
 
-inline void init(int, char **) {
+inline void init(int argc, char **argv) {
+    for (int i = 1; i + 1 < argc; i++) {
+        std::string a = argv[i + 1];
+        if (std::string(argv[i]) == "-p" && a.find(":=") != std::string::npos) stand_in::given[a.substr(0, a.find(":="))] = a.substr(a.find(":=") + 2);
+    }
     stand_in::running = true;
     struct sigaction a = {};
     a.sa_handler = [](int) { stand_in::told = true; };
@@ -101,6 +107,18 @@ struct Node {
         return &base;
     }
     Logger get_logger() { return {}; }
+    template <class T>
+    T declare_parameter(const std::string &name, const T &start) {
+        if (!stand_in::given.count(name)) return start;
+        T v{};
+        std::istringstream in(stand_in::given[name]);
+        if constexpr (std::is_same_v<T, std::string>) {
+            v = in.str();
+        } else {
+            in >> std::boolalpha >> v;
+        }
+        return v;
+    }
 };
 
 inline void spin(std::shared_ptr<Node>) {
@@ -142,3 +160,4 @@ inline void spin(std::shared_ptr<Node>) {
 } // namespace rclcpp
 
 #define RCLCPP_WARN(logger, ...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
+#define RCLCPP_FATAL(logger, ...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))

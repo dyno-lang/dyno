@@ -1,0 +1,23 @@
+// A node with settings. They are its parameters.
+
+type Pace = 0m/s..=0.5m/s
+
+setting pace: Pace = 0.2m/s
+setting label = "base"
+setting rounds: u8 = 3
+setting dry = false
+
+sensor fn range_ahead() -> m? fresh 300ms
+
+motor fn drive(v: Pace)
+    when v == 0m/s || range_ahead() > 0.5m
+    off 0m/s
+
+fn main() {
+    print("{label}: {rounds} rounds at {pace}, dry {dry}")
+    while true {
+        let v: Pace = if dry { 0m/s } else { pace }
+        let _ = drive(v)
+        sleep(20ms)
+    }
+}

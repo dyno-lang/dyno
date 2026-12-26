@@ -52,7 +52,13 @@ const LONG: Duration = Duration::from_secs(10);
 
 impl Node {
     fn start(exe: &Path) -> Node {
-        let mut child = Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        Node::start_with(exe, &[])
+    }
+
+    /// With parameters, as `ros2 run` passes them on: `-p name:=value`.
+    fn start_with(exe: &Path, params: &[&str]) -> Node {
+        let params = params.iter().flat_map(|p| ["-p", p]);
+        let mut child = Command::new(exe).arg("--ros-args").args(params).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (got, said) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(String::new())));
         let (out, got2) = (child.stdout.take().unwrap(), got.clone());
         std::thread::spawn(move || {
@@ -227,6 +233,31 @@ fn pincer1_arm() {
     assert!(n.wait(LONG, &held, mark, "tilt_speed 0").is_some(), "the other joints went on: {:?}", n.since(mark));
     assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
     assert!(n.since(mark).iter().any(|l| l.starts_with("Refused:")), "{:?}", n.since(mark));
+}
+
+/// The settings of a program are the parameters of its node.
+#[test]
+fn settings() {
+    let exe = build("pace", &["tests/ros2/pace.dy"]);
+    let mut n = Node::start(&exe);
+    assert!(n.wait(LONG, FAR, 0, "drive 0.2").is_some(), "{:?}", n.since(0));
+    assert!(n.since(0).contains(&"base: 3 rounds at 0.2 m/s, dry false".to_string()), "{:?}", n.since(0));
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+
+    let mut n = Node::start_with(&exe, &["pace:=0.35", "label:=left wheel", "rounds:=255", "dry:=false"]);
+    assert!(n.wait(LONG, FAR, 0, "drive 0.35").is_some(), "{:?}", n.since(0));
+    assert!(n.since(0).contains(&"left wheel: 255 rounds at 0.35 m/s, dry false".to_string()), "{:?}", n.since(0));
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+
+    // a value outside its limits: the node says so and doesn't start
+    for (param, says) in [("pace:=0.7", "is outside `Pace`, which goes from 0 m/s to 0.5 m/s"), ("rounds:=256", "`rounds` is a whole number from 0 to 255")] {
+        let mut n = Node::start_with(&exe, &[param]);
+        assert_eq!(n.ends(), 2);
+        assert!(n.said.lock().unwrap().contains(says), "{:?}", n.said.lock().unwrap());
+        assert!(!n.since(0).iter().any(|l| l.starts_with("drive")), "{:?}", n.since(0));
+    }
 }
 
 /// A program with a `main` runs as it is, and asks its topics.

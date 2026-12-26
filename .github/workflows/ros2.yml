@@ -34,6 +34,7 @@ jobs:
           target/release/dyno ros2 examples/ros2/base.dy -o ws/src/base
           target/release/dyno ros2 tests/ros2/wall.dy -o ws/src/wall
           target/release/dyno ros2 tests/ros2/blink.dy -o ws/src/blink
+          target/release/dyno ros2 tests/ros2/pace.dy -o ws/src/pace
           target/release/dyno ros2 tests/ros2/trouble.dy tests/ros2/trouble.c -o ws/src/trouble
       - name: build them
         working-directory: ws

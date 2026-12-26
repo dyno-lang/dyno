@@ -37,8 +37,9 @@ class Outside:
     def listen(self, kind, topic):
         self.node.create_subscription(kind, topic, lambda m: self.got.append(m.data), 10)
 
-    def start(self):
-        self.child = subprocess.Popen([f"{INSTALL}/{self.name}/lib/{self.name}/{self.name}_node"], stderr=subprocess.PIPE, text=True)
+    def start(self, params=()):
+        given = ["--ros-args"] + [word for p in params for word in ("-p", p)] if params else []
+        self.child = subprocess.Popen([f"{INSTALL}/{self.name}/lib/{self.name}/{self.name}_node"] + given, stderr=subprocess.PIPE, text=True)
 
     def wait(self, seconds, until=None):
         end = time.monotonic() + seconds
@@ -200,11 +201,38 @@ def trouble():
     print("trouble, follow_from_base: the way from the camera to the base came over its topic")
 
 
+def pace():
+    # the settings of the program are the parameters of the node
+    for params, drives in [([], 0.2), (["pace:=0.35", "label:=left wheel", "rounds:=7"], 0.35)]:
+        out = Outside("pace")
+        out.listen(Float64, "drive")
+        far = (out.pub(Float64, "range_ahead"), Float64(data=2.0))
+        out.start(params)
+        out.feed = [far]
+        if not out.wait(30, lambda: drives in out.got):
+            out.fail(f"with {params} it didn't drive at {drives}")
+        out.child.send_signal(signal.SIGINT)
+        out.ends(0)
+        out.close()
+        print(f"pace, {params}: it drove at {drives}")
+    # outside its limits, and of another kind: the node says so and doesn't start
+    for param, says in [("pace:=0.7", "is outside `Pace`"), ("rounds:=256", "from 0 to 255"), ("pace:=fast", "`pace`")]:
+        out = Outside("pace")
+        out.listen(Float64, "drive")
+        out.start([param])
+        out.ends(2, says)
+        if out.got:
+            out.fail(f"with {param} its motor got {out.got}")
+        out.close()
+        print(f"pace, {param}: the node didn't start")
+
+
 def main():
     rclpy.init()
     wall()
     blink()
     trouble()
+    pace()
     print("ok")
 
 
