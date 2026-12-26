@@ -288,8 +288,8 @@ a lift is asked for more than its mast has, and its own rule stops it at 1 m.
 That runs against MuJoCo on Linux and Windows after every push. No other
 simulator was tried.
 
-[examples/pincer1](examples/pincer1) turns a joint of a real robot's arm, as a
-program and as a ROS 2 node, and says what was measured there.
+[examples/pincer1](examples/pincer1) moves the four joints of a real robot's
+arm, as a program and as a ROS 2 node, and says what was measured there.
 
 [drivers](drivers) has the C side for three kinds of bus servos, Feetech STS,
 Dynamixel with Protocol 2.0 and Hiwonder, so that a joint is two lines of C,
@@ -450,8 +450,8 @@ Serial ports are for Linux and macOS, and were tried with pseudo-terminals
 only: no byte of it was ever on a wire. The servo drivers have not run on a
 real servo either. The network is IPv4 only.
 
-It has moved one real robot so far: one joint of an arm, slowly, on one day.
-[examples/pincer1](examples/pincer1) has what was measured. More joints, faster
+It has moved one real robot so far: the four joints of its arm, slowly, on two
+days. [examples/pincer1](examples/pincer1) has what was measured. Legs, faster
 moves and other robots are not tried.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
