@@ -34,7 +34,7 @@ static _Atomic double target, sent_to;       // counts: where it is going, and w
 static _Atomic bool lost;
 static bool started, quiet, look_only;
 static FILE *trace;                          // PINCER_TRACE=file: a line for every beat and every answer
-static _Atomic double asked_at;
+static _Atomic double asked_at, asked_sent;   // when the board was asked last, and where the servo had been sent then
 
 static double now(void) {
     struct timespec t;
@@ -68,7 +68,14 @@ static void *listen_to_it(void *arg) {
             real_at = at;
             read_at = now();
             reading++;
-            if (trace) fprintf(trace, "read %.3f at=%.0f took=%.0fms\n", read_at, at, (read_at - asked_at) * 1e3);
+            // How far behind it is: against where it had been sent when the
+            // question went out. Against where it is sent now, an answer that
+            // took long makes a servo that moves look held.
+            if (!strstr(text, "\"dyno0\"")) {
+                behind_by = fabs(asked_sent - at);
+                lag++;
+            }
+            if (trace) fprintf(trace, "read %.3f at=%.0f behind=%.0f took=%.0fms\n", read_at, at, (double)behind_by, (read_at - asked_at) * 1e3);
         }
     }
 }
@@ -119,8 +126,6 @@ static void *beat(void *arg) {
             stay_if_held();
         }
         last = t;
-        behind_by = fabs(sent_to - real_at);
-        lag++;
         pthread_mutex_unlock(&stepping);
         if (trace) fprintf(trace, "beat %.3f speed=%.3f sent=%.0f at=%.0f age=%.0fms\n", t, v, (double)sent_to, (double)real_at, (t - read_at) * 1e3);
         // where is it really? One question at a time, and again after a second without an answer
@@ -128,6 +133,7 @@ static void *beat(void *arg) {
             answered = reading;
             asked = t;
             asked_at = now();
+            asked_sent = sent_to;
             snprintf(text, sizeof text, "{\"op\":\"call_service\",\"service\":\"/ros_robot_controller/bus_servo/get_state\",\"args\":{\"cmd\":[{\"id\":%d,\"get_position\":1}]},\"id\":\"dyno%d\"}", SERVO, ++calls);
             if (!say(text)) lost = true;
         }
