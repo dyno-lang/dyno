@@ -1,0 +1,15 @@
+// A program that only says what it was started with.
+
+type Speed = -0.3rad/s..=0.3rad/s
+
+setting speed: Speed = 0.2rad/s
+setting other = "192.168.1.20"
+setting rounds = 3
+setting gain = 1.5
+setting dry = false
+setting reach = 40cm
+setting small: u8 = 7
+
+fn main() {
+    print("speed {speed}, other {other}, rounds {rounds}, gain {gain}, dry {dry}, reach {reach}, small {small}")
+}

@@ -1,0 +1,27 @@
+// One joint that turns at the speed it was started with.
+
+type Speed = -0.3rad/s..=0.3rad/s
+
+setting speed: Speed = 0.2rad/s
+setting name = "arm"
+setting rounds: u8 = 3
+
+sensor fn angle() -> rad? fresh 500ms
+
+motor fn turn(v: Speed)
+    when v == 0rad/s || angle() < 1rad
+    off 0rad/s
+
+export fn step() -> bool {
+    turn(speed)
+}
+
+export fn rounds_left() -> int {
+    int(rounds)
+}
+
+fn main() {
+    for i in 0..rounds {
+        print("{name} {i}: {turn(speed)}")
+    }
+}
