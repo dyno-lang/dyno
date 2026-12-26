@@ -44,6 +44,8 @@ struct Node {
     /// every line the node published, and when
     got: Arc<Mutex<Vec<(Instant, String)>>>,
     said: Arc<Mutex<String>>,
+    /// when the node was last told something
+    told: Instant,
 }
 
 const LONG: Duration = Duration::from_secs(10);
@@ -66,10 +68,11 @@ impl Node {
             }
         });
         let to = child.stdin.take().unwrap();
-        Node { child, to, got, said }
+        Node { child, to, got, said, told: Instant::now() }
     }
 
     fn say(&mut self, line: &str) {
+        self.told = Instant::now();
         // a node that has ended takes nothing
         let _ = writeln!(self.to, "{line}");
     }
@@ -180,11 +183,13 @@ fn exports() {
     let mark = n.mark();
     n.say("go 0.3");
     assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
-    let last = Instant::now();
+    // From the last reading that was sent, and not from now: a machine that
+    // stands still for a moment makes that reading old before this line.
+    let last = n.told;
     let stopped = n.wait(LONG, &[], mark, "drive 0").expect("the motor kept running without readings");
-    // `fresh 300ms` in base.dy, and a reading was at most 50 ms old
+    // `fresh 300ms` in base.dy
     let took = stopped - last;
-    assert!(took >= Duration::from_millis(240), "stopped {took:?} after the last reading, and one is good for 300 ms");
+    assert!(took >= Duration::from_millis(280), "stopped {took:?} after the last reading, and one is good for 300 ms");
 
     // Ctrl+C while the base drives
     n.pass(HALF, FAR);
