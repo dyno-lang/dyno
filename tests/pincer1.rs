@@ -115,3 +115,26 @@ fn pincer1() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn arm() {
+    let Some(python) = python() else { return };
+    tests_pass("arm.dy");
+    let dir = std::env::temp_dir().join(format!("dyno-pincer1-arm-{}", std::process::id()));
+    let exe = built("arm.dy", "arm_hw.c", &dir);
+
+    // the four servos: where each rests, and the counts the driver never sends it past
+    let servos = [(19, 500, 370, 630), (20, 500, 440, 560), (21, 125, 110, 215), (22, 600, 520, 680)];
+    twice(python, &exe, &[], |r| r.ended_like(&["There"; 4]) && servos.iter().all(|&(id, rest, _, _)| r.servo(id).is_some_and(|c| (c - rest).abs() <= 15)));
+    // something is in the way of the pan joint, and then of the tilt joint:
+    // one joint that is held ends the move of all four
+    twice(python, &exe, &["--wall", "530"], |r| r.ended_like(&["Refused"]) && r.servo(19).is_some_and(|c| (500..=530).contains(&c)));
+    twice(python, &exe, &["--servo", "22", "--wall", "575"], |r| r.ended_like(&["Refused"]) && r.servo(22).is_some_and(|c| (575..=600).contains(&c)));
+    // The board stops answering while the arm moves. However far the program
+    // got by then, that move is its last, and no servo is past its limits.
+    twice(python, &exe, &["--quiet-after", "2.5"], |r| {
+        let Some((last, before)) = r.ends.split_last() else { return false };
+        (last == "Refused" || last == "Blind") && before.iter().all(|e| e == "There") && servos.iter().all(|&(id, _, low, high)| r.servo(id).is_some_and(|c| low <= c && c <= high))
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
