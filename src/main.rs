@@ -277,6 +277,10 @@ fn start() {
                 print!("{HELP}");
                 return;
             }
+            "-V" | "--version" => {
+                println!("{}", HELP.lines().next().unwrap_or_default());
+                return;
+            }
             _ if a.starts_with('-') => fail(&format!("unknown option {a}\n\n{HELP}")),
             _ => rest.push(a),
         }

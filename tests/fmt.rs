@@ -467,6 +467,16 @@ fn check() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `dyno --version` is the first line of what `dyno` says by itself.
+#[test]
+fn version() {
+    let said = |args: &[&str]| String::from_utf8(dyno().args(args).output().unwrap().stdout).unwrap();
+    let v = said(&["--version"]);
+    assert_eq!(v, format!("dyno {}\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(said(&["-V"]), v);
+    assert!(said(&["--help"]).starts_with(&v));
+}
+
 /// A file that the lexer can't read is not a program yet. It stays as it is,
 /// and the files next to it are still laid out.
 #[test]
