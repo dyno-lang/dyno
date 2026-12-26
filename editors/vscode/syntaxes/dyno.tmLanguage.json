@@ -21,6 +21,7 @@
           "name": "storage.type.dyno",
           "match": "\\b(let|var|const|struct|enum|type|machine|use|unit|frame|on|never)\\b"
         },
+        { "name": "storage.type.dyno", "match": "^setting(?=\\s+[a-z_][A-Za-z0-9_]*\\s*[:=])" },
         {
           "name": "storage.modifier.dyno",
           "match": "\\b(motor|sensor|extern|export|columns|parallel|arena|mut|own|when|off|fresh)\\b"
