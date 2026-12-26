@@ -75,6 +75,47 @@ through `clamp` or `check`. A `Volume` can be used wherever an `int` can. A
 constant that misses a limit by the last digit of a `float` only, as `10cm + 20cm`
 does with `30cm`, is that limit.
 
+## Settings
+
+```
+type Speed = -0.3rad/s..=0.3rad/s
+
+setting speed: Speed = 0.2rad/s
+setting other = "192.168.1.20"
+setting rounds = 3
+setting dry = false
+```
+
+A setting is a value that the program is started with. It stands outside the
+functions and is used like a constant. What is written there is its value when
+nothing else is said, so it has to be a plain value: a number, a measurement, a
+`bool` or a text.
+
+```sh
+./arm speed=0.1rad/s rounds=5
+dyno run arm.dy hw.c -- speed=10deg/s dry=true
+```
+
+A value is written the way it is in a program, with its unit, and any unit for
+the same thing will do. A text is everything after the `=`. A value that
+doesn't fit is refused before anything runs, and the program says why and ends
+with 2: a unit that is missing or measures something else, a value outside its
+`type`, a word where a number belongs. A name that the program doesn't have
+gets the list of the ones it has:
+
+```
+$ ./arm sped=1
+`sped` is not a setting of this program. It has these, each with what it is when nothing is said:
+  speed=0.2rad/s
+  other=192.168.1.20
+  rounds=3
+  dry=false
+```
+
+A library, a ROS 2 node and a program for a simulator take their settings in
+their own way, which their parts of this page say. In a test `given speed =
+0.1rad/s` gives one, and a recording keeps what its run was started with.
+
 ## Frames, points and vectors
 
 A robot has several sets of axes: its base, each camera, the hand, the room. A
@@ -390,6 +431,9 @@ void squeeze(double force /* N */);
   its own calls, so say which one: `gripper_dyno_look()`, `gripper_dyno_stop()`.
   When one of them is stopped as stuck, the motors of the other go off too.
   On Windows they don't yet.
+- A `setting` is a function in the header, `const char *gripper_dyno_set_reach(double
+  reach /* m */)`. It gives back NULL, or says why the value can't be taken.
+  Call it before anything else of the library. A text has to stay where it is.
 - The tests stay in the same file and need no C: `dyno test gripper.dy`.
 
 For Python, or anything else that loads a library when it runs,
@@ -409,7 +453,8 @@ gripper.dyno_stop()
 ```
 
 A measurement is a plain number there too, in the units of the table above.
-Something slow, such as a model that takes longer than 50 ms to answer, runs on
+The settings go in by name, `gripper.dyno_set(reach=0.3)`, and a value that the
+program doesn't take raises `ValueError`. Something slow, such as a model that takes longer than 50 ms to answer, runs on
 a thread of its own, and the calls to the library stay on one thread.
 
 ## A ROS 2 node
@@ -461,6 +506,11 @@ units of the table in "The C side".
   own folder, as in `#include "parts/arm.h"`, comes along. `package.xml` is
   written once and is yours after that. Everything else is written again each
   time.
+- Every `setting` is a parameter of the node: `ros2 run base base_node
+  --ros-args -p pace:=0.35`. A measurement is a number in the units of that
+  table, so `pace` is in metres a second there. With a value that the program
+  doesn't take the node says why and ends with 2, before it listens to
+  anything. A parameter is read once, when the node starts.
 - Time is the clock of the computer, not ROS time: a simulation that runs
   slower or faster is not followed.
 
@@ -569,6 +619,10 @@ What stops the program doesn't end Python:
   way out. `kill`, or a crash inside C code, ends Python as it would without
   Dyno, and nothing is called.
 
+The settings of a program are given by name, before `main` or an exported
+function is called: `lift.dyno_set(pace=0.1)` for a `setting pace`. A value
+that the program doesn't take raises `ValueError`.
+
 A `parallel for` takes its turns one after the other here, as on a
 microcontroller. A recording is of a run on the computer's clock, so
 `dyno sim` takes no `--record`.
@@ -590,7 +644,8 @@ here first.
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
 system. Build `arm.c` with your firmware, next to the C functions of the motors
 and sensors. `arm_main()` runs `main`, and every `export fn` can be called as
-in a library. Give the C compiler `-fwrapv -fno-strict-aliasing` for `arm.c`,
+in a library. A `setting` has its function as in a library too:
+`arm_dyno_set_speed(0.1)`, before `arm_main()`. Give the C compiler `-fwrapv -fno-strict-aliasing` for `arm.c`,
 which the code counts on, and `-ffp-contract=off` to get the same floats on
 the chip as in the tests.
 
@@ -1404,6 +1459,8 @@ test "the pump stops when the lid opens" {
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
+- `given speed = 0.1rad/s` gives a `setting` another value for the rest of the
+  test. Every test starts with the values that the program has written.
 - A test touches no disk: `given file("limits.txt") = "max 40\n"` says what a
   file holds, and `written("log.txt")` is what the program wrote. It opens no
   socket and no serial port either: `given tcp("192.168.1.20:502") = fn(sent)
@@ -1527,6 +1584,9 @@ can't know what.
 
 - The C code doesn't run in a replay. A mistake inside a driver isn't found this
   way, what the driver answered is.
+- A recording keeps the settings that its run was started with, and a replay
+  and a test that plays it start with them. If the program no longer takes one
+  of them, it says so and plays nothing.
 - A replay opens no file and writes none. `read_file` gives what it gave then,
   an error too, and what the program writes is compared with what it wrote
   then, like the value of a motor. A file is on the recording whole, each time
@@ -1677,6 +1737,7 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 dyno check file.dy            look for mistakes, and build nothing
 dyno test file.dy             run the tests, without a robot
 dyno run file.dy hw.c         build and run, with the C file of the robot
+dyno run file.dy hw.c -- speed=0.1rad/s  the same, with a setting
 dyno build file.dy hw.c       build a program to keep
 dyno run file.dy hw.c --record  the same, and it writes its run to a file
 dyno replay file.dy run.rec   play that run again, without the robot
