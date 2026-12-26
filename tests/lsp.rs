@@ -134,6 +134,27 @@ struct Editor {
 }
 
 /// A text the way it is written in JSON.
+const JOINTS: &str = "\
+type Speed = -0.3rad/s..=0.3rad/s
+
+enum Joint { Pan, Shoulder }
+
+sensor fn angle(j: Joint) -> rad? fresh 300ms
+
+// Turns one joint.
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || abs(angle(j)) < 1.5rad
+    off 0rad/s
+
+fn main() {
+    let _ = speed(Joint.Pan, 0.1rad/s)
+    for each in Joint.all {
+        let _ = speed(each, 0.1rad/s)
+        print(angle(each))
+    }
+}
+";
+
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
@@ -453,6 +474,14 @@ fn hover() {
     assert_eq!(e.hover("limits.dy", LIMITS, "What the wheels", 6), "\"result\":null");
     assert!(e.hover("limits.dy", LIMITS, "min(TOP", 4).contains("const TOP = 1.5m/s\\n```\\n\\n`m/s`"));
     assert!(e.hover("limits.dy", LIMITS, "cruise)", 0).contains("setting cruise: Speed = 1m/s\\n```\\n\\n`Speed`"));
+    // one of a group, named by its case or picked by a value, is the group
+    e.open("joints.dy", JOINTS);
+    for word in ["speed(Joint.Pan", "speed(each", "angle(each"] {
+        let got = e.hover("joints.dy", JOINTS, word, 0);
+        let want = if word.starts_with("speed") { "motor fn speed(j: Joint, v: Speed)\\n    when v == 0rad/s || abs(angle(j)) < 1.5rad\\n    off 0rad/s\\n```\\n\\nTurns one joint." } else { "sensor fn angle(j: Joint) -> rad? fresh 300ms" };
+        assert!(got.contains(want), "`{word}` says {got}");
+    }
+    assert!(e.hover("joints.dy", JOINTS, "angle(j)", 0).contains("sensor fn angle(j: Joint) -> rad? fresh 300ms"));
     assert!(e.hover("limits.dy", LIMITS, "self.turn * self.size", 5).contains("turn: rad/s\\n"));
     // on a sign, what the two sides make together
     let got = e.hover("limits.dy", LIMITS, "gap / 2s", 4);
