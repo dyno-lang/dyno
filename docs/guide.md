@@ -465,7 +465,11 @@ units of the table in "The C side".
   slower or faster is not followed.
 
 `examples/ros2` is a package made this way, with a test that plays the topics
-around it. It is tried in ROS 2 Humble and Jazzy, on Linux.
+around it. It is tried in ROS 2 Humble and Jazzy, on Linux. On a real robot a
+node made this way has moved the four joints of an arm, with ROS 2 Humble:
+`arm.dy` in `examples/pincer1`. A topic is quiet when a node starts, so a
+program with a `main` waits for a reading of every sensor that a rule asks
+before it moves, as `readings_came` does there.
 
 If you write a node by hand around a `dyno lib` library instead, give the
 library a thread of its own and leave the thread that spins to ROS. On a real
@@ -473,7 +477,7 @@ robot a single call into ROS took 300 ms now and then, and on one thread that
 is a library that nobody called for longer than a tenth of a second. Let a
 motor function only keep its value, and publish it from the thread that spins:
 at Ctrl+C the library calls it from a signal handler. Let a sensor function
-give each message of its topic once. `examples/pincer1` is such a node on a
+give each message of its topic once. `examples/pincer1` has such a node on a
 real robot, with what was measured there.
 
 ## Against a simulator
