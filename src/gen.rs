@@ -98,6 +98,9 @@ pub struct Gen<'a> {
     wrong: Vec<String>,
     /// A test gave a reading a rate, so the tests have a world that moves on with their clock.
     world: bool,
+    /// A group is one function in C, which is told the case as a number. A
+    /// ROS 2 node and a simulator have each one of a group by its own name.
+    by_case: bool,
 }
 
 /// `v`, `v + k`, `k + v` or `v - k`: it goes up by one when `v` does.
@@ -265,6 +268,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let mut g = Gen {
         ck,
         src,
+        by_case: !matches!(use_, For::Ros2 | For::Sim),
         names: HashMap::new(),
         order: vec![],
         helpers: vec![],
@@ -506,7 +510,16 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     if tests {
         // the rules that no test has seen stop their motor
         let mut lines = String::new();
+        // a rule of a group is one rule: it was tried when it stopped one of them
+        let group = |n: &str| g.ck.families.iter().find(|x| x.members.iter().any(|m| m.0 == n));
         for n in &motors {
+            if group(n).is_some_and(|x| x.members[0].0 != *n) {
+                continue;
+            }
+            let tried: Vec<String> = match group(n) {
+                Some(x) => x.members.iter().map(|m| format!("r_{}", m.0)).collect(),
+                None => vec![format!("r_{n}")],
+            };
             for k in 0.. {
                 let Some(f) = g.ck.funcs.get(&format!("{n}'when{k}")) else { break };
                 let Some(Stmt::Expr(e)) = f.body.stmts.last() else { continue };
@@ -517,7 +530,8 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 let file = std::path::Path::new(&src.files[e.span.file as usize].0).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
                 let at = format!("{file}:{}", src.line_col(e.span).0);
-                writeln!(lines, "if (!r_{n}[{k}]) dy_rule_untried(&any, {}, {});", c_text(&at), c_text(&format!("when {text}"))).unwrap();
+                let tried: Vec<String> = tried.iter().map(|r| format!("{r}[{k}]")).collect();
+                writeln!(lines, "if (!({})) dy_rule_untried(&any, {}, {});", tried.join(" || "), c_text(&at), c_text(&format!("when {text}"))).unwrap();
             }
         }
         if !lines.is_empty() {
@@ -1745,11 +1759,24 @@ impl Gen<'_> {
         // every motor, sensor and other function that the program takes from C
         let mut theirs = String::new();
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Plain | Role::Motor(..) | Role::Sensor(_))) {
-            let name = f.name.split('\'').next().unwrap();
+            let mut name = f.name.split('\'').next().unwrap();
             if f.name != name && !f.name.ends_with("'run") {
                 continue;
             }
             let mut ps = vec![];
+            // a group is one function, which is told the number of the case
+            let group = self.ck.families.iter().find(|g| self.by_case && g.members.iter().any(|m| m.0 == name)).cloned();
+            if let Some(g) = &group {
+                if g.members[0].0 != name {
+                    continue;
+                }
+                name = &g.name;
+                for (by, cases) in g.by.iter().zip(&g.cases) {
+                    let word = if C_WORDS.contains(&by.0.as_str()) { "_" } else { "" };
+                    let all: Vec<String> = cases.iter().enumerate().map(|(k, c)| format!("{k} {c}")).collect();
+                    ps.push(format!("int {}{word} /* {} */", by.0, all.join(", ")));
+                }
+            }
             for (v, _) in &f.params {
                 let var = &f.vars[*v];
                 let word = if C_WORDS.contains(&var.name.as_str()) { "_" } else { "" };
@@ -1779,6 +1806,15 @@ impl Gen<'_> {
         h.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif\n");
         self.ck.insts = insts;
         h
+    }
+
+    /// The group that this motor or sensor is one of, and the numbers of its
+    /// cases, where C has one function for the whole group.
+    fn one_of(&self, name: &str) -> Option<(String, Vec<usize>)> {
+        if !self.by_case {
+            return None;
+        }
+        self.ck.families.iter().find_map(|g| g.members.iter().find(|m| m.0 == name).map(|m| (g.name.clone(), m.1.clone())))
     }
 
     /// The C declaration of an `extern fn`, and a body that calls it. `T?` comes
@@ -1840,7 +1876,21 @@ impl Gen<'_> {
             (true, Role::Motor(..)) => format!("static struct {{ {tys} *p; int64_t n, room; }} l_{name};\nstatic void x_{name}({tys} v) {{\nif (l_{name}.n == l_{name}.room) {{\nl_{name}.room = l_{name}.room ? l_{name}.room * 2 : 16;\nl_{name}.p = realloc(l_{name}.p, l_{name}.room * sizeof v);\nif (!l_{name}.p) abort();\n}}\nl_{name}.p[l_{name}.n++] = v;\n}}"),
             (true, Role::Stop) => format!("static void x_{name}({tys} v);"),
             (true, Role::Sensor(_)) if f.ret != Ty::Unit => self.reading(name, f, &plain),
-            _ => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});")),
+            _ => match self.one_of(name) {
+                // the one function of the group, with the number of each case first
+                Some(_) if f.role == Role::Stop => format!("static void x_{name}({tys});"),
+                Some((group, which)) => {
+                    let ints: Vec<String> = which.iter().map(|_| "int".to_string()).chain(each.iter().cloned()).collect();
+                    let named: Vec<String> = each.iter().enumerate().map(|(k, t)| format!("{t} a{k}")).collect();
+                    let pass: Vec<String> = which.iter().map(|k| k.to_string()).chain((0..each.len()).map(|k| format!("a{k}"))).collect();
+                    let named = if named.is_empty() { "void".to_string() } else { named.join(", ") };
+                    format!("extern {ret} y_{group}({}) DY_SYMBOL({group});
+static {ret} x_{name}({named}) {{
+{}y_{group}({});
+}}", ints.join(", "), if ret == "void" { "" } else { "return " }, pass.join(", "))
+                }
+                None => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});")),
+            },
         };
         if self.tape != Tape::No && !self.tests {
             proto = self.taped(name, f, &ret, &each, proto);

@@ -1,6 +1,7 @@
 mod ast;
 mod check;
 mod diag;
+mod family;
 mod fmt;
 mod gen;
 mod hir;
@@ -345,6 +346,9 @@ fn start() {
     let mut program = Program::default();
     if let Err(e) = load(path, &mut src, &mut parser::Units::default(), &mut program, &mut HashSet::new()) {
         fail(&e);
+    }
+    if let Err(d) = family::expand(&mut program) {
+        fail(&if flags.contains("--json") { src.json(&d) } else { src.render(&d) });
     }
     let mut ck = check::Checker::new();
     let testing = cmd == "test" || (cmd == "emit" && flags.contains("--tests"));

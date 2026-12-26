@@ -153,6 +153,8 @@ pub struct Checker {
     pub recordings: Vec<(String, Span)>,
     /// What is in them, once they are read.
     pub tapes: Vec<crate::tape::Recording>,
+    /// The groups: a motor or a sensor for every case of an enum.
+    pub families: Vec<Family>,
     /// for an editor: what was found where
     pub seen: Option<Box<Seen>>,
     /// Where the `together` blocks are: after checking they are plain loops.
@@ -337,6 +339,7 @@ impl Checker {
             files: vec![],
             recordings: vec![],
             tapes: vec![],
+            families: vec![],
             seen: None,
             together: HashSet::new(),
             products: HashMap::new(),
@@ -352,6 +355,7 @@ impl Checker {
 
     pub fn program(&mut self, p: &Program) {
         self.units = p.units.clone();
+        self.families = p.families.clone();
         for (of, n, at) in &p.tight {
             self.tight.entry((of.file, of.lo)).or_default().push((n.clone(), *at));
         }
@@ -861,6 +865,11 @@ impl Checker {
         Ok(i)
     }
 
+    /// One of a group is called by the name of the group, as it is written.
+    fn shown(&self, name: &str) -> String {
+        self.families.iter().find(|g| g.members.iter().any(|m| m.0 == name)).map_or(name, |g| &g.name).to_string()
+    }
+
     /// A motor gets its `off` value when its rule doesn't hold, so the rule can't
     /// have anything against that value.
     fn check_motors(&mut self, p: &Program) {
@@ -869,7 +878,7 @@ impl Checker {
             let last = |part: &str| self.insts.iter().find(|i| i.name == format!("{name}'{part}")).and_then(|i| i.body.tail.as_deref().or(i.body.stmts.last().and_then(|s| if let HS::Expr(e) = s { Some(e) } else { None })));
             let Some(E::Call(_, off)) = last("off").map(|e| &e.kind) else { continue };
             if fold(&off[0].1).is_none() {
-                self.errors.push(*diag_hint("D060", off[0].1.span, format!("the `off` value of `{name}` has to be fixed"), "it is needed after a crash, when nothing can be worked out any more. Write the value itself"));
+                self.errors.push(*diag_hint("D060", off[0].1.span, format!("the `off` value of `{}` has to be fixed", self.shown(name)), "it is needed after a crash, when nothing can be worked out any more. Write the value itself"));
                 continue;
             }
             // every rule that looks at the value stands for itself
@@ -891,7 +900,7 @@ impl Checker {
             });
             if refuses {
                 let v = &f.params[0].name;
-                self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{name}` can refuse its own `off` value"), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of every `when` that looks at `{v}`. If it's wrong after a normal end, write `off ... on crash`")));
+                self.errors.push(*diag_hint("D059", f.span, format!("the rule of `{}` can refuse its own `off` value", self.shown(name)), format!("`off` is what the motor gets when the rule doesn't hold and when the program crashes. Pick a value that is safe at any time, and allow it with `{v} == ... ||` at the start of every `when` that looks at `{v}`. If it's wrong after a normal end, write `off ... on crash`")));
             }
         }
     }
@@ -911,6 +920,12 @@ impl Checker {
                 _ => None,
             };
             motors.insert(name, off);
+        }
+        // one of a group that is picked by a value says no like any of them
+        for g in p.families.iter().filter(|g| g.motor) {
+            if let Some(off) = motors.get(g.members[0].0.as_str()).cloned() {
+                motors.insert(g.name.as_str(), off);
+            }
         }
         // what a statement gives is dropped, and so is the last line of each
         // block that stands for it
@@ -950,6 +965,8 @@ impl Checker {
             });
         }
         for (name, span) in found {
+            // one of a group is written with the name of the group
+            let name = self.shown(&name);
             self.errors.push(*diag_hint("D081", span, format!("`{name}` can say no, and the answer is ignored"), format!("use the answer, as in `if !{name}(...) {{ ... }}`, or write `let _ = {name}(...)` where a no doesn't matter")));
         }
     }
@@ -995,20 +1012,20 @@ impl Checker {
                 self.errors.push(*diag_hint("D055", p.span, format!("how far may `{}` go?", p.name), format!("give it a range type: `type Limit = 0{unit}..=10{unit}`, and then `{}: Limit`", p.name)));
             }
             if !when {
-                self.errors.push(*diag_hint("D056", f.span, format!("when may `{name}` run?"), "add `when` and what has to be true, for example `when lid_closed()`. Write `when true` if there is no such rule"));
+                self.errors.push(*diag_hint("D056", f.span, format!("when may `{}` run?", self.shown(name)), "add `when` and what has to be true, for example `when lid_closed()`. Write `when true` if there is no such rule"));
             }
             if !off {
                 let zero = if t == Ty::Bool { "false".into() } else { format!("0{unit}") };
-                self.errors.push(*diag_hint("D057", f.span, format!("what should `{name}` do when the program ends or crashes?"), format!("add `off` and the safe value, for example `off {zero}`")));
+                self.errors.push(*diag_hint("D057", f.span, format!("what should `{}` do when the program ends or crashes?", self.shown(name)), format!("add `off` and the safe value, for example `off {zero}`")));
             }
         }
         if let Role::Sensor(fresh) = f.role {
             let maybe = self.insts[i].ret.as_option().is_some();
             if maybe && !fresh {
-                return err_hint("D058", f.span, format!("how long is a reading from `{name}` good for?"), "add `fresh` and a time, for example `fresh 200ms`. It gives the last reading until then, and `none` after that");
+                return err_hint("D058", f.span, format!("how long is a reading from `{}` good for?", self.shown(name)), "add `fresh` and a time, for example `fresh 200ms`. It gives the last reading until then, and `none` after that");
             }
             if !maybe && fresh {
-                return err_hint("D058", f.span, format!("`{name}` always gives a reading, so it needs no `fresh`"), "a sensor that can miss a reading gives `T?`, for example `-> mm? fresh 200ms`");
+                return err_hint("D058", f.span, format!("`{}` always gives a reading, so it needs no `fresh`", self.shown(name)), "a sensor that can miss a reading gives `T?`, for example `-> mm? fresh 200ms`");
             }
         }
         let hint = "numbers, measurements, `bool`, points, vectors and the way from one frame to another can, and `T?` can come back";
@@ -2017,6 +2034,17 @@ impl Checker {
                     if let Some(f) = self.funcs.get(&format!("{t}.{n}")).cloned() {
                         self.not_a_value(&f, &f.name, span)?;
                     }
+                    // `Joint.all`: every case of an enum whose cases hold no values, in their order
+                    if let (true, Some(en)) = (n == "all", self.enums.get(&t).cloned()) {
+                        if en.generics.is_empty() && !en.variants.is_empty() && en.variants.iter().all(|v| v.1.is_empty() && v.0 != "all") {
+                            let case = |v: &(String, Vec<TyEx>, Span)| Expr { kind: EK::Field(b.clone(), v.0.clone()), span };
+                            let list = Expr { kind: EK::List(en.variants.iter().map(case).collect()), span };
+                            return self.check(&list, h);
+                        }
+                    }
+                    if n == "all" && self.enums.get(&t).is_some_and(|en| en.variants.iter().all(|v| v.0 != "all")) {
+                        return err_hint("D017", span, format!("`{t}` has no `all`"), "`all` is every case of an enum whose cases hold no values");
+                    }
                     return self.variant(&t, n, None, h, span);
                 }
                 let b = self.check(b, H::None)?;
@@ -2532,7 +2560,7 @@ impl Checker {
         let tys = &e.variants[i].1;
         let args = args.unwrap_or(&[]);
         if args.len() != tys.len() {
-            return err("D018", span, format!("`{n}` takes {} values, found {}", tys.len(), args.len()));
+            return err("D018", span, format!("`{n}` takes {}, found {}", values(tys.len()), args.len()));
         }
         let mut map = Subst::new();
         if let H::Ty(want) = h {
@@ -2920,7 +2948,7 @@ impl Checker {
             return err_hint(
                 "D018",
                 span,
-                format!("`{shown}` takes {} values, found {}", f.params.len() - skip, args.len()),
+                format!("`{shown}` takes {}, found {}", values(f.params.len() - skip), args.len()),
                 if sig.is_empty() { "it takes none".to_string() } else { format!("it takes: {}", sig.join(", ")) },
             );
         }
@@ -3241,7 +3269,7 @@ impl Checker {
             }
         };
         if want.len() != args.len() {
-            return err("D018", span, format!("`{n}` takes {} values, found {}", want.len(), args.len()));
+            return err("D018", span, format!("`{n}` takes {}, found {}", values(want.len()), args.len()));
         }
         if n != "slice" {
             self.check_mutable(&recv)?;
@@ -3276,7 +3304,7 @@ impl Checker {
             }
             return Ok(te(E::Prim("sum", vec![recv]), base, span));
         }
-        let [(false, b)] = args else { return err("D018", span, format!("`dot` takes 1 values, found {}", args.len())) };
+        let [(false, b)] = args else { return err("D018", span, format!("`dot` takes 1 value, found {}", args.len())) };
         let b = self.check(b, H::None)?;
         let other = match &b.ty {
             Ty::List(t) | Ty::Array(t, _) => self.base(t),
@@ -3708,4 +3736,9 @@ fn close(a: &str, b: &str) -> bool {
         }
     }
     row[b.len()] <= 1 + (b.len() > 5) as usize
+}
+
+/// `1 value`, `2 values`.
+fn values(n: usize) -> String {
+    format!("{n} value{}", if n == 1 { "" } else { "s" })
 }

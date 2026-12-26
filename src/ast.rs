@@ -120,9 +120,35 @@ pub struct Action {
     pub span: Span,
 }
 
+/// A motor or a sensor with more parameters than the parser can decide about:
+/// which of them are the cases of an enum is known when every file is read.
+#[derive(Clone, Debug)]
+pub enum Raw {
+    Motor { f: Func, off: Option<Expr>, whens: Vec<Expr>, crash: bool },
+    Sensor { f: Func, fresh: Option<Expr> },
+}
+
+/// `motor fn speed(j: Joint, v: Speed)`: a motor or a sensor for every case of
+/// an enum.
+#[derive(Clone, Debug)]
+pub struct Family {
+    pub name: String,
+    pub span: Span,
+    pub motor: bool,
+    /// The parameters that say which one: the name and its enum.
+    pub by: Vec<(String, String)>,
+    /// The cases of each of those enums, in their order.
+    pub cases: Vec<Vec<String>>,
+    /// Each one: its name, and the number of its case for every such parameter.
+    pub members: Vec<(String, Vec<usize>)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub funcs: Vec<Func>,
+    /// With the place in `funcs` where each was declared.
+    pub raw: Vec<(usize, Raw)>,
+    pub families: Vec<Family>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub ranges: Vec<Range>,

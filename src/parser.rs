@@ -12,7 +12,7 @@ pub const KEYWORDS: &[&str] = &[
 
 pub struct Units(pub HashMap<String, (Dim, f64)>);
 
-const SECONDS: Dim = Dim([0, 0, 1, 0, 0, 0]);
+pub const SECONDS: Dim = Dim([0, 0, 1, 0, 0, 0]);
 
 impl Default for Units {
     fn default() -> Self {
@@ -35,6 +35,8 @@ pub struct Parser<'a> {
     in_test: bool,
     /// Functions that statements made: how a reading changes, for `changing by`.
     made: Vec<Func>,
+    /// Motors and sensors with parameters, and where in the functions they stand.
+    raw: Vec<(usize, Raw)>,
     /// Units read tight behind `/` or `*`, until the expression they are in is made.
     tight: Vec<(String, Span)>,
     done: Vec<(Span, String, Span)>,
@@ -45,7 +47,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], tight: vec![], done: vec![], uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], tight: vec![], done: vec![], uses: vec![] })
     }
 
     fn tok(&self) -> &Tok {
@@ -303,6 +305,7 @@ impl<'a> Parser<'a> {
             }
         }
         out.tight.append(&mut self.done);
+        out.raw.append(&mut self.raw);
         out.units.extend(self.units.0.keys().cloned());
         out.unit_table = self.units.0.iter().map(|(n, (d, k))| (n.clone(), *d, *k)).collect();
         out.unit_table.sort_by(|a, b| a.0.cmp(&b.0));
@@ -383,15 +386,12 @@ impl<'a> Parser<'a> {
         Ok(Func { name, generics, params, ret, body, span, machine: None, ext, role: Role::Plain })
     }
 
-    /// `motor fn set_speed(v: Speed) when lid_closed() off 0m/s` becomes four
-    /// functions: the one the program calls, which looks at the rule first, the
-    /// two that reach C, and one that looks at the rule again while the program
-    /// waits. Their names can't be written in a program.
+    /// `motor fn set_speed(v: Speed) when lid_closed() off 0m/s`.
     fn motor(&mut self, out: &mut Vec<Func>) -> Res<()> {
         self.bump();
         let f = self.func(true)?;
         let sp = f.span;
-        if f.params.len() != 1 || f.params[0].mode != Mode::Borrow || !matches!(f.ret, TyEx::Unit) {
+        if f.params.is_empty() || f.params.iter().any(|p| p.mode != Mode::Borrow) || !matches!(f.ret, TyEx::Unit) {
             return err_hint("D003", sp, "a motor takes one value and gives nothing back", "for example `motor fn set_speed(speed: Speed) when true off 0m/s`");
         }
         let (mut off, mut whens, mut crash) = (None, vec![], false);
@@ -412,56 +412,12 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        let e = |kind| Expr { kind, span: sp };
-        let call = |to: &str, v: Expr| Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'{to}", f.name)))), vec![(false, v)])));
-        let block = |stmts| Block { stmts, span: sp };
-        let arg = || e(EK::Ident(f.params[0].name.clone()));
-        let make = |name: &str, params: &[Param], ret, stmts| Func { name: format!("{}{name}", f.name), params: params.to_vec(), ret, body: block(stmts), ext: false, role: Role::Plain, ..f.clone() };
-        let yes = |b| Stmt::Expr(e(EK::Bool(b)));
-        let boolean = || TyEx::Name("bool".into(), vec![], sp);
-        let asks = |part: &str| e(EK::Call(Box::new(e(EK::Ident(format!("{}'{part}", f.name)))), vec![(false, arg())]));
-        // Every `when` is a function of its own, so a reading that is missing can
-        // leave it with `false`. `'rule` asks them in turn.
-        let mut all = vec![];
-        for (k, w) in whens.iter().enumerate() {
-            out.push(make(&format!("'when{k}"), &f.params, boolean(), vec![Stmt::Expr(w.clone())]));
-            let leave = Stmt::Expr(e(EK::Return(Some(Box::new(e(EK::Bool(false)))))));
-            let not = e(EK::Un("!", Box::new(asks(&format!("when{k}")))));
-            all.push(Stmt::Expr(e(EK::If(Box::new(not), block(vec![call("miss", e(EK::Int(k as i128))), leave]), None))));
+        if f.params.len() > 1 {
+            // one motor for each case of an enum, if that is what the others are
+            self.raw.push((out.len(), Raw::Motor { f, off, whens, crash }));
+            return Ok(());
         }
-        all.push(yes(true));
-        out.push(make("'rule", &f.params, boolean(), all));
-        let rule = asks("rule");
-        let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
-        let mut refuse = stop.clone();
-        refuse.push(yes(false));
-        // `'run` says no once the program has ended. A motor that was given its
-        // `off` value is at rest: nothing to look at, and nothing to stop.
-        let mut took = vec![yes(true)];
-        if let Some(v) = off.clone() {
-            let same = e(EK::Bin("==", Box::new(arg()), Box::new(v)));
-            let rest = Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'rest", f.name)))), vec![])));
-            took.insert(0, Stmt::Expr(e(EK::If(Box::new(same), block(vec![rest]), None))));
-        }
-        let run = e(EK::If(Box::new(asks("run")), block(took), Some(block(vec![yes(false)]))));
-        let go = e(EK::If(Box::new(rule.clone()), block(vec![Stmt::Expr(run)]), Some(block(refuse))));
-        out.push(make("", &f.params, TyEx::Name("bool".into(), vec![], sp), vec![Stmt::Expr(go)]));
-        let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
-        out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
-        out.push(make("'off", &[], TyEx::Unit, stop));
-        if let Some(v) = off.clone() {
-            // `sent(name)` is what it got last, and its `off` value before anything was sent
-            let ty = f.params[0].ty.clone();
-            out.push(make("'sent", &[], ty.clone(), vec![call("last", v)]));
-            out.push(Func { name: format!("{}'last", f.name), ret: ty, role: Role::Sent, ..f.clone() });
-        }
-        let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
-        out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
-        out.push(Func { name: format!("{}'rest", f.name), params: vec![], role: Role::Rest, ..f.clone() });
-        let list = TyEx::List(Box::new(f.params[0].ty.clone()));
-        out.push(Func { name: format!("{}'all", f.name), params: vec![], ret: list, role: Role::Log, ..f.clone() });
-        out.push(Func { name: format!("{}'run", f.name), ret: boolean(), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
-        out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
+        motor_funcs(f, off, whens, crash, out);
         Ok(())
     }
 
@@ -469,44 +425,19 @@ impl<'a> Parser<'a> {
     /// long.
     fn sensor(&mut self, out: &mut Vec<Func>) -> Res<()> {
         self.bump();
-        let mut f = self.func(true)?;
+        let f = self.func(true)?;
         let fresh = if self.is_kw("fresh") {
             self.bump();
             Some(self.expr()?)
         } else {
             None
         };
-        f.role = Role::Sensor(fresh.is_some());
-        if let Some(e) = fresh {
-            let body = Block { stmts: vec![Stmt::Expr(e)], span: f.span };
-            let ret = TyEx::Qty(SECONDS);
-            out.push(Func { name: format!("{}'fresh", f.name), params: vec![], ret, body, ext: false, role: Role::Plain, ..f.clone() });
+        if !f.params.is_empty() {
+            // asked with values, or one sensor for each case of an enum
+            self.raw.push((out.len(), Raw::Sensor { f, fresh }));
+            return Ok(());
         }
-        // what `given` calls: the values of the sensor, its reading, and how much later
-        let mut given = f.clone();
-        given.name = format!("{}'given", f.name);
-        given.params.push(Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span });
-        given.params.push(Param { name: "after".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: f.span });
-        given.ret = TyEx::Unit;
-        given.role = Role::Given;
-        let reads = !matches!(f.ret, TyEx::Unit);
-        // and what `given ... changing by` calls: the reading to start from, and which rate
-        let mut changing = f.clone();
-        changing.name = format!("{}'changing", f.name);
-        changing.params = vec![
-            Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span },
-            Param { name: "rate".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], f.span), span: f.span },
-        ];
-        changing.ret = TyEx::Unit;
-        changing.role = Role::Changing;
-        let bare = f.params.is_empty();
-        out.push(f);
-        if reads {
-            out.push(given);
-        }
-        if reads && bare {
-            out.push(changing);
-        }
+        sensor_funcs(f, fresh, out);
         Ok(())
     }
 
@@ -918,7 +849,9 @@ impl<'a> Parser<'a> {
                     return err_hint("D003", self.span(), format!("expected `by`, found {}", self.show()), "say how fast the reading changes: `given level() = 10cm changing by 2cm/s`");
                 }
                 let rate = self.expr()?;
-                if !args.is_empty() {
+                // one of a group is asked with its case, as in `angle(Joint.Pan)`
+                let case = |a: &(bool, Expr)| matches!(&a.1.kind, EK::Field(b, _) if matches!(&b.kind, EK::Ident(n) if n.starts_with(|c: char| c.is_ascii_uppercase())));
+                if !args.iter().all(case) {
                     return err_hint("D003", lo, "a sensor that is asked with values can't be given a rate", "`changing by` is for a sensor that is asked without values");
                 }
                 let span = rate.span;
@@ -939,7 +872,9 @@ impl<'a> Parser<'a> {
                 });
                 let which = self.mk(lo, EK::Int(((lo.file as i128) << 32) | lo.lo as i128));
                 let to = Expr { kind: EK::Ident(format!("{n}'changing")), span: f.span };
-                return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), vec![(false, value), (false, which)]))));
+                args.push((false, value));
+                args.push((false, which));
+                return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), args))));
             }
             args.push((false, value));
             let later = if self.eat_kw("after") { self.expr()? } else { self.mk(lo, EK::Qty(0.0, SECONDS)) };
@@ -1444,5 +1379,97 @@ impl<'a> Parser<'a> {
             }
         };
         Ok(Pat { kind, span: lo.to(self.prev()) })
+    }
+}
+
+/// A motor becomes these functions: the one the program calls, which looks at
+/// the rule first, the two that reach C, and one that looks at the rule again
+/// while the program waits. Their names can't be written in a program.
+pub fn motor_funcs(f: Func, off: Option<Expr>, whens: Vec<Expr>, crash: bool, out: &mut Vec<Func>) {
+    let sp = f.span;
+    let e = |kind| Expr { kind, span: sp };
+    let call = |to: &str, v: Expr| Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'{to}", f.name)))), vec![(false, v)])));
+    let block = |stmts| Block { stmts, span: sp };
+    let arg = || e(EK::Ident(f.params[0].name.clone()));
+    let make = |name: &str, params: &[Param], ret, stmts| Func { name: format!("{}{name}", f.name), params: params.to_vec(), ret, body: block(stmts), ext: false, role: Role::Plain, ..f.clone() };
+    let yes = |b| Stmt::Expr(e(EK::Bool(b)));
+    let boolean = || TyEx::Name("bool".into(), vec![], sp);
+    let asks = |part: &str| e(EK::Call(Box::new(e(EK::Ident(format!("{}'{part}", f.name)))), vec![(false, arg())]));
+    // Every `when` is a function of its own, so a reading that is missing can
+    // leave it with `false`. `'rule` asks them in turn.
+    let mut all = vec![];
+    for (k, w) in whens.iter().enumerate() {
+        out.push(make(&format!("'when{k}"), &f.params, boolean(), vec![Stmt::Expr(w.clone())]));
+        let leave = Stmt::Expr(e(EK::Return(Some(Box::new(e(EK::Bool(false)))))));
+        let not = e(EK::Un("!", Box::new(asks(&format!("when{k}")))));
+        all.push(Stmt::Expr(e(EK::If(Box::new(not), block(vec![call("miss", e(EK::Int(k as i128))), leave]), None))));
+    }
+    all.push(yes(true));
+    out.push(make("'rule", &f.params, boolean(), all));
+    let rule = asks("rule");
+    let stop = off.clone().map_or(vec![], |v| vec![call("stop", v)]);
+    let mut refuse = stop.clone();
+    refuse.push(yes(false));
+    // `'run` says no once the program has ended. A motor that was given its
+    // `off` value is at rest: nothing to look at, and nothing to stop.
+    let mut took = vec![yes(true)];
+    if let Some(v) = off.clone() {
+        let same = e(EK::Bin("==", Box::new(arg()), Box::new(v)));
+        let rest = Stmt::Expr(e(EK::Call(Box::new(e(EK::Ident(format!("{}'rest", f.name)))), vec![])));
+        took.insert(0, Stmt::Expr(e(EK::If(Box::new(same), block(vec![rest]), None))));
+    }
+    let run = e(EK::If(Box::new(asks("run")), block(took), Some(block(vec![yes(false)]))));
+    let go = e(EK::If(Box::new(rule.clone()), block(vec![Stmt::Expr(run)]), Some(block(refuse))));
+    out.push(make("", &f.params, TyEx::Name("bool".into(), vec![], sp), vec![Stmt::Expr(go)]));
+    let again = e(EK::If(Box::new(e(EK::Un("!", Box::new(rule)))), block(stop.clone()), None));
+    out.push(make("'watch", &f.params, TyEx::Unit, vec![Stmt::Expr(again)]));
+    out.push(make("'off", &[], TyEx::Unit, stop));
+    if let Some(v) = off.clone() {
+        // `sent(name)` is what it got last, and its `off` value before anything was sent
+        let ty = f.params[0].ty.clone();
+        out.push(make("'sent", &[], ty.clone(), vec![call("last", v)]));
+        out.push(Func { name: format!("{}'last", f.name), ret: ty, role: Role::Sent, ..f.clone() });
+    }
+    let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
+    out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
+    out.push(Func { name: format!("{}'rest", f.name), params: vec![], role: Role::Rest, ..f.clone() });
+    let list = TyEx::List(Box::new(f.params[0].ty.clone()));
+    out.push(Func { name: format!("{}'all", f.name), params: vec![], ret: list, role: Role::Log, ..f.clone() });
+    out.push(Func { name: format!("{}'run", f.name), ret: boolean(), role: Role::Motor(off.is_some(), !whens.is_empty(), crash), ..f.clone() });
+    out.push(Func { name: format!("{}'stop", f.name), role: Role::Stop, ..f });
+}
+
+/// A sensor, and what `given` calls for it in a test.
+pub fn sensor_funcs(mut f: Func, fresh: Option<Expr>, out: &mut Vec<Func>) {
+    f.role = Role::Sensor(fresh.is_some());
+    if let Some(e) = fresh {
+        let body = Block { stmts: vec![Stmt::Expr(e)], span: f.span };
+        let ret = TyEx::Qty(SECONDS);
+        out.push(Func { name: format!("{}'fresh", f.name), params: vec![], ret, body, ext: false, role: Role::Plain, ..f.clone() });
+    }
+    // what `given` calls: the values of the sensor, its reading, and how much later
+    let mut given = f.clone();
+    given.name = format!("{}'given", f.name);
+    given.params.push(Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span });
+    given.params.push(Param { name: "after".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: f.span });
+    given.ret = TyEx::Unit;
+    given.role = Role::Given;
+    let reads = !matches!(f.ret, TyEx::Unit);
+    // and what `given ... changing by` calls: the reading to start from, and which rate
+    let mut changing = f.clone();
+    changing.name = format!("{}'changing", f.name);
+    changing.params = vec![
+        Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span },
+        Param { name: "rate".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], f.span), span: f.span },
+    ];
+    changing.ret = TyEx::Unit;
+    changing.role = Role::Changing;
+    let bare = f.params.is_empty();
+    out.push(f);
+    if reads {
+        out.push(given);
+    }
+    if reads && bare {
+        out.push(changing);
     }
 }

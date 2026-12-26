@@ -470,10 +470,19 @@ impl<'a> Run<'a> {
     fn rules(&mut self) {
         let mut any = false;
         for m in &self.world.motors {
+            // a rule of a group is one rule: it was tried when it stopped one of them
+            let group = self.ck.families.iter().find(|x| x.members.iter().any(|n| n.0 == m.name));
+            if group.is_some_and(|x| x.members[0].0 != m.name) {
+                continue;
+            }
             for k in 0.. {
                 let Some(f) = self.ck.funcs.get(&format!("{}'when{k}", m.name)) else { break };
                 let Some(Stmt::Expr(e)) = f.body.stmts.last() else { continue };
-                if matches!(e.kind, EK::Bool(true)) || m.missed.get(k) == Some(&true) {
+                let tried = match group {
+                    Some(x) => self.world.motors.iter().any(|o| x.members.iter().any(|n| n.0 == o.name) && o.missed.get(k) == Some(&true)),
+                    None => m.missed.get(k) == Some(&true),
+                };
+                if matches!(e.kind, EK::Bool(true)) || tried {
                     continue; // `when true` never stops anything
                 }
                 let (path, text) = &self.src.files[e.span.file as usize];

@@ -413,7 +413,8 @@ fn load(path: &Path, open: &HashMap<PathBuf, String>, src: &mut Sources, units: 
 fn look(root: &Path, open: &HashMap<PathBuf, String>) -> Found {
     let mut f = Found::default();
     let mut program = Program::default();
-    match load(root, open, &mut f.src, &mut parser::Units::default(), &mut program, &mut HashSet::new()) {
+    let read = load(root, open, &mut f.src, &mut parser::Units::default(), &mut program, &mut HashSet::new());
+    match read.and_then(|()| crate::family::expand(&mut program).map_err(Bad::Wrong)) {
         Err(Bad::Read(m)) => f.failed = Some(m),
         Err(Bad::Wrong(d)) => f.errors.push(*d),
         Ok(()) => {
