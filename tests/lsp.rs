@@ -14,6 +14,8 @@ type Speed = -2m/s..=2m/s
 
 const TOP = 1.5m/s
 
+setting cruise: Speed = 1m/s
+
 frame Base
 frame Camera
 
@@ -30,7 +32,7 @@ fn Wheel.over_ground(self) -> m/s {
 // The speed that is safe at this distance from a wall.
 // Half of it is gone in a second.
 fn safe(gap: m) -> m/s {
-    min(TOP, gap / 2s)
+    min(min(TOP, cruise), gap / 2s)
 }
 ";
 
@@ -450,6 +452,7 @@ fn hover() {
     e.open("limits.dy", LIMITS);
     assert_eq!(e.hover("limits.dy", LIMITS, "What the wheels", 6), "\"result\":null");
     assert!(e.hover("limits.dy", LIMITS, "min(TOP", 4).contains("const TOP = 1.5m/s\\n```\\n\\n`m/s`"));
+    assert!(e.hover("limits.dy", LIMITS, "cruise)", 0).contains("setting cruise: Speed = 1m/s\\n```\\n\\n`Speed`"));
     assert!(e.hover("limits.dy", LIMITS, "self.turn * self.size", 5).contains("turn: rad/s\\n"));
     // on a sign, what the two sides make together
     let got = e.hover("limits.dy", LIMITS, "gap / 2s", 4);
@@ -483,7 +486,8 @@ fn definition() {
     // and in that file, when it is the one that is open
     e.open("limits.dy", LIMITS);
     e.goes("limits.dy", LIMITS, "min(TOP", 4, "limits.dy", LIMITS, "const TOP", 6, "TOP");
-    e.goes("limits.dy", LIMITS, "min(TOP, gap", 9, "limits.dy", LIMITS, "fn safe(gap", 8, "gap");
+    e.goes("limits.dy", LIMITS, "cruise), gap", 9, "limits.dy", LIMITS, "fn safe(gap", 8, "gap");
+    e.goes("limits.dy", LIMITS, "cruise), gap", 0, "limits.dy", LIMITS, "setting cruise", 8, "cruise");
     e.goes("limits.dy", LIMITS, "self.turn", 0, "limits.dy", LIMITS, "over_ground(self", 12, "self");
     e.goes("limits.dy", LIMITS, "self.turn", 5, "limits.dy", LIMITS, "turn: rad/s", 0, "turn");
     e.goes("limits.dy", LIMITS, "self.turn * self.size", 17, "limits.dy", LIMITS, "size: m", 0, "size");
