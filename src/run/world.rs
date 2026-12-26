@@ -434,6 +434,7 @@ impl<'a> Run<'a> {
         for i in &tests {
             self.now = 0.0;
             self.world.reset();
+            self.settings = super::settings(self.ck);
             self.io_reset();
             self.due = false;
             let passed = match self.invoke(*i, vec![]) {

@@ -269,6 +269,102 @@ static void dy_tape_begin(void) {
 }
 #endif
 
+#ifdef DY_SETTINGS
+static void dy_settings_reset(void); // every setting as it is written in the program
+#endif
+#ifdef DY_SETTINGS_TEXT
+// A setting comes to a program as `name=value` when it starts, and the value
+// is written as the program would write it.
+#include <ctype.h>
+#include <errno.h>
+typedef struct { const char *name; double k; signed char d[6]; } dy_unit_row;
+static void dy_setting_replayed(const char *name, const char *value);
+
+// `-12`, `0.5`, `3e-2`. Gives where the number ends, or NULL if there is none.
+static const char *dy_arg_number(const char *s, double *out) {
+    const char *p = s;
+    if (*p == '-') p++;
+    if (!isdigit((unsigned char)*p)) return NULL;
+    while (isdigit((unsigned char)*p)) p++;
+    if (*p == '.' && isdigit((unsigned char)p[1])) {
+        p++;
+        while (isdigit((unsigned char)*p)) p++;
+    }
+    if (*p == 'e') {
+        const char *q = p + 1;
+        if (*q == '+' || *q == '-') q++;
+        if (isdigit((unsigned char)*q)) {
+            while (isdigit((unsigned char)*q)) q++;
+            p = q;
+        }
+    }
+    char b[64];
+    size_t n = (size_t)(p - s);
+    if (n >= sizeof b) return NULL;
+    memcpy(b, s, n);
+    b[n] = 0;
+    *out = strtod(b, NULL);
+    return isfinite(*out) ? p : NULL;
+}
+// 0 for a whole number from `lo` to `hi`, 1 for no whole number, 2 for one outside.
+static int dy_arg_int(const char *s, long long lo, long long hi, long long *out) {
+    const char *p = s;
+    if (*p == '-') p++;
+    if (!isdigit((unsigned char)*p)) return 1;
+    while (isdigit((unsigned char)*p)) p++;
+    if (*p) return 1;
+    errno = 0;
+    *out = strtoll(s, NULL, 10);
+    return errno || *out < lo || *out > hi ? 2 : 0;
+}
+// A number with its unit, as `0.2rad/s`. 0 when it is one and measures what
+// `want` says. 1: no number. 2: a number alone. 3: a unit that there is none
+// of, with its name in `word`. 4: it measures something else.
+static int dy_arg_qty(const char *s, const dy_unit_row *units, int n, const signed char *want, double *out, char *word, size_t room) {
+    double v;
+    const char *p = dy_arg_number(s, &v);
+    if (!p) return 1;
+    if (!*p) return 2;
+    int d[6] = {0};
+    char op = '*';
+    for (;;) {
+        const char *w = p;
+        while (isalpha((unsigned char)*p) || *p == '_' || (p > w && isdigit((unsigned char)*p))) p++;
+        size_t len = (size_t)(p - w);
+        const dy_unit_row *u = NULL;
+        for (int i = 0; i < n; i++) {
+            if (strlen(units[i].name) == len && memcmp(units[i].name, w, len) == 0) u = &units[i];
+        }
+        if (!u) {
+            snprintf(word, room, "%.*s", (int)(len ? len : strlen(w)), w);
+            return 3;
+        }
+        int times = 1;
+        if (*p == '^' && isdigit((unsigned char)p[1])) {
+            times = p[1] - '0';
+            p += 2;
+        }
+        for (int t = 0; t < times; t++) {
+            v = op == '*' ? v * u->k : v / u->k;
+            for (int i = 0; i < 6; i++) d[i] += op == '*' ? u->d[i] : -u->d[i];
+        }
+        if (!*p) break;
+        if (*p != '/' && *p != '*') {
+            snprintf(word, room, "%s", p);
+            return 3;
+        }
+        op = *p++;
+    }
+    // an angle along a length is the length of the arc
+    if (d[0] != 0 && d[5] > 0) d[5] = 0;
+    for (int i = 0; i < 6; i++) {
+        if (d[i] != want[i]) return 4;
+    }
+    *out = v;
+    return 0;
+}
+#endif
+
 #ifdef DY_REPLAY
 static FILE *dy_tape;
 static char dy_tape_line[1024], *dy_tape_at;
@@ -300,6 +396,15 @@ static void dy_tape_next(void) {
             return;
         }
         bool stop = strcmp(w, "stop") == 0;
+#ifdef DY_SETTINGS_TEXT
+        // the settings that the run was started with
+        if (strcmp(w, "setting") == 0 && (v = dy_tape_word())) {
+            char *value = dy_tape_at;
+            value[strcspn(value, "\r\n")] = 0;
+            dy_setting_replayed(v, value);
+            continue;
+        }
+#endif
         if (w[1] && !stop) continue; // the lines at the top say what the program has
         dy_tape_kind = stop ? 'S' : w[0];
         v = dy_tape_word();
@@ -3729,6 +3834,9 @@ static int dy_run_tests(const dy_test *t, int n) {
         dy_virtual_now = 0;
 #ifdef DY_GIVEN
         dy_given_reset();
+#endif
+#ifdef DY_SETTINGS
+        dy_settings_reset();
 #endif
 #ifdef DY_IO
         dy_io_reset();

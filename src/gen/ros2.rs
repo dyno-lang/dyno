@@ -6,6 +6,8 @@ pub struct Node {
     pub cpp: String,
     /// `in` or `out`, the topic, its message, and what it is in the program
     pub topics: Vec<[String; 4]>,
+    /// the parameters: the name, its type in ROS, and what it is in the program
+    pub params: Vec<[String; 3]>,
 }
 
 /// `UInt8` is in `u_int8.hpp`.
@@ -18,6 +20,14 @@ fn file_of(message: &str) -> String {
         s.push(c.to_ascii_lowercase());
     }
     s
+}
+
+/// The value of a whole number as C++ writes it.
+fn v_int(v: &TE) -> String {
+    match v.kind {
+        E::Int(n) => format!("{n}LL"),
+        _ => "0".into(),
+    }
 }
 
 struct Wire {
@@ -174,6 +184,31 @@ impl Gen<'_> {
         if !wrong.is_empty() {
             return Err(wrong);
         }
+        // the settings of the program are the parameters of the node
+        let (mut params, mut takes) = (vec![], String::new());
+        for k in 0..self.ck.settings.len() {
+            let (name, t, v) = (self.ck.settings[k].name.clone(), self.ck.settings[k].value.ty.clone(), self.ck.settings[k].value.clone());
+            let start = self.val(&v);
+            let (kind, start, give) = match crate::settings::base(self.ck, k) {
+                Ty::Int(i) => {
+                    let (lo, hi) = (i.min().max(i64::MIN as i128), i.max().min(i64::MAX as i128));
+                    let fits = if i.bits == 64 && i.signed { String::new() } else { format!("v < {lo}LL || v > {hi}LL ? \"`{name}` is a whole number from {lo} to {hi}\" : ") };
+                    ("int64_t", v_int(&v), format!("{fits}{w}_dyno_set_{name}(({})v)", self.cty(&t)))
+                }
+                Ty::Bool => ("bool", start, format!("{w}_dyno_set_{name}(v)")),
+                Ty::Str => ("std::string", if let E::Str(t) = &v.kind { c_text(t) } else { start }, format!("{w}_dyno_set_{name}(v.c_str())")),
+                _ => ("double", start, format!("{w}_dyno_set_{name}(v)")),
+            };
+            // a parameter of another kind, as `1` for `1.0`, is refused by ROS itself
+            writeln!(takes, "    try {{\n        static {kind} v;\n        v = node->declare_parameter<{kind}>(\"{name}\", {start});\n        if (const char *no = {give}) {{\n            RCLCPP_FATAL(node->get_logger(), \"%s\", no);\n            rclcpp::shutdown();\n            return 2;\n        }}\n    }} catch (const std::exception &e) {{\n        RCLCPP_FATAL(node->get_logger(), \"`{name}`: %s\", e.what());\n        rclcpp::shutdown();\n        return 2;\n    }}").unwrap();
+            let unit = self.unit_note(&t);
+            params.push([name, kind.to_string(), format!("the setting, `{t}`{}", unit.trim_end_matches(" */").replace(" /* ", ", in "))]);
+        }
+        let named = params.iter().map(|p| p[0].len()).max().unwrap_or(0);
+        let mut param_table: String = params.iter().map(|p| format!("//   {:<named$}  {:<11}  {}\n", p[0], p[1], p[2])).collect();
+        if !params.is_empty() {
+            param_table = format!("//\n// And these are its parameters:\n//\n{param_table}");
+        }
         messages.sort();
         messages.dedup();
         let includes: String = messages.iter().map(|m| m.split_once('/').unwrap()).map(|(p, m)| format!("#include <{p}/msg/{}.hpp>\n", file_of(m))).collect();
@@ -220,7 +255,7 @@ impl Gen<'_> {
 //
 // A ROS 2 node around the program. These are its topics:
 //
-{table}//
+{table}{param_table}//
 // The program runs on a thread of its own, and everything that goes through
 // ROS on the thread that spins. A call into ROS can take longer than the
 // program may stay away from its motors.
@@ -354,7 +389,7 @@ extern \"C\" {{
 int main(int argc, char **argv) {{
     rclcpp::init(argc, argv);
     auto node = std::make_shared<rclcpp::Node>(\"{lib}\");
-{open}    auto timer = node->create_wall_timer(5ms, send_motors);
+{takes}{open}    auto timer = node->create_wall_timer(5ms, send_motors);
     // At Ctrl+C the program gives its motors their `off` values, and then ROS
     // shuts down. This is the last moment at which they can still go out.
     node->get_node_base_interface()->get_context()->add_pre_shutdown_callback(send_motors);
@@ -380,6 +415,6 @@ int main(int argc, char **argv) {{
 }}
 "
         );
-        Ok(Node { cpp, topics })
+        Ok(Node { cpp, topics, params })
     }
 }

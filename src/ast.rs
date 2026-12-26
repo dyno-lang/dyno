@@ -128,6 +128,10 @@ pub struct Program {
     pub ranges: Vec<Range>,
     pub machines: Vec<Machine>,
     pub consts: Vec<(String, Option<TyEx>, Expr, Span)>,
+    /// `setting speed: Speed = 0.2rad/s`: a value the program is started with.
+    pub settings: Vec<(String, Option<TyEx>, Expr, Span)>,
+    /// Every unit: its name, what it measures, and how much of the base unit it is.
+    pub unit_table: Vec<(String, Dim, f64)>,
     pub tests: Vec<Func>,
     /// `frame Base`: a name for a set of axes.
     pub frames: Vec<(String, Span)>,

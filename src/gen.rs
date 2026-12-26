@@ -9,6 +9,7 @@ use std::fmt::Write;
 
 mod io;
 mod ros2;
+mod settings;
 mod sim;
 pub use ros2::Node;
 
@@ -327,9 +328,11 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let mut deep = false;
     // the sensors that a test can give a recording to: the ones that are asked without values
     let bare: Vec<&FnInst> = insts.iter().filter(|f| tests && matches!(f.role, Role::Sensor(_)) && f.params.is_empty() && f.ret != Ty::Unit).collect();
-    for (k, r) in std::mem::take(&mut g.ck.tapes).iter().enumerate().filter(|_| tests) {
+    let tapes = std::mem::take(&mut g.ck.tapes);
+    for (k, r) in tapes.iter().enumerate().filter(|_| tests) {
         protos.push_str(&g.recorded(k, r, &bare));
     }
+    g.ck.tapes = tapes;
     let bare: Vec<String> = bare.iter().map(|f| f.name.clone()).collect();
     if g.world {
         protos.push_str("static void dy_world(void);\nstatic double dy_world_at;\n");
@@ -386,6 +389,13 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         writeln!(code, "{}{sig} {{\n{}}}\n", std::mem::take(&mut g.extra), std::mem::take(&mut g.out)).unwrap();
     }
     let mut end = String::new();
+    let (kept, set_defines, set_code, set_header) = g.settings(lib, tests);
+    protos.insert_str(0, &kept);
+    end.push_str(&set_code);
+    // a program reads its settings before anything else, and a recording keeps them
+    let args = "int argc, char **argv";
+    let take = if set_code.is_empty() || lib.is_some() { "" } else { "dy_settings(argc, argv);\n    " };
+    let said = if take.is_empty() || tape != Tape::Record { "" } else { "dy_settings_rec(argc, argv);\n    " };
     if g.world {
         // Moves every reading that has a rate on to the time of the test, in steps
         // of a millisecond at most. All of them take a step from the same moment.
@@ -415,7 +425,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             .filter(|(_, f)| f.test)
             .map(|(i, f)| format!("    {{{}, f{i}_test}},\n", c_text(&f.name)))
             .collect();
-        write!(end, "static const dy_test tests[] = {{\n{}    {{0}}\n}};\nint main(void) {{ return dy_run_tests(tests, {}); }}\n", t.concat(), t.len()).unwrap();
+        write!(end, "static const dy_test tests[] = {{\n{}    {{0}}\n}};\nint main({args}) {{ return dy_run_tests(tests, {}); }}\n", t.concat(), t.len()).unwrap();
     } else if use_ == For::Sim {
         end.push_str(&g.sim(&insts, lib.unwrap_or_default()));
     } else if lib.is_some() {
@@ -443,12 +453,12 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             let show = g.show(e, "&b", "r.u.v1.a0", false);
             write!(
                 end,
-                "int main(void) {{\n    {tape_on}dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down(true);\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
+                "int main({args}) {{\n    {take}{tape_on}{said}dy_begin();\n    {} r = f{i}_main();\n    if (r.tag == 1) {{\n        dy_str b = {{0}};\n        {show}\n        dy_shut_down(true);\n        fflush(stdout);\n        fprintf(stderr, \"error: %.*s\\n\", (int)b.len, b.p);\n        return 1;\n    }}\n    return dy_finish();\n}}\n",
                 g.cty(&f.ret)
             )
             .unwrap();
         } else {
-            write!(end, "int main(void) {{\n    {tape_on}dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
+            write!(end, "int main({args}) {{\n    {take}{tape_on}{said}dy_begin();\n    f{i}_main();\n    return dy_finish();\n}}\n").unwrap();
         }
     }
     let values = g.values(&insts);
@@ -492,7 +502,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         }
         code.push_str("}\n");
     }
-    let mut settings = String::new();
+    let mut settings = set_defines;
     if tests {
         // the rules that no test has seen stop their motor
         let mut lines = String::new();
@@ -581,6 +591,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
             writeln!(settings, "#define DY_API(name) {}_dyno_##name", c_word(name)).unwrap();
         }
         header = g.header(name, !motors.is_empty(), use_);
+        if let Some(at) = header.rfind("\n#ifdef __cplusplus") {
+            header.insert_str(at, &set_header);
+        }
         python = g.python(name, !motors.is_empty(), use_ == For::Sim);
         if use_ == For::Sim {
             settings.push_str(sim::SETTINGS);
@@ -1660,6 +1673,9 @@ impl Gen<'_> {
             let types: String = types.iter().map(|t| format!(", {t}")).collect();
             write!(p, "\n\n_f_{} = _c_function(\"{word}_{}\", {result}{types})\n\n\ndef {name}({}):\n    \"\"\"{}\"\"\"\n{body}", f.name, f.name, names.join(", "), doc.join("\n    ").replace("\n    \n", "\n\n")).unwrap();
         }
+        self.ck.insts = insts;
+        p.push_str(&self.settings_python(&word));
+        let insts = std::mem::take(&mut self.ck.insts);
         if sim {
             p.push_str(&sim::python_end(&c_word(lib), insts.iter().any(|f| f.name == "main" && !f.test)));
             self.ck.insts = insts;
@@ -3494,6 +3510,29 @@ impl Gen<'_> {
                     }
                     ln!(self, "r_{name}.t = rt_{k}_{name};\nr_{name}.ok = ro_{k}_{name};\nr_{name}.v = rv_{k}_{name};\nr_{name}.n = {n};\nr_{name}.next = 0;\nr_{name}.from = dy_virtual_now;");
                 }
+                // and the settings are what that run was started with
+                let given = self.ck.tapes.get(k as usize).map(|t| t.settings.clone()).unwrap_or_default();
+                for (name, value) in given {
+                    let Some(i) = self.ck.settings.iter().position(|s| s.name == name) else { continue };
+                    let c = match crate::settings::read(self.ck, i, &value) {
+                        Ok(crate::settings::Read::I(n)) => format!("{n}LL"),
+                        Ok(crate::settings::Read::F(x)) => float(x, false),
+                        Ok(crate::settings::Read::B(b)) => b.to_string(),
+                        Ok(crate::settings::Read::S(s)) => format!("DY_LIT({}, {})", c_text(&s), s.len()),
+                        Err(_) => continue,
+                    };
+                    ln!(self, "dy_setting{i} = {c};");
+                }
+                "0".into()
+            }
+            "setting" => {
+                let E::Int(k) = args[0].kind else { unreachable!() };
+                format!("dy_setting{k}")
+            }
+            "setting_given" => {
+                let E::Int(k) = args[0].kind else { unreachable!() };
+                let c = self.val(&args[1]);
+                ln!(self, "dy_setting{k} = {c};");
                 "0".into()
             }
             "sleep" => {

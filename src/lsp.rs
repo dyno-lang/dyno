@@ -428,6 +428,7 @@ fn look(root: &Path, open: &HashMap<PathBuf, String>) -> Found {
             f.errors = std::mem::take(&mut ck.errors);
             f.seen = *ck.seen.take().unwrap();
             f.consts = ck.consts.iter().map(|(n, e)| (n.clone(), e.ty.to_string())).collect();
+            f.consts.extend(ck.settings.iter().map(|s| (s.name.clone(), s.value.ty.to_string())));
         }
     }
     // the names are known as soon as the files could be read, also when the checker gave up
@@ -464,6 +465,7 @@ fn look(root: &Path, open: &HashMap<PathBuf, String>) -> Found {
     }
     f.tops.extend(program.ranges.iter().map(|r| (r.name.clone(), r.span, Kind::Line)));
     f.tops.extend(program.consts.iter().map(|c| (c.0.clone(), c.3, Kind::Line)));
+    f.tops.extend(program.settings.iter().map(|s| (s.0.clone(), s.3, Kind::Line)));
     f.tops.extend(program.frames.iter().map(|x| (x.0.clone(), x.1, Kind::Line)));
     // a machine's struct and its fields come from the parser a second time
     let mut had = HashSet::new();

@@ -171,11 +171,11 @@ fn link(dir: &Path, name: &str, flags: &[&str], ids: &[usize]) {
         more.push(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcu/desk.c"));
     } else {
         for i in ids {
-            c += &format!("int case{i}(void);\n");
+            c += &format!("int case{i}(int, char **);\n");
         }
         c += "int main(int n, char **a) {\n    switch (atoi(a[1])) {\n";
         for i in ids {
-            c += &format!("    case {i}: return case{i}();\n");
+            c += &format!("    case {i}: return case{i}(1, a);\n");
         }
         c += "    }\n    return 98;\n}\n";
     }

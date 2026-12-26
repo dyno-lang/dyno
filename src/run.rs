@@ -29,7 +29,7 @@ const ROOM: usize = 16 << 20;
 
 /// The built-in functions that `prim` knows.
 const PRIMS: &[&str] = &[
-    "print", "steady", "panic", "now", "program_ends", "program_crashes", "sleep", "push", "pop", "clear", "reserve", "swap", "len", "sum", "dot", "byte", "slice", "clamp", "check", "in_range", "abs", "min", "max", "turn_scale", "atan2", "sqrt",
+    "print", "steady", "panic", "now", "setting", "setting_given", "program_ends", "program_crashes", "sleep", "push", "pop", "clear", "reserve", "swap", "len", "sum", "dot", "byte", "slice", "clamp", "check", "in_range", "abs", "min", "max", "turn_scale", "atan2", "sqrt",
     "floor", "ceil", "round", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "map_put", "map_get", "map_has", "map_remove", "map_clear", "map_keys",
 ];
 
@@ -276,6 +276,8 @@ pub struct Run<'a> {
     maps: bool,
     with_map: HashMap<Ty, bool>,
     world: world::World,
+    /// What each setting is now.
+    settings: Vec<V>,
     /// The clock of a test, which only moves when the program looks at it or sleeps.
     now: f64,
     looked: f64,
@@ -361,12 +363,55 @@ pub fn tests(ck: &mut Checker, src: &Sources) -> i32 {
     code
 }
 
-/// Runs `main`, and gives the exit code.
-pub fn main(ck: &mut Checker, src: &Sources) -> i32 {
+/// Runs `main` with the settings it is given as `name=value`, and gives the
+/// exit code.
+pub fn main(ck: &mut Checker, src: &Sources, given: &[String]) -> i32 {
+    use crate::settings::{read, unknown, why, Read};
+    let mut took = vec![];
+    for a in given.iter().filter(|_| !ck.settings.is_empty()) {
+        let (name, value) = a.split_once('=').unwrap_or((a, ""));
+        let Some(k) = ck.settings.iter().position(|s| s.name == name).filter(|_| a.contains('=')) else {
+            eprint!("{}", unknown(ck, src, name));
+            return 2;
+        };
+        if value.contains(['\n', '\r']) {
+            eprintln!("`{name}` got a value of more than one line");
+            return 2;
+        }
+        match read(ck, k, value) {
+            Ok(Read::I(n)) => took.push((k, V::I(n))),
+            Ok(Read::F(x)) => took.push((k, V::F(x))),
+            Ok(Read::B(b)) => took.push((k, V::B(b))),
+            Ok(Read::S(s)) => took.push((k, V::S(Rc::new(s.into_bytes())))),
+            Err(w) => {
+                eprintln!("{a}: {}", why(ck, src, k, &w));
+                return 2;
+            }
+        }
+    }
     let fns = std::mem::take(&mut ck.insts);
-    let code = Run::new(&fns, ck, src, false, HashMap::new()).whole();
+    let mut run = Run::new(&fns, ck, src, false, HashMap::new());
+    for (k, v) in took {
+        run.settings[k] = v;
+    }
+    let code = run.whole();
     ck.insts = fns;
     code
+}
+
+/// Every setting as it is written in the program.
+fn settings(ck: &Checker) -> Vec<V> {
+    ck.settings
+        .iter()
+        .map(|s| match (&s.value.kind, &s.value.ty) {
+            (E::Int(n), Ty::F64 | Ty::F32 | Ty::Qty(_)) => V::F(*n as f64),
+            (E::Int(n), _) => V::I(*n),
+            (E::Float(f), _) => V::F(*f),
+            (E::Bool(b), _) => V::B(*b),
+            (E::Str(s), _) => V::S(Rc::new(s.as_bytes().to_vec())),
+            _ => V::Unit,
+        })
+        .collect()
 }
 
 /// In a program with motors a loop looks at their rules now and then. How
@@ -395,6 +440,7 @@ impl<'a> Run<'a> {
     fn new(fns: &'a [FnInst], ck: &'a mut Checker, src: &'a Sources, testing: bool, looks: HashMap<usize, u64>) -> Self {
         let has_motors = fns.iter().any(|f| matches!(f.role, Role::Motor(..)));
         let world = world::World::new(fns, ck, testing);
+        let settings = settings(ck);
         let mut deep = vec![];
         let reach: Vec<HashSet<usize>> = (0..fns.len()).map(|i| ck.reach(i)).collect();
         for (i, f) in fns.iter().enumerate() {
@@ -449,6 +495,7 @@ impl<'a> Run<'a> {
             maps: false,
             with_map: HashMap::new(),
             world,
+            settings,
             now: 0.0,
             looked: 0.0,
             due: false,
@@ -1621,6 +1668,15 @@ impl<'a> Run<'a> {
                 return Err(self.panic_at(&loc, &s));
             }
             "now" => V::F(self.clock()),
+            "setting" => {
+                let E::Int(k) = args[0].kind else { unreachable!() };
+                self.settings[k as usize].clone()
+            }
+            "setting_given" => {
+                let E::Int(k) = args[0].kind else { unreachable!() };
+                self.settings[k as usize] = self.eval(fr, &args[1])?;
+                V::Unit
+            }
             "program_ends" | "program_crashes" => {
                 if self.has_motors {
                     self.shut_down(p == "program_crashes")?;

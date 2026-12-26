@@ -9,6 +9,7 @@ mod lsp;
 mod machine;
 mod parser;
 mod run;
+mod settings;
 mod tape;
 mod units;
 
@@ -25,7 +26,8 @@ const GUIDE: &str = include_str!("../docs/guide.md");
 const HELP: &str = "\
 dyno 0.4.0
 
-  dyno run file.dy            build a program and run it
+  dyno run file.dy            build a program and run it. Its settings come
+                              after `--`: dyno run file.dy -- speed=0.2m/s
   dyno build file.dy          build a program
   dyno test file.dy           run the tests in a file
   dyno check file.dy          look for mistakes without building
@@ -222,6 +224,13 @@ ament_package()
     for t in &node.topics {
         println!("  {:<3}  {:<wide$}  {}", t[0], t[1], t[2]);
     }
+    if !node.params.is_empty() {
+        println!("and these parameters:");
+        let wide = node.params.iter().map(|p| p[0].len()).max().unwrap_or(0);
+        for p in &node.params {
+            println!("  {:<wide$}  {}", p[0], p[2]);
+        }
+    }
 }
 
 /// Whether `dyno test` runs the tests itself when nothing in them needs C.
@@ -266,9 +275,14 @@ fn start() {
     let mut flags = HashSet::new();
     let mut rest = vec![];
     let mut output = None;
+    // what comes after `--` is for the program: its settings, as `name=value`
+    let mut given: Option<Vec<String>> = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--" => {
+                given = Some(it.by_ref().collect());
+            }
             "-o" => output = it.next(),
             "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--sim" | "--shared" | "--python" | "--record" | "--built" | "--direct" => {
                 flags.insert(a);
@@ -298,6 +312,10 @@ fn start() {
     if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
+    if given.is_some() && cmd != "run" {
+        fail("what comes after `--` is given to the program that `dyno run` starts. A built program takes it itself: `./program name=value`");
+    }
+    let given = given.unwrap_or_default();
     // a replay has the recording where the C code would be, and needs none
     let replay = cmd == "replay";
     let (recording, linked) = match (replay, linked) {
@@ -336,7 +354,19 @@ fn start() {
         // the recordings that tests give to the sensors
         for (at, span) in ck.recordings.clone() {
             match tape::read(&at) {
-                Ok(r) => ck.tapes.push(r),
+                Ok(r) => {
+                    // the test starts with what that run was started with
+                    for (name, value) in &r.settings {
+                        let no = match ck.settings.iter().position(|s| s.name == *name) {
+                            Some(k) => settings::read(&ck, k, value).err().map(|w| settings::why(&ck, &src, k, &w)),
+                            None => Some("the program has no such setting now".to_string()),
+                        };
+                        if let Some(no) = no {
+                            ck.errors.push(*diag("D064", span, format!("{at} was made with `{name}={value}`, and the program doesn't take that: {no}")));
+                        }
+                    }
+                    ck.tapes.push(r)
+                }
                 Err(e) => ck.errors.push(*diag("D064", span, e)),
             }
         }
@@ -454,7 +484,7 @@ fn start() {
             run::able(&ck, testing)
         };
         match able {
-            Ok(()) => exit(if testing { run::tests(&mut ck, &src) } else { run::main(&mut ck, &src) }),
+            Ok(()) => exit(if testing { run::tests(&mut ck, &src) } else { run::main(&mut ck, &src, &given) }),
             Err(why) if direct => {
                 eprintln!("{file} is not run directly: {why}");
                 exit(4)
@@ -664,6 +694,7 @@ fn start() {
         clean(0)
     }
     let mut run = Command::new(&exe);
+    run.args(&given);
     if let Some(r) = &recording {
         run.env("DYNO_REPLAY", r);
     }

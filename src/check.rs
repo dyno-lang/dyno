@@ -120,11 +120,21 @@ enum Step {
     Index,
 }
 
+/// A value the program is started with: its name, its value when nothing
+/// else is said, and where that value is written.
+pub struct Setting {
+    pub name: String,
+    pub value: TE,
+    pub written: Span,
+}
+
 pub struct Checker {
     pub structs: HashMap<String, Rc<Struct>>,
     pub enums: HashMap<String, Rc<Enum>>,
     pub ranges: HashMap<String, RangeDef>,
     pub consts: HashMap<String, TE>,
+    pub settings: Vec<Setting>,
+    pub unit_table: Vec<(String, Dim, f64)>,
     pub funcs: HashMap<String, Rc<Func>>,
     pub frames: HashMap<String, Span>,
     pub insts: Vec<FnInst>,
@@ -311,6 +321,8 @@ impl Checker {
             enums,
             ranges: HashMap::new(),
             consts: HashMap::new(),
+            settings: vec![],
+            unit_table: vec![],
             funcs: HashMap::new(),
             frames: HashMap::new(),
             insts: vec![],
@@ -502,6 +514,13 @@ impl Checker {
             };
             self.consts.insert(n.clone(), te(kind, v.ty, *s));
         }
+        self.unit_table = p.unit_table.clone();
+        for (n, _, _, s) in &p.settings {
+            claim(n, *s)?;
+            if self.funcs.contains_key(n) {
+                return err("D005", *s, format!("`{n}` is declared twice"));
+            }
+        }
         for r in &p.ranges {
             let lo = self.check(&r.lo, H::None)?;
             let hi = self.check(&r.hi, H::Ty(&lo.ty.clone()))?;
@@ -516,6 +535,28 @@ impl Checker {
                 return err("D009", r.span, format!("the range `{}` is empty", r.name));
             }
             self.ranges.insert(r.name.clone(), RangeDef { base: lo.ty, lo: a, hi: b });
+        }
+        for (n, ty, e, s) in &p.settings {
+            let ty = ty.as_ref().map(|t| self.ty(t, &Subst::new())).transpose()?;
+            let v = match &ty {
+                Some(t) => self.want(e, t)?,
+                None => self.check(e, H::None)?,
+            };
+            let base = match &v.ty {
+                Ty::Range(r) => self.ranges[&**r].base.clone(),
+                t => t.clone(),
+            };
+            if !matches!(base, Ty::Int(_) | Ty::F64 | Ty::Qty(_) | Ty::Bool | Ty::Str) {
+                return err_hint("D094", *s, format!("`{n}` is a `{}`, and a setting is written as one word when the program starts", v.ty), "a setting is a number, a measurement, a `bool` or a text");
+            }
+            let kind = match (&v.kind, fold(&v)) {
+                (E::Str(s), _) => E::Str(s.clone()),
+                (_, Some(Const::I(n))) => E::Int(n),
+                (_, Some(Const::F(n))) => E::Float(n),
+                (_, Some(Const::B(n))) => E::Bool(n),
+                _ => return err_hint("D094", e.span, format!("the value of `{n}` has to be written out here"), "it is what the setting is when nothing else is said, so it can't come from a sensor or a function"),
+            };
+            self.settings.push(Setting { name: n.clone(), value: te(kind, v.ty, *s), written: e.span });
         }
         let structs: Vec<Rc<Struct>> = p.structs.iter().map(|s| &s.name).chain(p.machines.iter().map(|m| &m.name)).map(|n| self.structs[n].clone()).collect();
         for s in structs {
@@ -2322,6 +2363,10 @@ impl Checker {
         if let Some(c) = self.consts.get(n) {
             return Ok(TE { span, ..c.clone() });
         }
+        if let Some(k) = self.settings.iter().position(|s| s.name == n) {
+            let which = te(E::Int(k as i128), Ty::Int(INT), span);
+            return Ok(te(E::Prim("setting", vec![which]), self.settings[k].value.ty.clone(), span));
+        }
         if n == "none" {
             if let H::Ty(t) = h {
                 let t = t.as_result().map_or(t, |r| r.0);
@@ -2713,6 +2758,15 @@ impl Checker {
                         return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`");
                     };
                     return self.call_fn(&d, None, &[], h, span);
+                }
+                if n == "setting'given" {
+                    let [(_, Expr { kind: EK::Ident(name), span: at }), (_, value)] = args else { unreachable!() };
+                    let Some(k) = self.settings.iter().position(|s| s.name == *name) else {
+                        return err_hint("D007", *at, format!("`{name}` is not a setting"), "`given` sets what a sensor reads, `given lid_closed() = true`, or what a setting is, `given speed = 0.1m/s`");
+                    };
+                    let t = self.settings[k].value.ty.clone();
+                    let v = self.want(value, &t)?;
+                    return Ok(te(E::Prim("setting_given", vec![te(E::Int(k as i128), Ty::Int(INT), span), v]), Ty::Unit, span));
                 }
                 if n == "recorded'given" {
                     let path = match args {

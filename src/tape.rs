@@ -10,6 +10,8 @@ pub struct Recording {
     /// Every reading of a sensor that is asked without values: how many seconds
     /// into the run it came, and its numbers, or `None` for no reading.
     pub readings: HashMap<String, Vec<(f64, Option<Vec<String>>)>>,
+    /// What the run was started with: the name of a setting and its value.
+    pub settings: Vec<(String, String)>,
 }
 
 pub const FIRST: &str = "dyno recording 1";
@@ -21,7 +23,7 @@ pub fn read(path: &str) -> Result<Recording, String> {
     if lines.next().map(str::trim) != Some(FIRST) {
         return Err(format!("{path} is not a recording that this dyno can read. One is made with `dyno run file.dy hw.c --record`"));
     }
-    let mut r = Recording { path: path.to_string(), head: vec![], readings: HashMap::new() };
+    let mut r = Recording { path: path.to_string(), head: vec![], readings: HashMap::new(), settings: vec![] };
     let mut maybe: HashMap<String, bool> = HashMap::new();
     let mut now = 0.0;
     for line in lines {
@@ -33,6 +35,11 @@ pub fn read(path: &str) -> Result<Recording, String> {
                     maybe.insert(rest.split('(').next().unwrap_or("").to_string(), line.ends_with('?'));
                 }
                 r.head.push(line.to_string());
+            }
+            Some("setting") => {
+                if let Some((name, value)) = line.strip_prefix("setting ").and_then(|l| l.split_once(' ')) {
+                    r.settings.push((name.to_string(), value.trim_end_matches(['\r', '\n']).to_string()));
+                }
             }
             Some("t") => now = words.next().and_then(|w| w.parse::<i64>().ok()).unwrap_or(0) as f64 * 1e-9,
             Some("s") => {

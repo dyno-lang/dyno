@@ -528,6 +528,9 @@ impl Gen<'_> {
             }
             list.push((format!("{lib}.{}(\"{}\", f)", if p.motor { "motor" } else { "sensor" }, p.name), quiet(&p.said)));
         }
+        if let Some(first) = self.ck.settings.first() {
+            list.push((format!("{lib}.dyno_set({}=...)", first.name), "what it is started with, if not what the program says".to_string()));
+        }
         if insts.iter().any(|f| f.name == "main" && !f.test) {
             list.push((format!("{lib}.main()"), "runs `main`".to_string()));
         }

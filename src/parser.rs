@@ -172,6 +172,17 @@ impl<'a> Parser<'a> {
                     let e = self.expr()?;
                     out.consts.push((n, ty, e, s));
                 }
+                // a word like any other, apart from the start of a line outside the functions
+                "setting" if matches!(self.toks.get(self.p + 1), Some(t) if matches!(t.tok, Tok::Ident(_)) && !t.nl) => {
+                    self.bump();
+                    let (n, s) = self.value_name("the name of a setting")?;
+                    let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+                    if !self.eat("=") {
+                        return err_hint("D003", self.span(), format!("expected `=`, found {}", self.show()), "a setting has a value for when nothing else is said: `setting speed = 0.2m/s`");
+                    }
+                    let e = self.expr()?;
+                    out.settings.push((n, ty, e, s));
+                }
                 "struct" => {
                     self.bump();
                     let (name, span) = self.type_name()?;
@@ -293,6 +304,8 @@ impl<'a> Parser<'a> {
         }
         out.tight.append(&mut self.done);
         out.units.extend(self.units.0.keys().cloned());
+        out.unit_table = self.units.0.iter().map(|(n, (d, k))| (n.clone(), *d, *k)).collect();
+        out.unit_table.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(())
     }
 
@@ -879,6 +892,13 @@ impl<'a> Parser<'a> {
                 return err_hint("D061", lo, "`given` is for tests", "it sets what a sensor reads, so it goes inside `test \"...\" { ... }`");
             }
             let call = self.postfix()?;
+            // `given speed = 0.1m/s`: a setting, as if the program had been started with it
+            if let (EK::Ident(_), true) = (&call.kind, self.is("=")) {
+                self.bump();
+                let value = self.expr()?;
+                let to = Expr { kind: EK::Ident("setting'given".into()), span: call.span };
+                return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), vec![(false, call), (false, value)]))));
+            }
             let EK::Call(f, mut args) = call.kind else { return err_hint("D003", call.span, "expected a sensor with `()`", shape) };
             let EK::Ident(n) = f.kind else { return err_hint("D003", f.span, "expected the name of a sensor", shape) };
             // `given recorded("run.rec")`: the sensors read what they read in that run
