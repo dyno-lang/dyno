@@ -3,11 +3,11 @@
 // and then what goes wrong, a port that is closed and an address and a name
 // that nobody has.
 //
-//   dyno run ask.dy
+//   dyno run ask.dy -- other=192.168.1.20 its_name=robot.local
 
-const OTHER = "192.168.1.20"            // the computer that runs echo.dy
-const ITS_NAME = "robot.local"          // and its name in the network
-const NOBODY = "192.168.1.251"          // an address in that network that no computer has
+setting other = "192.168.1.20"          // the computer that runs echo.dy
+setting its_name = "robot.local"        // and its name in the network
+setting nobody = "192.168.1.251"        // an address in that network that no computer has
 
 fn ms(t: s) -> float { round((t to ms) * 100.0) / 100.0 }
 
@@ -31,7 +31,7 @@ fn packets(sock: Udp, n: int, size: int) ! str {
     for i in 0..n {
         load[0] = u8(i % 256)
         let t = now()
-        sock.send("{OTHER}:9311", load)?
+        sock.send("{other}:9311", load)?
         if let p = sock.receive(300ms) {
             if p.data == load { times.push(now() - t) } else { wrong += 1 }
         } else {
@@ -84,17 +84,17 @@ fn much(conn: Tcp) ! str {
 
 fn tries() {
     let t0 = now()
-    match tcp_connect("{OTHER}:9399", 2s) {
+    match tcp_connect("{other}:9399", 2s) {
         ok(c) => print("a port with nothing on it: connected?")
         err(why) => print("a port with nothing on it: {why} ({ms(now() - t0)} ms)")
     }
     let t1 = now()
-    match tcp_connect("{NOBODY}:9310", 1s) {
+    match tcp_connect("{nobody}:9310", 1s) {
         ok(c) => print("an address with no computer: connected?")
         err(why) => print("an address with no computer: {why} ({ms(now() - t1)} ms)")
     }
     let t3 = now()
-    match tcp_connect("{ITS_NAME}:9310", 2s) {
+    match tcp_connect("{its_name}:9310", 2s) {
         ok(c) => {
             let took = now() - t3
             c.send("by name\n") else { print("by its name: no send") }
@@ -117,7 +117,7 @@ fn main() ! str {
     packets(sock, 300, 1200)?
     packets(sock, 100, 8000)?
 
-    let conn = tcp_connect("{OTHER}:9310", 2s)?
+    let conn = tcp_connect("{other}:9310", 2s)?
     lines(conn, 300)?
     much(conn)?
     conn.send("quiet\n")?
