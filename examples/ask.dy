@@ -1,0 +1,133 @@
+// Talks to `echo.dy` on another computer and says how long the answers took:
+// packets of three sizes, lines over a connection, a megabyte there and back,
+// and then what goes wrong, a port that is closed and an address and a name
+// that nobody has.
+//
+//   dyno run ask.dy
+
+const OTHER = "192.168.1.20"            // the computer that runs echo.dy
+const ITS_NAME = "robot.local"          // and its name in the network
+const NOBODY = "192.168.1.251"          // an address in that network that no computer has
+
+fn ms(t: s) -> float { round((t to ms) * 100.0) / 100.0 }
+
+fn report(what: str, times: [s], lost: int, wrong: int) {
+    if times.len == 0 {
+        print("{what}: no answer at all, {lost} lost")
+        return
+    }
+    var xs = times.copy()
+    xs.sort_by(fn(a, b) { a < b })
+    let worst = xs[xs.len - 1]
+    print("{what}: {times.len} came back, {lost} lost, {wrong} wrong. median {ms(xs[xs.len / 2])} ms, 95% {ms(xs[xs.len * 95 / 100])} ms, worst {ms(worst)} ms")
+}
+
+fn packets(sock: Udp, n: int, size: int) ! str {
+    var times: [s] = []
+    var lost = 0
+    var wrong = 0
+    var load: [u8] = []
+    for i in 0..size { load.push(u8(i % 251)) }
+    for i in 0..n {
+        load[0] = u8(i % 256)
+        let t = now()
+        sock.send("{OTHER}:9311", load)?
+        if let p = sock.receive(300ms) {
+            if p.data == load { times.push(now() - t) } else { wrong += 1 }
+        } else {
+            lost += 1
+        }
+    }
+    report("udp, {size} bytes", times, lost, wrong)
+}
+
+fn lines(conn: Tcp, n: int) ! str {
+    var times: [s] = []
+    for i in 0..n {
+        let line = "line {i} of {n}\n"
+        let t = now()
+        conn.send(line)?
+        var got = ""
+        while got.len < line.len {
+            let part = conn.receive(256, 500ms)?
+            if part.len == 0 { fail "no answer to line {i}" }
+            got = got + (part.text() else "?")
+        }
+        if got != line { fail "line {i} came back as {got}" }
+        times.push(now() - t)
+    }
+    report("tcp, a line", times, 0, 0)
+}
+
+// A megabyte out and back in pieces, and every byte is looked at.
+fn much(conn: Tcp) ! str {
+    var piece: [u8] = []
+    for i in 0..16384 { piece.push(u8(i * 7 % 256)) }
+    let t = now()
+    var back = 0
+    var bad = 0
+    for round in 0..64 {
+        conn.send(piece)?
+        var have = 0
+        while have < piece.len {
+            let part = conn.receive(65536, 2s)?
+            if part.len == 0 { fail "the answer stopped after {back} bytes" }
+            for b in part {
+                if b != piece[have % piece.len] { bad += 1 }
+                have += 1
+                back += 1
+            }
+        }
+    }
+    print("tcp, a megabyte there and back: {back} bytes, {bad} wrong, {ms(now() - t)} ms")
+}
+
+fn tries() {
+    let t0 = now()
+    match tcp_connect("{OTHER}:9399", 2s) {
+        ok(c) => print("a port with nothing on it: connected?")
+        err(why) => print("a port with nothing on it: {why} ({ms(now() - t0)} ms)")
+    }
+    let t1 = now()
+    match tcp_connect("{NOBODY}:9310", 1s) {
+        ok(c) => print("an address with no computer: connected?")
+        err(why) => print("an address with no computer: {why} ({ms(now() - t1)} ms)")
+    }
+    let t3 = now()
+    match tcp_connect("{ITS_NAME}:9310", 2s) {
+        ok(c) => {
+            let took = now() - t3
+            c.send("by name\n") else { print("by its name: no send") }
+            let got = c.receive(64, 500ms) else []
+            print("by its name: connected in {ms(took)} ms, {got.len} bytes back")
+            c.send("bye\n") else {}
+        }
+        err(why) => print("by its name: {why} ({ms(now() - t3)} ms)")
+    }
+    let t2 = now()
+    match tcp_connect("nobody-has-this-name.local:9310", 1s) {
+        ok(c) => print("a name nobody has: connected?")
+        err(why) => print("a name nobody has: {why} ({ms(now() - t2)} ms)")
+    }
+}
+
+fn main() ! str {
+    let sock = udp_open(0)?
+    packets(sock, 500, 16)?
+    packets(sock, 300, 1200)?
+    packets(sock, 100, 8000)?
+
+    let conn = tcp_connect("{OTHER}:9310", 2s)?
+    lines(conn, 300)?
+    much(conn)?
+    conn.send("quiet\n")?
+    let t = now()
+    let none_came = conn.receive(64, 500ms)?
+    print("after `quiet`: {none_came.len} bytes in {ms(now() - t)} ms")
+    conn.send("bye\n")?
+    match conn.receive(64, 2s) {
+        ok(b) => print("after `bye`: {b.len} bytes")
+        err(why) => print("after `bye`: {why}")
+    }
+    tries()
+}

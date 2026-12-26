@@ -1,0 +1,50 @@
+// Sends back what it gets, on UDP port 9311 and on TCP port 9310, for three
+// minutes. "quiet" gets no answer, and after "bye" it hangs up. `ask.dy` is
+// the other side, on another computer.
+//
+//   dyno run echo.dy
+
+fn serve(caller: Tcp) -> int {
+    var bytes = 0
+    var quiet = 0
+    while quiet < 5 {
+        match caller.receive(65536, 1s) {
+            ok(got) => {
+                if got.len == 0 {
+                    quiet += 1
+                } else {
+                    quiet = 0
+                    bytes += got.len
+                    let said = (got.text() else "").trim()
+                    if said == "bye" { return bytes }
+                    if said != "quiet" {
+                        caller.send(got) else { return bytes }
+                    }
+                }
+            }
+            err(why) => { return bytes }
+        }
+    }
+    bytes
+}
+
+fn main() ! str {
+    let sock = udp_open(9311)?
+    let server = tcp_listen(9310)?
+    print("listening")
+    var packets = 0
+    var callers = 0
+    var bytes = 0
+    let start = now()
+    while now() - start < 180s {
+        if let p = sock.receive(5ms) {
+            sock.send(p.from, p.data)?
+            packets += 1
+        }
+        if let caller = server.accept(0s) {
+            callers += 1
+            bytes += serve(caller)
+        }
+    }
+    print("{packets} packets, {callers} callers, {bytes} bytes")
+}
