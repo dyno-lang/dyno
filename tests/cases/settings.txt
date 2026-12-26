@@ -1,0 +1,100 @@
+=== what a setting is when nothing is said
+type Speed = -0.3rad/s..=0.3rad/s
+setting speed: Speed = 0.2rad/s
+setting other = "192.168.1.20"
+setting rounds = 3
+setting dry = false
+fn main() {
+    print("{speed} {other} {rounds} {dry}")
+    let twice = speed * 2.0
+    print(twice)
+}
+--- out
+0.2 rad/s 192.168.1.20 3 false
+0.4 rad/s
+=== a setting in a function and in a rule
+type Power = 0..=100
+setting most: Power = 60
+sensor fn lid_closed() -> bool
+motor fn pump(p: Power)
+    when p == 0 || (lid_closed() && p <= most)
+    off 0
+fn half() -> int { most / 2 }
+test "the rule asks the setting" {
+    given lid_closed() = true
+    assert pump(60)
+    assert !pump(61)
+    assert half() == 30
+}
+--- tests
+=== a test gives a setting, and the next test has the first value again
+setting reach = 40cm
+setting name = "left"
+test "another" {
+    given reach = 0.5m
+    given name = "right"
+    assert reach == 50cm
+    assert name == "right"
+}
+test "the first again" {
+    assert reach == 40cm
+    assert name == "left"
+}
+--- tests
+=== a test can't give a value that could be outside the range
+type Power = 0..=100
+setting most: Power = 60
+test "too much" {
+    let n = 101
+    given most = n
+}
+--- error D021 could be outside `Power`
+=== a setting keeps its type
+setting reach = 40cm
+fn main() {
+    let t: s = reach
+}
+--- error D011 expected `s`, found `m`
+=== a setting can't be changed
+setting rounds = 3
+fn main() {
+    rounds = 4
+}
+--- error D043 can't be assigned to
+=== the value of a setting is written out
+fn three() -> int { 3 }
+setting rounds = three()
+fn main() {}
+--- error D094 has to be written out
+=== outside its range from the start
+type Power = 0..=100
+setting most: Power = 160
+fn main() {}
+--- error D020 outside `Power`
+=== a setting is one word
+setting way = [1, 2]
+fn main() {}
+--- error D094 a number, a measurement, a `bool` or a text
+=== a name can be taken once
+setting reach = 40cm
+const reach = 3
+fn main() {}
+--- error D005 declared twice
+=== a setting and a function of one name
+setting reach = 40cm
+fn reach() -> int { 1 }
+fn main() {}
+--- error D005 declared twice
+=== given a name that is no setting
+const REACH = 40cm
+test "t" {
+    given REACH = 1m
+}
+--- error D007 is not a setting
+=== setting is still a name
+fn main() {
+    let setting = 3
+    print(setting + 1)
+}
+--- out
+4
