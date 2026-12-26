@@ -285,6 +285,43 @@ motor fn set_brake(on: bool) when true off true
 motor fn set_speed(v: Speed) when v == 0m/s || !sent(set_brake) off 0m/s
 ```
 
+A robot with several joints has the same motor and the same sensor several
+times. Say it once, with an enum first:
+
+```
+enum Joint { Pan, Shoulder, Elbow, Tilt }
+
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || abs(angle(j)) < 1.5rad
+    off 0rad/s
+```
+
+That is four sensors and four motors, one for each case, and each motor has
+the rule with its own joint in it: the elbow stops when the angle of the elbow
+is too far round or goes quiet, and the other three go on. Ask for one by its
+case, `speed(Joint.Pan, 0.1rad/s)`, or by a value:
+
+```
+for j in Joint.all {
+    let _ = speed(j, 0rad/s)
+}
+```
+
+- `sent(speed, Joint.Pan)` is what that one got last.
+- More than one enum can stand first, as in `motor fn wheel(s: Side, e: End,
+  v: Speed)`. A group has at most 64.
+- Each one is a motor or a sensor like any other, with a name made of the
+  group and the case: `speed_pan`, and `angle_left_knee` for a case
+  `LeftKnee`. A recording, a ROS 2 topic and a simulator call it by that name.
+- In C the group is one function, which is told the number of the case first,
+  from 0 in the order of the enum: `void speed(int j, double v)` and `bool
+  angle(int j, double *out)`.
+
+A group is new. It runs in the tests and against C code on a desk, and no
+robot has been moved with one yet.
+
 If a program is stuck for a tenth of a second while a motor is on, for example in
 a C function that doesn't return, Dyno turns the motors off and ends it. So a
 function from C has to come back quickly: read a slow camera before you start the
@@ -321,6 +358,7 @@ name. Put the C file after the program: `dyno run tank.dy tank.c`.
 | `-> T?` | `bool name(..., T *out)`, and `false` means no reading |
 | a point, and a vector | `const double p[3]`, and `double out[3]` when it comes back |
 | the way from one frame to another | `const double way[7]`, and `double out[7]` when it comes back |
+| the case of a group, as the `j` of `motor fn speed(j: Joint, v: Speed)` | `int`, the number of the case from 0 |
 
 A measurement reaches C as a plain number in metres, kilograms, seconds, amperes,
 kelvin and radians: `25cm` is `0.25`, `30deg` is `0.5236`, `60rpm` is `6.283`
@@ -479,7 +517,8 @@ name.
 | `export fn stop()` | in | std_msgs/Empty |
 
 A whole number travels as Int64 and a `bool` as Bool. A measurement is in the
-units of the table in "The C side".
+units of the table in "The C side". Each one of a group is a topic of its
+own: `speed_pan`, `speed_shoulder`, `angle_pan`.
 
 - A sensor gives `T?`, because a topic can be quiet. With `fresh` each message
   is one reading, so a topic that has gone quiet is a missing reading after
@@ -854,7 +893,9 @@ fn main() {
 }
 ```
 
-A `match` has to handle every case, `_ => ...` takes the rest. Lists also have
+A `match` has to handle every case, `_ => ...` takes the rest. For an enum
+whose cases hold no values, `Joint.all` is a list of every case in the order
+they are written. Lists also have
 `pop`, `clear`, `swap`, `reserve` and `copy`. `[int; 5]` has a fixed length and
 `[0; n]` repeats a value. `map`, `filter` and the other helpers that take a
 function are under Functions. `sum` and `dot` on floats add in eight rows side
@@ -1455,6 +1496,11 @@ test "the pump stops when the lid opens" {
   }
   ```
 - A sensor that takes values has a reading for each: `given angle(2) = 10deg`.
+- One of a group is given by its case, `given angle(Joint.Pan) = 10deg`, or by
+  a value, `given angle(j) = 10deg`. `sent(speed, Joint.Pan)` and
+  `all_sent(speed, Joint.Pan)` are what that one got. `changing by` needs the
+  case written out. A rule of a group counts as tried when it stopped one of
+  them.
 - A sensor that the test gave no reading fails it when it is read. Give one to
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
