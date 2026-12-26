@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""A stand-in for Pincer1's rosbridge, for trying pincer1.dy without the robot.
+"""A stand-in for Pincer1's rosbridge, for trying pincer1.dy and arm.dy without
+the robot.
 
-It speaks as much of the websocket and of rosbridge as pincer1_hw.c uses: it
-takes ServosPosition messages on /servo_controller, moves a made-up servo there
-over the time the message gives, and answers get_state with where that servo is,
-after a wait like the one the real robot has over Wi-Fi.
+It speaks as much of the websocket and of rosbridge as the C side uses: it
+takes ServosPosition messages on /servo_controller, moves made-up servos there
+over the time the message gives, and answers get_state with where those servos
+are, after a wait like the one the real robot has over Wi-Fi.
 
-  python3 standin.py [--port 9191] [--at 500] [--wall 560] [--quiet-after 3] [--hang-up-after 3]
+  python3 standin.py [--port 9191] [--at 500] [--wall 560] [--servo 19] [--quiet-after 3] [--hang-up-after 3]
 
---wall: the servo can't get past this count, as if something were in its way.
+The four servos of the arm start where the arm rests: 19 at 500, 20 at 500,
+21 at 125 and 22 at 600. --at and --wall are for one of them, 19 unless
+--servo says another.
+--wall: that servo can't get past this count, as if something were in its way.
 --quiet-after: from that many seconds on, the board stops answering.
 --hang-up-after: the link is closed then.
 
-Everything that comes in is printed with its time, and at the end what the
+Everything that comes in is printed with its time, and at the end what each
 servo was told: how far, and how fast at most.
 """
 import argparse
@@ -27,7 +31,8 @@ import time
 
 p = argparse.ArgumentParser()
 p.add_argument("--port", type=int, default=9191)
-p.add_argument("--at", type=float, default=500)
+p.add_argument("--at", type=float)
+p.add_argument("--servo", type=int, default=19)
 p.add_argument("--wall", type=float)
 p.add_argument("--quiet-after", type=float)
 p.add_argument("--hang-up-after", type=float)
@@ -35,16 +40,20 @@ p.add_argument("--wait", type=float, default=0.06, help="seconds an answer takes
 opt = p.parse_args()
 
 lock = threading.Lock()
-servo = {"at": opt.at, "from": opt.at, "to": opt.at, "since": 0.0, "over": 0.1}
-told = []  # (time, position)
+REST = {19: 500.0, 20: 500.0, 21: 125.0, 22: 600.0}
+if opt.at is not None:
+    REST[opt.servo] = opt.at
+servos = {i: {"at": at, "from": at, "to": at, "since": 0.0, "over": 0.1} for i, at in REST.items()}
+told = {i: [] for i in REST}  # (time, position)
 
 
-def where(now):
+def where(i, now):
     with lock:
+        servo = servos[i]
         part = min(1.0, (now - servo["since"]) / servo["over"]) if servo["over"] > 0 else 1.0
         at = servo["from"] + (servo["to"] - servo["from"]) * part
-        if opt.wall is not None:
-            at = min(at, opt.wall) if opt.at <= opt.wall else max(at, opt.wall)
+        if opt.wall is not None and i == opt.servo:
+            at = min(at, opt.wall) if REST[i] <= opt.wall else max(at, opt.wall)
         servo["at"] = at
         return at
 
@@ -99,10 +108,10 @@ def serve(conn, began):
             print(f"{t:7.3f}  advertise {msg['topic']}", flush=True)
         elif msg["op"] == "publish":
             for row in msg["msg"]["position"]:
-                at = where(now)
+                at = where(row["id"], now)
                 with lock:
-                    servo.update({"from": at, "to": float(row["position"]), "since": now, "over": float(msg["msg"]["duration"])})
-                told.append((t, float(row["position"])))
+                    servos[row["id"]].update({"from": at, "to": float(row["position"]), "since": now, "over": float(msg["msg"]["duration"])})
+                told[row["id"]].append((t, float(row["position"])))
                 print(f"{t:7.3f}  servo {row['id']} to {row['position']:.0f} in {msg['msg']['duration']} s (it is at {at:.1f})", flush=True)
         elif msg["op"] == "call_service":
             if opt.quiet_after is not None and t > opt.quiet_after:
@@ -110,10 +119,12 @@ def serve(conn, began):
 
             def answer(msg=msg):
                 time.sleep(max(0.02, random.gauss(opt.wait, opt.wait / 3)))
-                at = where(time.monotonic())
-                row = {"present_id": [], "target_id": [], "position": [int(round(at))], "offset": [], "voltage": [], "temperature": [], "position_limit": [], "voltage_limit": [], "max_temperature_limit": [], "enable_torque": [], "save_offset": [], "stop": []}
+                rows = []
+                for asked in msg["args"]["cmd"]:
+                    at = where(asked["id"], time.monotonic())
+                    rows.append({"present_id": [], "target_id": [], "position": [int(round(at))], "offset": [], "voltage": [], "temperature": [], "position_limit": [], "voltage_limit": [], "max_temperature_limit": [], "enable_torque": [], "save_offset": [], "stop": []})
                 try:
-                    say(conn, json.dumps({"op": "service_response", "service": msg["service"], "values": {"success": True, "state": [row]}, "result": True, "id": msg["id"]}))
+                    say(conn, json.dumps({"op": "service_response", "service": msg["service"], "values": {"success": True, "state": rows}, "result": True, "id": msg["id"]}))
                 except OSError:
                     pass
 
@@ -121,21 +132,24 @@ def serve(conn, began):
 
 
 def report():
-    if not told:
-        print("the servo was told nothing")
+    if not any(told.values()):
+        print("no servo was told anything")
         return
-    places = [p for _, p in told]
-    fastest = max((abs(b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(told, told[1:]) if b[0] - a[0] > 0.01), default=0.0)
-    step = max((abs(b - a) for a, b in zip(places, places[1:])), default=0.0)
-    print(f"told {len(told)} times, from {min(places):.0f} to {max(places):.0f} counts, biggest step {step:.0f}, fastest {fastest:.0f} counts/s ({fastest / 238.732:.2f} rad/s)")
-    print(f"the servo ended at {where(time.monotonic() + 1):.0f} counts")
+    for i, said in told.items():
+        if not said:
+            continue
+        places = [p for _, p in said]
+        fastest = max((abs(b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(said, said[1:]) if b[0] - a[0] > 0.01), default=0.0)
+        step = max((abs(b - a) for a, b in zip(places, places[1:])), default=0.0)
+        print(f"servo {i}: told {len(said)} times, from {min(places):.0f} to {max(places):.0f} counts, biggest step {step:.0f}, fastest {fastest:.0f} counts/s ({fastest / 238.732:.2f} rad/s)")
+        print(f"servo {i}: ended at {where(i, time.monotonic() + 1):.0f} counts")
 
 
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind(("127.0.0.1", opt.port))
 server.listen(1)
-print(f"a made-up robot at ws://127.0.0.1:{opt.port}, servo at {opt.at:.0f}", flush=True)
+print(f"a made-up robot at ws://127.0.0.1:{opt.port}, servo at {REST[opt.servo]:.0f}", flush=True)
 conn, _ = server.accept()
 began = time.monotonic()
 try:

@@ -1,34 +1,103 @@
 //! Runs examples/pincer1 against the stand-in for the robot that comes with it.
 
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn dyno() -> Command {
     Command::new(env!("CARGO_BIN_EXE_dyno"))
 }
 
-#[test]
-fn pincer1() {
-    // pincer1_hw.c uses sockets the way Unix has them
+fn here() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/pincer1")
+}
+
+fn python() -> Option<&'static str> {
+    // the C side uses sockets the way Unix has them
     if cfg!(windows) || std::env::var("CC").unwrap_or_default().contains("mingw") {
-        return;
+        return None;
     }
     let works = |p: &&str| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
-    let Some(python) = ["python3", "python"].into_iter().find(works) else {
+    let found = ["python3", "python"].into_iter().find(works);
+    if found.is_none() {
         println!("no Python, so the example was not run");
-        return;
-    };
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/pincer1");
-    for rules in ["pincer1.dy", "ros2/pan.dy"] {
-        let o = dyno().arg("test").arg(here.join(rules)).output().unwrap();
-        assert!(o.status.success(), "{rules}:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     }
+    found
+}
+
+fn tests_pass(rules: &str) {
+    let o = dyno().arg("test").arg(here().join(rules)).output().unwrap();
+    assert!(o.status.success(), "{rules}:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+
+fn built(program: &str, c: &str, dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let exe = dir.join("program");
+    let o = dyno().arg("build").arg(here().join(program)).arg(here().join(c)).arg("-o").arg(&exe).output().unwrap();
+    assert!(o.status.success(), "{program} doesn't build:\n{}", String::from_utf8_lossy(&o.stderr));
+    exe
+}
+
+struct Run {
+    code: Option<i32>,
+    /// what the program said about each move
+    ends: Vec<String>,
+    all: String,
+    robot: String,
+}
+
+impl Run {
+    /// The count at which the stand-in says a servo ended.
+    fn servo(&self, id: u32) -> Option<i32> {
+        let start = format!("servo {id}: ended at ");
+        self.robot.lines().find_map(|l| l.strip_prefix(&start)).and_then(|l| l.split(' ').next()?.parse().ok())
+    }
+
+    fn ended_like(&self, want: &[&str]) -> bool {
+        self.ends.len() == want.len() && self.ends.iter().zip(want).all(|(e, w)| w.split(" or ").any(|w| w == e))
+    }
+}
+
+/// One run of a built program against a stand-in that was started with `robot_args`.
+fn run(python: &str, exe: &Path, robot_args: &[&str]) -> Run {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut robot = Command::new(python).arg(here().join("standin.py")).args(["--port", &port.to_string()]).args(robot_args).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = BufReader::new(robot.stdout.take().unwrap());
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap(); // it prints one when it listens
+    let o = Command::new(exe).env("PINCER_URL", format!("ws://127.0.0.1:{port}")).env("PINCER_QUIET", "1").output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    let mut rest = String::new();
+    said.read_to_string(&mut rest).unwrap();
+    let _ = robot.wait();
+    Run {
+        code: o.status.code(),
+        ends: out.lines().skip(1).map(|l| l.split(':').next().unwrap().to_string()).collect(),
+        all: format!("with {robot_args:?} the program said\n{out}{}\nand the stand-in\n{rest}", String::from_utf8_lossy(&o.stderr)),
+        robot: rest,
+    }
+}
+
+/// On a machine that stands still for a third of a second a servo looks
+/// blocked, so a run that goes wrong gets a second try.
+fn twice(python: &str, exe: &Path, robot_args: &[&str], good: impl Fn(&Run) -> bool) {
+    for tries in 1..=2 {
+        let r = run(python, exe, robot_args);
+        if r.code == Some(0) && good(&r) {
+            return;
+        }
+        assert!(tries < 2, "{}", r.all);
+        println!("a second try, because {}", r.all);
+    }
+}
+
+#[test]
+fn pincer1() {
+    let Some(python) = python() else { return };
+    tests_pass("pincer1.dy");
+    tests_pass("ros2/pan.dy");
     let dir = std::env::temp_dir().join(format!("dyno-pincer1-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("pincer1");
-    let o = dyno().arg("build").arg(here.join("pincer1.dy")).arg(here.join("pincer1_hw.c")).arg("-o").arg(&exe).output().unwrap();
-    assert!(o.status.success(), "the example doesn't build:\n{}", String::from_utf8_lossy(&o.stderr));
+    let exe = built("pincer1.dy", "pincer1_hw.c", &dir);
 
     // what the stand-in is told, what the program says about each goal, and
     // between which counts the servo has to end
@@ -42,29 +111,7 @@ fn pincer1() {
         (&["--quiet-after", "2.5"], &["There", "Refused or Blind"], (400, 560)),
     ];
     for (robot_args, want, (low, high)) in runs {
-        // On a machine that stands still for a third of a second the servo looks
-        // blocked, so a run that goes wrong gets a second try.
-        for tries in 1..=2 {
-            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-            let mut robot = Command::new(python).arg(here.join("standin.py")).args(["--port", &port.to_string()]).args(robot_args).stdout(Stdio::piped()).spawn().unwrap();
-            let mut said = BufReader::new(robot.stdout.take().unwrap());
-            let mut line = String::new();
-            said.read_line(&mut line).unwrap(); // it prints one when it listens
-            let o = Command::new(&exe).env("PINCER_URL", format!("ws://127.0.0.1:{port}")).env("PINCER_QUIET", "1").output().unwrap();
-            let out = String::from_utf8_lossy(&o.stdout);
-            let mut rest = String::new();
-            said.read_to_string(&mut rest).unwrap();
-            let _ = robot.wait();
-            let ends: Vec<&str> = out.lines().skip(1).map(|l| l.split(':').next().unwrap()).collect();
-            let as_wanted = ends.len() == want.len() && ends.iter().zip(want).all(|(e, w)| w.split(" or ").any(|w| w == *e));
-            let at = rest.lines().find_map(|l| l.strip_prefix("the servo ended at ")).and_then(|l| l.split(' ').next()?.parse::<i32>().ok());
-            if o.status.code() == Some(0) && as_wanted && at.is_some_and(|c| low <= c && c <= high) {
-                break;
-            }
-            let all = format!("with {robot_args:?} the program said\n{out}{}\nand the stand-in\n{rest}", String::from_utf8_lossy(&o.stderr));
-            assert!(tries < 2, "{all}");
-            println!("a second try, because {all}");
-        }
+        twice(python, &exe, robot_args, |r| r.ended_like(want) && r.servo(19).is_some_and(|c| low <= c && c <= high));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
