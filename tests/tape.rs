@@ -143,26 +143,45 @@ fn stopped() {
     let dir = room("stopped");
     let exe = cart(&dir);
     let rec = dir.join("stuck.rec");
-    let (c, _, err) = record(&exe, "1", &rec);
-    assert!(c == 101 && err.contains("stuck for a tenth of a second"), "{err}");
-    let tape = std::fs::read_to_string(&rec).unwrap();
-    assert!(tape.contains("\nstop stuck ") && tape.ends_with("m drive 0\nend\n"), "{tape}");
+    for attempt in 0..=4 {
+        let (c, _, err) = record(&exe, "1", &rec);
+        assert!(c == 101 && err.contains("stuck for a tenth of a second"), "{err}");
+        let tape = std::fs::read_to_string(&rec).unwrap();
+        assert!(tape.contains("\nstop stuck ") && tape.ends_with("m drive 0\nend\n"), "{tape}");
+        // Only after how() returns 1 is the cart meant to get stuck in hang().
+        if tape.contains("\nx how = 1\n") || attempt == 4 {
+            break;
+        }
+    }
     let (c, _, said) = replay(&here().join("cart.dy"), &rec);
     assert!(c == 0 && said.ends_with("it was stuck for a tenth of a second with a motor on, and `hang` had not come back"), "{said}");
 
     for (signal, last) in [("-INT", "\nstop outside "), ("-KILL", "")] {
-        let rec = dir.join(format!("{signal}.rec"));
-        let mut p = Command::new(&exe).env("HOW", "0").env("DYNO_RECORD", &rec).stderr(std::process::Stdio::null()).spawn().unwrap();
-        // a runner that is busy starts it late, so wait for what it has written
-        for _ in 0..500 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            if std::fs::read_to_string(&rec).is_ok_and(|t| t.lines().count() > 250) {
-                break;
+        let mut attempt = 0;
+        let (rec, tape) = loop {
+            let rec = dir.join(format!("{signal}-{attempt}.rec"));
+            let mut p = Command::new(&exe).env("HOW", "0").env("DYNO_RECORD", &rec).stderr(std::process::Stdio::piped()).spawn().unwrap();
+            // a runner that is busy starts it late, so wait for what it has written
+            for _ in 0..500 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                if p.try_wait().unwrap().is_some() || std::fs::read_to_string(&rec).is_ok_and(|t| t.lines().count() > 250) {
+                    break;
+                }
             }
-        }
-        assert!(Command::new("kill").arg(signal).arg(p.id().to_string()).status().unwrap().success());
-        p.wait().unwrap();
-        let tape = std::fs::read_to_string(&rec).unwrap();
+            let running = p.try_wait().unwrap().is_none();
+            if running {
+                assert!(Command::new("kill").arg(signal).arg(p.id().to_string()).status().unwrap().success());
+            }
+            let o = p.wait_with_output().unwrap();
+            if attempt < 4 && String::from_utf8_lossy(&o.stderr).contains("stuck for a tenth of a second") {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200 * attempt));
+                continue;
+            }
+            assert!(running, "the cart ended before the signal: {}", String::from_utf8_lossy(&o.stderr));
+            let tape = std::fs::read_to_string(&rec).unwrap();
+            break (rec, tape);
+        };
         assert!(tape.contains(last) && tape.lines().count() > 200, "{tape}");
         assert_eq!(tape.ends_with("m drive 0\nend\n"), signal == "-INT");
         let (c, _, said) = replay(&here().join("cart.dy"), &rec);
@@ -191,5 +210,36 @@ fn in_a_test() {
     // built to run, the program doesn't need the recording
     let (c, _, said) = run(dyno().arg("check").arg(dir.join("lost.dy")));
     assert_eq!(c, 0, "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A signal that comes while a part of the recording is written. The part is on
+/// the recording once, and after a pause the program goes on as if nothing was.
+#[test]
+#[cfg(unix)]
+fn signal_in_a_write() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = room("late");
+    let exe = dir.join("late");
+    let (code, _, err) = run(dyno().arg("build").arg(here().join("late.dy")).arg(here().join("late.c")).arg("--record").arg("-o").arg(&exe));
+    assert_eq!(code, 0, "{err}");
+    for name in ["QUIT", "TSTP"] {
+        let rec = dir.join(format!("{name}.rec"));
+        let p = Command::new(&exe).env("AT", name).env("DYNO_RECORD", &rec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        if name == "TSTP" {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            assert!(Command::new("kill").args(["-CONT", &p.id().to_string()]).status().unwrap().success());
+        }
+        let o = p.wait_with_output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        match name {
+            "TSTP" => assert!(o.status.success() && out == "saw 1770\n", "after the pause: {:?} {out}\n{err}", o.status),
+            _ => assert_eq!(o.status.signal(), Some(3), "{out}\n{err}"),
+        }
+        let text = std::fs::read_to_string(&rec).unwrap();
+        assert_eq!((text.matches("\nstop outside ").count(), text.matches("\nend\n").count()), (1, 1), "{name}");
+        let (code, _, said) = replay(&here().join("late.dy"), &rec);
+        assert!(code == 0 && said.contains("It ended as it did then: it was stopped from outside"), "{name}: {code}\n{said}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

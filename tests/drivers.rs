@@ -227,7 +227,11 @@ fn rate(log: &Log, from: f64, to: f64) -> Option<f64> {
 /// of where it was by no more than the lead.
 fn comes_to_rest(f: &Family, log: &Log) -> Result<(), String> {
     check!(log.goals.len() > 10, "it was hardly sent anywhere:\n{}", log.text);
-    let last = &log.goals[log.goals.len() - 1];
+    at_last_goal(f, log)
+}
+
+fn at_last_goal(f: &Family, log: &Log) -> Result<(), String> {
+    let last = log.goals.last().ok_or("it was not sent anywhere")?;
     check!((0.0..LEAD * f.per_rad + 1.0).contains(&(last.goal - last.at)), "the last place is not a little ahead of the servo:\n{}", log.text);
     check!((log.ended_at - last.goal).abs() < 1.5, "the servo ended somewhere else:\n{}", log.text);
     Ok(())
@@ -257,26 +261,39 @@ fn reads(f: &Family) {
 /// value stops that.
 fn turns(f: &Family, standin: &[&str]) {
     let Some(python) = python() else { return };
-    twice("turns", || {
+    for attempt in 0..=4 {
         let s = StandIn::start(f, python, standin);
         let p = probe(f, &s.port, &["turn", "0.5", "0.7"]);
         let log = s.end();
-        check!(log.refused == 0 && log.power, "the stand-in saw\n{}", log.text);
-        let rate = rate(&log, 0.1, 0.6).ok_or("it was not sent anywhere")?;
-        check!((rate / f.per_rad - 0.5).abs() < 0.03, "{} rad/s and not 0.5:\n{}", rate / f.per_rad, log.text);
-        comes_to_rest(f, &log)?;
+        assert!(log.refused == 0 && log.power, "the stand-in saw\n{}", log.text);
         // once the call that stops it has come back, the place doesn't move any more
-        let (stopped, took) = p.stopped.ok_or("the probe didn't stop it")?;
-        check!(took < STOP + 0.01, "the stop took {took} s");
+        let (stopped, took) = p.stopped.expect("the probe didn't stop it");
+        assert!(took < STOP + 0.01, "the stop took {took} s");
         let after = log.goals.iter().filter(|g| g.t > stopped - log.clock + 0.002).count();
-        check!(after == 0, "sent on {after} times after the stop:\n{}\n{}", p.text, log.text);
+        assert!(after == 0, "sent on {after} times after the stop:\n{}\n{}", p.text, log.text);
+        assert!(p.longest < 0.005, "a call took {} s", p.longest);
+        at_last_goal(f, &log).unwrap();
+        let (first, last) = (p.angles.first().expect("no readings"), p.angles.last().unwrap());
+        assert!(first.1.abs() < 1e-4, "the readings:\n{}", p.text);
+
+        // The bus counts at most 50 ms towards a turn in one round. A longer
+        // gap on the stand-in's clock spoils the measurement of the speed.
+        let gap = log.goals.windows(2).any(|g| g[0].t < 0.6 && g[1].t > 0.1 && g[1].t - g[0].t > OLD);
+        // Sometimes even the last reading came well before the stop.
+        if attempt < 4 && gap && stopped - last.0 > OLD {
+            continue;
+        }
         // the readings follow the servo, and the last ones say where it stays
-        check!(p.angles.len() > 20, "few readings:\n{}", p.text);
-        let (first, last) = (p.angles[0].1, p.angles[p.angles.len() - 1].1);
-        check!(first.abs() < 1e-4 && (last - (log.ended_at - f.middle) / f.per_rad).abs() < 0.01, "the readings:\n{}", p.text);
-        check!(p.longest < 0.005, "a call took {} s", p.longest);
-        Ok(())
-    });
+        assert!((last.1 - (log.ended_at - f.middle) / f.per_rad).abs() < 0.01, "the readings:\n{}", p.text);
+        if attempt < 4 && gap {
+            continue;
+        }
+        assert!(log.goals.len() > 10, "it was hardly sent anywhere:\n{}", log.text);
+        assert!(p.angles.len() > 20, "few readings:\n{}", p.text);
+        let rate = rate(&log, 0.1, 0.6).expect("it was not sent anywhere");
+        assert!((rate / f.per_rad - 0.5).abs() < 0.03, "{} rad/s and not 0.5:\n{}", rate / f.per_rad, log.text);
+        break;
+    }
 }
 
 /// A servo that stands a little past the first step of its turn reads as

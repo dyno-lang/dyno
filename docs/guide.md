@@ -407,6 +407,10 @@ chip are linked somewhere else, and there it is not.
 
 Every `motor fn`, `sensor fn` and `extern fn` is one C function with the same
 name. Put the C file after the program: `dyno run tank.dy tank.c`.
+`dyno hw tank.dy` writes `tank_hw.c` to start from, with every function in it.
+As it is, a motor prints what it gets and a sensor with `T?` has no reading, so a
+rule that asks one keeps its motor off. A sensor that always answers ends the
+program until you have written it. A file that is there already is left alone.
 
 | in Dyno | in C |
 |---|---|
@@ -673,10 +677,13 @@ sensor fn angle(j: Joint) -> rad? fresh 300ms
   for `LeftKnee`, wherever that is in the message. It takes its place in the
   enum only when the message names nothing. Motors of a group write the names.
 - `stamped` is for a message with a header. For a sensor the stamp is the
-  moment the reading was taken, and `fresh` and `age` count from then: a
-  reading that was slow on its way is as old as it is. The clocks of the two
-  computers have to agree for that. For motors the node writes the time into
-  the stamp.
+  moment the reading was taken, and `fresh` and `age` count from then. If the
+  stamp is up to 100 ms ahead of the node's clock, the reading starts at age
+  zero. Further ahead, the node ignores the reading and warns once per sensor.
+  A zero or invalid stamp, or one no later than the last accepted stamp, gives
+  no new reading even after the last one runs out. A reading already taken goes
+  on ageing even if the ROS clock stops. For motors the node writes the time
+  into the stamp.
 - The line changes nothing anywhere else. In C, in a library, in a simulator
   and in a test the motor and the sensor are what they were.
 
@@ -837,7 +844,8 @@ here first.
 ## On a microcontroller
 
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
-system. Build `arm.c` with your firmware, next to the C functions of the motors
+system. A file with one of these names that `dyno` did not make is left alone,
+and the command says so. Build `arm.c` with your firmware, next to the C functions of the motors
 and sensors. `arm_main()` runs `main`, and every `export fn` can be called as
 in a library. A `setting` has its function as in a library too:
 `arm_dyno_set_speed(0.1)`, before `arm_main()`. Give the C compiler `-fwrapv -fno-strict-aliasing` for `arm.c`,
@@ -878,9 +886,10 @@ int main(void) {
 - `dyno_now` has to count on for as long as the program runs. A counter of
   microseconds in 32 bits starts again from zero after 71.6 minutes: count how
   often it did, and add that, so the time never goes back. If it does go back
-  by more than a millisecond, the program stops with a panic and the motors are
-  off. A clock that stands still looks like a very short moment, and nothing
-  notices that: no wait ends, and a reading stays fresh.
+  by more than a millisecond or gives a non-finite time, the program stops
+  with a panic and the motors are off. A clock that stands still looks like a
+  very short moment, and nothing notices that. No wait ends, and a reading
+  stays fresh.
 - After a panic the motors get their `off` values, then the message goes to
   `dyno_write`, then `dyno_halt` is called. It must not come back: blink a
   light, or restart the chip.
@@ -2055,6 +2064,7 @@ dyno safety file.dy           every motor with its rules, on one page
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno run file.dy hw.c -- speed=0.1rad/s  the same, with a setting
 dyno build file.dy hw.c       build a program to keep
+dyno hw file.dy               write a C file to start from, file_hw.c
 dyno run file.dy hw.c --record  the same, and it writes its run to a file
 dyno replay file.dy run.rec   play that run again, without the robot
 dyno lib file.dy              build a library for C and C++

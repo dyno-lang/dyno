@@ -66,6 +66,11 @@ fn join(parts: Vec<F>, both: bool) -> F {
             out.push(p);
         }
     }
+    // Removing a term can expose another group with our own operator.
+    // Flatten it now, before a parent treats it as the opposite operator.
+    if out.iter().any(|p| matches!((both, p), (true, F::All(_)) | (false, F::Any(_)))) {
+        return join(out, both);
+    }
     match out.len() {
         0 => none,
         1 => out.pop().unwrap(),

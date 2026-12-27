@@ -65,12 +65,15 @@ pub fn lex(src: &str, file: u32, from: u32, to: u32) -> Res<Vec<Token>> {
             }
             Tok::Ident(src[lo..i].to_string())
         } else if c == b'"' {
-            Tok::Str(string(src, &mut i, end).map_err(|(p, m)| diag("D002", sp(p, p + 1), m))?)
+            Tok::Str(string(src, &mut i, end, 0).map_err(|(p, m)| diag("D002", sp(p, p + 1), m))?)
         } else if let Some(op) = OPS.iter().find(|o| src.as_bytes()[i..end].starts_with(o.as_bytes())) {
             i += op.len();
             Tok::Op(op)
         } else {
             let ch = src[i..].chars().next().unwrap();
+            if ch == '#' {
+                return err_hint("D001", sp(i, i + 1), "unexpected character `#`", "a comment starts with `//`");
+            }
             return err("D001", sp(i, i + ch.len_utf8()), format!("unexpected character `{ch}`"));
         };
         out.push(Token { tok, span: sp(lo, i), nl });
@@ -126,7 +129,11 @@ fn number(b: &[u8], i: &mut usize, end: usize) -> Result<Tok, String> {
     }
 }
 
-fn string(src: &str, i: &mut usize, end: usize) -> Result<Vec<Piece>, (usize, String)> {
+/// How many texts can stand in the `{}` of each other.
+const INNER: u32 = 32;
+
+/// `deep` is how many texts this one stands in.
+fn string(src: &str, i: &mut usize, end: usize, deep: u32) -> Result<Vec<Piece>, (usize, String)> {
     let b = src.as_bytes();
     let start = *i;
     *i += 1;
@@ -170,7 +177,10 @@ fn string(src: &str, i: &mut usize, end: usize) -> Result<Vec<Piece>, (usize, St
                         b'}' => depth -= 1,
                         b'"' => {
                             let mut k = j;
-                            string(src, &mut k, end)?;
+                            if deep == INNER {
+                                return Err((j, "too many texts inside each other. Give one of them a name with `let`".into()));
+                            }
+                            string(src, &mut k, end, deep + 1)?;
                             j = k - 1;
                         }
                         _ => {}

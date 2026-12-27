@@ -13,6 +13,7 @@ mod parser;
 mod run;
 mod safety;
 mod settings;
+mod starter;
 mod tape;
 mod units;
 
@@ -38,6 +39,8 @@ dyno 0.5.0
                               them while a sensor is quiet
   dyno replay file.dy run.rec play a recorded run again, without the robot
   dyno emit file.dy           print the C code
+  dyno hw file.dy             write a C file to start from, file_hw.c, with a
+                              function for every motor and sensor
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno ros2 file.dy           write a ROS 2 package with the program as a node
@@ -144,6 +147,19 @@ fn bring(from: &Path, src: &Path, own: &[String], there: &mut HashMap<String, Pa
     let to = src.join(&name);
     let done = if out.is_empty() { std::fs::write(&to, &bytes) } else { std::fs::write(&to, out) };
     done.unwrap_or_else(|e| fail(&format!("can't write {}: {e}", to.display())));
+}
+
+/// Stops before anything is written over a file that is not from here. `arm.c`
+/// is what `dyno mcu arm.dy` writes, and often also the C code of the robot.
+fn only_own(files: &[PathBuf]) {
+    for f in files {
+        let Ok(had) = std::fs::read(f) else { continue };
+        let had = String::from_utf8_lossy(&had);
+        let signs = ["Made by `dyno ", "Written by `dyno ", RUNTIME.lines().next().unwrap_or_default()];
+        if !had.trim().is_empty() && !signs.iter().any(|s| had.contains(s)) {
+            fail(&format!("{} is there already, and it was not made by dyno, so nothing was written\n  = fix: give the new files another name with `-o`, or move that one", f.display()));
+        }
+    }
 }
 
 /// Writes the package: the program as C, the node around it, and what colcon
@@ -260,7 +276,17 @@ fn for_windows() -> bool {
 fn main() {
     // A program that runs in here and calls itself deeply needs a deep stack.
     #[cfg(not(target_family = "wasm"))]
-    if std::env::args().any(|a| a == "test" || a == "--direct") {
+    let direct = std::env::args().any(|a| a == "test" || a == "--direct");
+    // Every other command goes down a program that is nested, and the stack that
+    // a system gives by itself can be as small as a megabyte.
+    #[cfg(not(target_family = "wasm"))]
+    if !direct {
+        if let Ok(t) = std::thread::Builder::new().stack_size(64 << 20).spawn(start) {
+            exit(if t.join().is_ok() { 0 } else { 101 });
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    if direct {
         for mb in [1024, 256, 64] {
             run::STACK.store(mb << 20, std::sync::atomic::Ordering::Relaxed);
             if let Ok(t) = std::thread::Builder::new().stack_size(mb << 20).spawn(start) {
@@ -323,12 +349,22 @@ fn start() {
         print!("{GUIDE}");
         return;
     }
+    if rest.first().is_some_and(|c| c == "help") {
+        print!("{HELP}");
+        return;
+    }
+    let commands = ["run", "build", "test", "check", "safety", "emit", "hw", "lib", "mcu", "ros2", "sim", "replay"];
+    if let Some(cmd) = rest.first().filter(|c| !commands.contains(&c.as_str())) {
+        let near = commands.iter().chain(&["fmt", "guide"]).find(|c| check::close(c, cmd));
+        let near = near.map_or(String::new(), |c| format!("\n  = fix: did you mean `dyno {c}`?"));
+        fail(&format!("there is no command `{cmd}`{near}\n`dyno help` lists them"));
+    }
     let [cmd, file, linked @ ..] = rest.as_slice() else {
+        if let Some(cmd) = rest.first() {
+            fail(&format!("`dyno {cmd}` needs a file: `dyno {cmd} file.dy`"));
+        }
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "safety", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
-        fail(&format!("unknown command {cmd}\n\n{HELP}"));
-    }
     if given.is_some() && cmd != "run" {
         fail("what comes after `--` is given to the program that `dyno run` starts. A built program takes it itself: `./program name=value`");
     }
@@ -434,6 +470,24 @@ fn start() {
         print!("{}", safety::report(&program, &ck, &src, flags.contains("--json")));
         return;
     }
+    if cmd == "hw" {
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let at = PathBuf::from(output.unwrap_or_else(|| format!("{stem}_hw.c")));
+        let own = at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let program_name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let made = gen::generate(&mut ck, &src, false, false, Some("hw"), gen::For::C, gen::Tape::No);
+        let Some(text) = starter::file(&program_name, &own, &made.header, &program.funcs, MATH) else {
+            fail(&format!("{file} has no motor, no sensor and no `extern fn`, so it needs no C file"));
+        };
+        // somebody may have filled one in already
+        let new = std::fs::OpenOptions::new().write(true).create_new(true).open(&at);
+        match new.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
+            Ok(()) => println!("{} has a function for every motor and sensor. Fill it in, and run it with\n  dyno run {file} {}", at.display(), at.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => fail(&format!("{} is there already, and stays as it is\n  = fix: name another file with `-o`", at.display())),
+            Err(e) => fail(&format!("can't write {}: {e}", at.display())),
+        }
+        return;
+    }
     let as_lib = mcu || ros || sim || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
     // `-o out/arm` writes out/arm.h and out/libarm.a
     let lib_at = PathBuf::from(output.clone().unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned()));
@@ -464,6 +518,15 @@ fn start() {
         if let Some(f) = exported.iter().find(|f| sim && ["dyno_give", "dyno_how", "dyno_said", "dyno_lost"].contains(&f.name.as_str())) {
             fail(&format!("`{}` is a name that every library for a simulator has. Give the function another one", f.name));
         }
+    }
+    let next = |end: &str| lib_at.with_file_name(format!("{lib_name}.{end}"));
+    match cmd.as_str() {
+        "mcu" => only_own(&[next("c"), next("h")]),
+        "lib" if flags.contains("--python") => only_own(&[next("h"), next("py")]),
+        "lib" => only_own(&[next("h")]),
+        "sim" => only_own(&[next("py")]),
+        "ros2" => only_own(&[lib_at.join("CMakeLists.txt"), lib_at.join(format!("src/{lib_name}_node.cpp")), lib_at.join(format!("src/{lib_name}.h")), lib_at.join(format!("src/{lib_name}.dy.c"))]),
+        _ => {}
     }
     // a shared library is complete, so the C code of the motors and sensors is in it
     let shared = cmd == "sim" || (cmd == "lib" && (flags.contains("--shared") || flags.contains("--python")));
@@ -678,6 +741,9 @@ fn start() {
                     eprintln!("{} {} declared here, but no C code has {}", names.join(", "), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { "it" } else { "them" });
                     let how = if shared && !sim { " --shared" } else { "" };
                     eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c{how}`. `dyno test` needs none, there `given` says what a sensor reads");
+                    if linked.is_empty() {
+                        eprintln!("  = fix: `dyno hw {file}` writes such a file to start from");
+                    }
                     clean(3)
                 }
                 eprintln!("linking with the C code failed:\n{said}");
@@ -756,6 +822,7 @@ fn scratch() -> PathBuf {
     for _ in 0..100 {
         let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
         let dir = std::env::temp_dir().join(format!("dyno-{n:016x}"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut new = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);

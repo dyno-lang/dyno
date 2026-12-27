@@ -47,3 +47,9 @@ export fn give_up(code: int) {
 export fn crash() {
     fall_over()
 }
+
+extern fn hit_trap()
+
+export fn trap() {
+    hit_trap()
+}

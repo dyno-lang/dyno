@@ -1,0 +1,21 @@
+type Speed = -1.0..=1.0
+
+sensor fn class() -> bool? fresh 1s
+
+motor fn delete(v: Speed) when true off 0.0
+motor fn left(v: Speed) when true off 0.0
+    topic "motors" std_msgs/Float64.data
+motor fn right(v: Speed) when true off 0.0
+    topic "a/b" std_msgs/Float64.data
+motor fn front(v: Speed) when true off 0.0
+    topic "a_b" std_msgs/Float64.data
+
+fn main() {
+    if class() else false {
+        let _ = delete(0.1)
+        let _ = left(0.2)
+        let _ = right(0.3)
+        let _ = front(0.4)
+    }
+    sleep(1s)
+}

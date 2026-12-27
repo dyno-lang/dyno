@@ -122,6 +122,7 @@ impl Gen<'_> {
             if f.name != name && !f.name.ends_with("'run") {
                 continue;
             }
+            let symbol = self.driver_symbol(name, f.role);
             if let Role::Sensor(fresh) = f.role {
                 if !f.params.is_empty() {
                     wrong.push(format!("`{name}` is asked with a value, and a topic can't be asked. Only a `sensor fn` without values can come from a topic"));
@@ -140,11 +141,11 @@ impl Gen<'_> {
                     let message = format!("{}/{}", x.package, x.message);
                     writeln!(state, "Heard<{kept}> in_{name};").unwrap();
                     if fresh {
-                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;\n    {w}_dyno_taken(in_{name}.waited);\n    return true;\n}}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;\n    {w}_dyno_taken(in_{name}.waited);\n    return true;\n}}").unwrap();
                     } else {
-                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
                     }
-                    let age = if x.stamped { ", age" } else { "" };
+                    let age = if x.stamped { format!(", n, \"{name}\", stamp, age") } else { String::new() };
                     let line = match joint(x) {
                         Some((list, k, joint)) => format!("if (size_t i = place(m.name, \"{joint}\", {k}); i < m.{list}.size()) in_{name}.put(static_cast<{kept}>(m.{list}[i]){age});"),
                         None => {
@@ -178,16 +179,16 @@ impl Gen<'_> {
                 writeln!(state, "Heard<{kept}> in_{name};").unwrap();
                 if seven(t) {
                     // where the frame is, and its turn as x, y, z, w
-                    writeln!(theirs, "bool {name}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {symbol}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.translation.x, m.translation.y, m.translation.z, m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w}}); }});").unwrap();
                 } else if three(t) {
-                    writeln!(theirs, "bool {name}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {symbol}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.x, m.y, m.z}}); }});").unwrap();
                 } else {
                     if fresh {
-                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;{aged}\n    return true;\n}}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;{aged}\n    return true;\n}}").unwrap();
                     } else {
-                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
                     }
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put(m.data); }});").unwrap();
                 }
@@ -202,10 +203,10 @@ impl Gen<'_> {
                     };
                     let kept = wire.kept;
                     let message = format!("{}/{}", x.package, x.message);
-                    let id = x.topic.replace('/', "_");
+                    let id = sent_to.iter().position(|s| s.0 == x.topic).unwrap_or(sent_to.len());
                     writeln!(state, "std::atomic<{kept}> out_{name}{{}};").unwrap();
-                    writeln!(theirs, "void {name}({kept} v) {{\n    out_{name} = v;\n    share_{id}.changes++;\n}}").unwrap();
-                    match sent_to.iter_mut().find(|s| s.0 == x.topic) {
+                    writeln!(theirs, "void {symbol}({kept} v) {{\n    out_{name} = v;\n    share_{id}.changes++;\n}}").unwrap();
+                    match sent_to.get_mut(id) {
                         Some(s) => s.2.push(x.clone()),
                         None => sent_to.push((x.topic.clone(), message.replace('/', "::msg::"), vec![x.clone()])),
                     }
@@ -219,7 +220,7 @@ impl Gen<'_> {
                 };
                 let (kept, cpp) = (wire.kept, wire.cpp());
                 writeln!(state, "Sent<{cpp}, {kept}> out_{name};").unwrap();
-                writeln!(theirs, "void {name}({kept} v) {{ out_{name}.set(v); }}").unwrap();
+                writeln!(theirs, "void {symbol}({kept} v) {{ out_{name}.set(v); }}").unwrap();
                 writeln!(open, "    out_{name}.topic = node->create_publisher<{cpp}>(\"{name}\", 10);").unwrap();
                 writeln!(sends, "    out_{name}.send();").unwrap();
                 writeln!(close, "    out_{name}.topic.reset();").unwrap();
@@ -228,16 +229,18 @@ impl Gen<'_> {
             }
         }
         // one subscription for each message that sensors are in
-        for (topic, cpp, lines, stamped) in &heard_from {
-            let id = topic.replace('/', "_");
-            let (hold, age) = if *stamped { ("n = node.get()", "        double age = (n->now() - rclcpp::Time(m.header.stamp)).seconds();\n") } else { ("", "") };
+        for (id, (topic, cpp, lines, stamped)) in heard_from.iter().enumerate() {
+            let (hold, age) = if *stamped { ("n = node.get()", "        const auto &t = m.header.stamp;
+        const builtin_interfaces::msg::Time now = n->now();
+        int64_t stamp = t.sec < 0 || t.nanosec >= 1000000000 ? 0 : int64_t(t.sec) * 1000000000 + t.nanosec;
+        int64_t age = int64_t(now.sec) * 1000000000 + now.nanosec - stamp;
+") } else { ("", "") };
             let lines: String = lines.iter().map(|l| format!("        {l}\n")).collect();
             writeln!(open, "    auto heard_{id} = node->create_subscription<{cpp}>(\"{topic}\", rclcpp::SensorDataQoS(), [{hold}](const {cpp} &m) {{\n{age}{lines}    }});").unwrap();
         }
         // and one message for the motors that share a topic
         let mut stamps = false;
-        for (topic, cpp, motors) in &sent_to {
-            let id = topic.replace('/', "_");
+        for (id, (topic, cpp, motors)) in sent_to.iter().enumerate() {
             // a list is made as long as the furthest place that a motor has in it
             let mut room: Vec<(String, usize)> = vec![];
             let mut names: Vec<(usize, &str)> = vec![];
@@ -404,6 +407,7 @@ impl Gen<'_> {
             format!(
                 "    // Every call into the program is made on this thread. While a motor is
     // on, the program wants one at least every 50 ms.
+    std::atomic<bool> done{{false}};
     std::thread program([&] {{
         while (rclcpp::ok()) {{
             bool asked = false;
@@ -411,8 +415,13 @@ impl Gen<'_> {
             std::this_thread::sleep_for(10ms);
         }}
         {w}_dyno_stop();
+        done = true;
     }});
     rclcpp::spin(node);
+    // Shutdown has sent the off values. The watchdog is done too,
+    // so it cannot wake a call stuck in a driver.
+    for (int i = 0; i < 100 && !done; i++) std::this_thread::sleep_for(1ms);
+    if (!done) std::_Exit(0);
     program.join();
 "
             )
@@ -460,13 +469,27 @@ struct Heard {{
     std::chrono::steady_clock::time_point came;
     double waited = 0; // seconds between the message that `next` gave and the call that took it
 
-    // `age` is how old the stamp of the message calls the reading. A stamp from
-    // a clock that disagrees says nonsense, so an hour is the most.
-    void put(const T &v, double age = 0) {{
+    double initial_age = 0;
+    int64_t last_stamp = 0;
+    bool warned = false;
+
+    // Stamp and age are in nanoseconds. Unstamped topics use the time of receipt.
+    void put(const T &v, rclcpp::Node *node = nullptr, const char *name = nullptr, int64_t stamp = 0, int64_t age = 0) {{
+        if (node) {{
+            if (!stamp) return;
+            if (age < -100000000) {{
+                if (!warned) RCLCPP_WARN(node->get_logger(), \"`%s` has a stamp more than 100 ms in the future\", name);
+                warned = true;
+                return;
+            }}
+            // Even after the reading runs out, an earlier stamp can be a late message.
+            if (stamp <= last_stamp) return;
+            last_stamp = stamp;
+        }}
         std::lock_guard<std::mutex> hold(lock);
         last = v;
+        initial_age = age > 0 ? age * 1e-9 : 0;
         came = std::chrono::steady_clock::now();
-        if (age > 0) came -= std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(age < 3600 ? age : 3600));
         count++;
     }}
     // Every message once. The program keeps a reading for as long as `fresh`
@@ -477,7 +500,7 @@ struct Heard {{
         if (count == taken) return false;
         taken = count;
         v = last;
-        waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
+        waited = initial_age + std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
         return true;
     }}
     bool heard() {{
@@ -552,8 +575,14 @@ struct Shared {{
 {state}
 {senders}std::atomic<bool> spinning{{false}}, last_words{{false}}, said{{false}}, ended_well{{false}};
 
+// Shutdown may run on another thread while the timer is publishing.
+// Finish that message before sending the off values.
+std::mutex publishing;
 void send_motors() {{
-{sends}    if (last_words) said = true;
+    std::lock_guard<std::mutex> hold(publishing);
+    // Only a pass begun after the request can acknowledge every motor.
+    bool final_pass = last_words;
+{sends}    if (final_pass) said = true;
 }}
 
 // The program failed, and has given every motor its `off` value. The thread
@@ -561,20 +590,14 @@ void send_motors() {{
 void say_last_words() {{
     if (!spinning) return;
     last_words = true;
-    for (int i = 0; i < 100 && !said; i++) {{
+    // Allow for a slow send already in progress and the final send.
+    // A broken executor must not keep the process alive indefinitely.
+    for (int i = 0; i < 1000 && !said; i++) {{
         timespec t = {{0, 2000000}};
         nanosleep(&t, nullptr);
     }}
     timespec t = {{0, 20000000}};
     nanosleep(&t, nullptr);
-}}
-
-// The program was stuck or crashed. It comes here after its own handler.
-void failed(int s) {{
-    say_last_words();
-    if (s == SIGXCPU) _Exit(101);
-    signal(s, SIG_DFL);
-    raise(s);
 }}
 
 // A terminal that closed, a pipe that broke and their kind would end the
@@ -596,6 +619,8 @@ void at_exit() {{
 
 // The program calls these for its sensors and its motors.
 extern \"C\" {{
+void {w}_dyno_flush(void) {{ say_last_words(); }}
+
 {theirs}}}
 
 int main(int argc, char **argv) {{
@@ -609,8 +634,6 @@ int main(int argc, char **argv) {{
     // The program takes these signals at its first call, and passes them on
     // when it has turned its motors off.
     struct sigaction a = {{}};
-    a.sa_handler = failed;
-    for (int s : {{SIGXCPU, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}}) sigaction(s, &a, nullptr);
     a.sa_handler = ended;
     for (int s : {{SIGHUP, SIGQUIT, SIGPIPE, SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM, SIGPROF, SIGXFSZ}}) {{
         // only where nothing else was done with it, such as `nohup`

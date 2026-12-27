@@ -305,30 +305,47 @@ fn recorded() {
     let exe = dir.join("cart");
     dyno(&["build".as_ref(), tape.join("cart.dy").as_ref(), tape.join("cart.c").as_ref(), "--record".as_ref(), "-o".as_ref(), exe.as_ref()]);
     for name in ["QUIT", "TSTP"] {
-        let rec = dir.join(format!("{name}.rec"));
-        let mut p = Command::new(&exe).env("HOW", "0").env("DYNO_RECORD", &rec).process_group(0).stderr(Stdio::null()).spawn().unwrap();
-        // the cart runs for as long as it is left alone
-        let began = Instant::now();
-        while std::fs::read_to_string(&rec).map_or(0, |t| t.lines().count()) < 300 {
-            assert!(began.elapsed().as_secs() < 20, "the cart writes nothing down");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let pid = p.id().to_string();
-        let send = |name: &str| assert!(Command::new("kill").arg(format!("-{}", number(name))).arg(&pid).status().unwrap().success());
-        send(name);
-        if name == "TSTP" {
-            // it goes on after the pause, and nothing of that is written down
-            while !std::fs::read_to_string(&rec).unwrap().ends_with("\nend\n") {
-                assert!(began.elapsed().as_secs() < 20, "the recording has no end");
+        let mut attempt = 0;
+        let (rec, text) = loop {
+            let rec = dir.join(format!("{name}-{attempt}.rec"));
+            let mut p = Command::new(&exe).env("HOW", "0").env("DYNO_RECORD", &rec).process_group(0).stderr(Stdio::piped()).spawn().unwrap();
+            // the cart runs for as long as it is left alone, unless the watcher stops it first
+            let began = Instant::now();
+            while std::fs::read_to_string(&rec).map_or(0, |t| t.lines().count()) < 300 && p.try_wait().unwrap().is_none() {
+                assert!(began.elapsed().as_secs() < 20, "the cart writes nothing down");
                 std::thread::sleep(Duration::from_millis(20));
             }
-            send("CONT");
-            std::thread::sleep(Duration::from_millis(200));
-            assert!(p.try_wait().unwrap().is_none());
-            let _ = p.kill();
-        }
-        p.wait().unwrap();
-        let text = std::fs::read_to_string(&rec).unwrap();
+            let pid = p.id().to_string();
+            let send = |name: &str| assert!(Command::new("kill").arg(format!("-{}", number(name))).arg(&pid).status().unwrap().success());
+            let mut continued = false;
+            let running = p.try_wait().unwrap().is_none();
+            if running {
+                send(name);
+                if name == "TSTP" {
+                    // it goes on after the pause, and nothing of that is written down
+                    while !std::fs::read_to_string(&rec).unwrap().ends_with("\nend\n") {
+                        assert!(began.elapsed().as_secs() < 20, "the recording has no end");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    send("CONT");
+                    std::thread::sleep(Duration::from_millis(200));
+                    continued = p.try_wait().unwrap().is_none();
+                    let _ = p.kill();
+                }
+            }
+            let o = p.wait_with_output().unwrap();
+            if attempt < 4 && String::from_utf8_lossy(&o.stderr).contains(STUCK) {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(200 * attempt));
+                continue;
+            }
+            assert!(running, "the cart ended before the signal: {}", String::from_utf8_lossy(&o.stderr));
+            if name == "TSTP" {
+                assert!(continued);
+            }
+            let text = std::fs::read_to_string(&rec).unwrap();
+            break (rec, text);
+        };
         assert!(text.contains("\nstop outside ") && text.ends_with("m drive 0\nend\n") && text.lines().count() > 200, "{name}\n{text}");
         let o = Command::new(env!("CARGO_BIN_EXE_dyno")).arg("replay").arg(tape.join("cart.dy")).arg(&rec).output().unwrap();
         let said = String::from_utf8_lossy(&o.stderr);

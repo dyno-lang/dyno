@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <thread>
 
 namespace builtin_interfaces {
 namespace msg {
@@ -49,7 +50,8 @@ struct Time {
 };
 
 namespace stand_in {
-inline double clock() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+inline bool frozen = false;
+inline double clock() { return frozen ? 1000.0 : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 inline std::atomic<bool> running{false}, over{false};
 inline std::atomic<bool> told{false}; // to end, by Ctrl+C
 inline std::atomic<size_t> listeners{1};
@@ -66,6 +68,7 @@ inline void init(int argc, char **argv) {
         std::string a = argv[i + 1];
         if (std::string(argv[i]) == "-p" && a.find(":=") != std::string::npos) stand_in::given[a.substr(0, a.find(":="))] = a.substr(a.find(":=") + 2);
     }
+    stand_in::frozen = stand_in::given.count("freeze_clock");
     stand_in::running = true;
     struct sigaction a = {};
     a.sa_handler = [](int) { stand_in::told = true; };
@@ -92,6 +95,16 @@ struct Publisher {
     std::string topic;
     size_t get_subscription_count() const { return stand_in::listeners; }
     void publish(const M &m) {
+        static std::atomic<bool> first{true};
+        auto delay = stand_in::given.find("slow_ms");
+        if (delay != stand_in::given.end()) {
+            bool initial = first.exchange(false);
+            if (initial) {
+                puts("publishing");
+                fflush(stdout);
+            }
+            if (initial || stand_in::given.count("slow_all")) std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(delay->second)));
+        }
         std::lock_guard<std::mutex> hold(stand_in::out);
         printf("%s ", topic.c_str());
         m.write(stdout);
@@ -151,13 +164,14 @@ struct Node {
 };
 
 inline void spin(std::shared_ptr<Node>) {
+    // As in ROS, shutdown can run while the executor is publishing.
+    std::thread signals([] {
+        while (ok() && !stand_in::told) usleep(1000);
+        if (stand_in::told) shutdown();
+    });
     std::string kept;
     int in = 0;
     while (ok()) {
-        if (stand_in::told) {
-            shutdown();
-            break;
-        }
         for (auto &t : stand_in::timers) t();
         pollfd p = {in, POLLIN, 0};
         if (poll(&p, 1, 2) <= 0) {
@@ -184,6 +198,7 @@ inline void spin(std::shared_ptr<Node>) {
             }
         }
     }
+    signals.join();
 }
 
 } // namespace rclcpp

@@ -2,7 +2,7 @@
 //! there is a compiler for it. Each run of the host goes wrong in another way.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 fn cc() -> String {
     std::env::var("CC").unwrap_or_else(|_| if cfg!(windows) { "gcc" } else { "cc" }.into())
@@ -22,7 +22,10 @@ fn windows() -> bool {
 }
 
 fn run(c: &mut Command) -> (i32, String, String) {
-    let o = c.output().unwrap();
+    result(c.output().unwrap())
+}
+
+fn result(o: Output) -> (i32, String, String) {
     let s = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n").trim_end().to_string();
     (o.status.code().unwrap_or(-1), s(&o.stdout), s(&o.stderr))
 }
@@ -43,12 +46,27 @@ fn host(compiler: &str, dir: &Path, name: &str, more: &[&str]) -> Option<std::pa
     Some(exe)
 }
 
+const STUCK: &str = "stuck for a tenth of a second";
+
+// A machine that stands still can make even a host that calls on time look stuck.
+fn run_host(c: &mut Command, what: &str) -> Output {
+    let mut attempt = 0;
+    loop {
+        let o = c.output().unwrap();
+        if what.ends_with("stuck") || o.status.code() != Some(101) || !String::from_utf8_lossy(&o.stderr).contains(STUCK) {
+            return o;
+        }
+        assert!(attempt < 4, "`{what}`: {}", String::from_utf8_lossy(&o.stderr));
+        attempt += 1;
+    }
+}
+
 fn start(exe: &Path, what: &str) -> (i32, String, String) {
     let mut p = if let Ok(r) = std::env::var("RUN") { Command::new(r) } else { Command::new(exe) };
     if std::env::var("RUN").is_ok() {
         p.arg(exe);
     }
-    run(p.arg(what))
+    result(run_host(p.arg(what), what))
 }
 
 const BEGIN: &str = "pump 100\nasked for 250: 1\npower now 100\nmissing 0.30 m\nlight 0\n";
@@ -60,7 +78,7 @@ fn check(exe: &Path) {
         ("early", Some(0), "pump 0\npump 0\nasked with the lid open: 0\nthird is 3\npump 0", ""),
         ("after", Some(0), "pump 0\nasked after the end: 0", ""),
         ("exit", Some(3), "pump 0\nlight 1", ""),
-        ("stuck", Some(101), "pump 0\nlight 1", "stuck for a tenth of a second"),
+        ("stuck", Some(101), "pump 0\nlight 1", STUCK),
         ("crash", None, "pump 0\nlight 1", ""),
         ("failed", Some(4), "pump 0\nlight 1\nasked after it failed: 0", ""),
         ("rest", Some(0), "pump 0\nlight 1\npump 30\nasked after a rest: 1\npump 0\npump 0\nasked with the lid open: 0\nthird is 3\npump 0", ""),
@@ -169,24 +187,23 @@ fn two_libraries() {
     // what goes wrong, with the fan on its own thread or not, the exit code, and
     // what it prints after both motors are on. The two `off` values come in any order.
     let began = ["pump 50", "pump: 1", "fan 5", "fan: 1"];
-    let stuck = "stuck for a tenth of a second";
     let mut all = vec![("exit", "", Some(3), vec![], "")];
     if !windows() {
         for threads in ["", "threads"] {
-            all.push(("pump-stuck", threads, Some(101), vec![], stuck));
-            all.push(("fan-stuck", threads, Some(101), vec![], stuck));
+            all.push(("pump-stuck", threads, Some(101), vec![], STUCK));
+            all.push(("fan-stuck", threads, Some(101), vec![], STUCK));
             all.push(("ctrlc", threads, Some(0), vec!["heard 1, pump: 0", "fan at the end: 0"], ""));
         }
         all.push(("crash", "", None, vec![], ""));
     }
     for (what, threads, code, more, err) in all {
-        let o = Command::new(&exe).arg(what).arg(threads).output().unwrap();
+        let o = run_host(Command::new(&exe).arg(what).arg(threads), what);
         let (s, out, e) = (o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         let mut got: Vec<&str> = out.lines().collect();
         let mut want: Vec<&str> = began.iter().chain(&["pump 0", "fan 0"]).chain(&more).copied().collect();
         got.sort();
         want.sort();
-        let good = code.map_or(s != Some(0), |c| s == Some(c)) && got == want && e.matches(stuck).count() == usize::from(!err.is_empty());
+        let good = code.map_or(s != Some(0), |c| s == Some(c)) && got == want && e.matches(STUCK).count() == usize::from(!err.is_empty());
         assert!(good, "`{what} {threads}` ended with {s:?}\n{out}\n{e}");
     }
 
@@ -248,6 +265,38 @@ fn from_python() {
     // without the C code of the pump there is no shared library
     let (s, _, e) = run(dyno().arg("lib").arg(here.join("pump.dy")).arg("--shared").arg("-o").arg(dir.join("alone")));
     assert!(s == 3 && e.contains("no C code has them"), "{s}\n{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A name that is fine in Dyno can be a word of C or C++. The header is for both.
+#[test]
+fn keywords() {
+    let words = [
+        "alignas", "alignof", "and", "asm", "auto", "bitand", "bitor", "case", "catch", "char", "class", "compl", "constexpr", "decltype", "default", "delete",
+        "do", "double", "explicit", "extern", "friend", "goto", "inline", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "operator", "or",
+        "private", "protected", "public", "register", "restrict", "short", "signed", "sizeof", "static", "static_assert", "switch", "template", "this",
+        "thread_local", "throw", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "xor",
+    ];
+    let dir = std::env::temp_dir().join(format!("dyno-keywords-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut program = String::from("type P = 0..=9\nextern fn delete()\nextern fn using(x: int) -> int\n");
+    for (k, w) in words.iter().enumerate() {
+        if !["delete", "using"].contains(w) {
+            program += &format!("setting {w} = {k}\n"); // those two are functions here
+        }
+        program += &format!("motor fn motor{k}({w}: P)\n    when true\n    off 0\nexport fn ask{k}({w}: int) {{ motor{k}(P.clamp({w})) }}\n");
+    }
+    std::fs::write(dir.join("words.dy"), program + "export fn go() -> int {\n    delete()\n    using(1)\n}\n").unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(dir.join("words.dy")).arg("-o").arg(dir.join("words")));
+    assert!(s == 0, "the library doesn't build\n{e}");
+    std::fs::write(dir.join("host.c"), "#include \"words.h\"\nint main(void) { return words_dyno_set_explicit(3) != 0; }\n").unwrap();
+    for (compiler, more) in [(cc(), &[][..]), (cxx(), &["-x", "c++", "-std=c++17"][..])] {
+        let Ok(o) = Command::new(&compiler).args(more).arg("-fsyntax-only").arg(dir.join("host.c")).output() else {
+            println!("no {compiler}, so the header wasn't tried with it");
+            continue;
+        };
+        assert!(o.status.success(), "{compiler} doesn't take the header:\n{}", String::from_utf8_lossy(&o.stderr));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

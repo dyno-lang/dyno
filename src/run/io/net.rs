@@ -231,6 +231,13 @@ impl<'a> Run<'a> {
             s.set_nonblocking(true).map_err(|e| why(&e))?;
             Ok((s.local_addr().map_err(|e| why(&e))?.port() as i128, Port::Udp(s)))
         } else {
+            // macOS and Windows give out a port that another program has at 127.0.0.1, as in the C
+            if cfg!(any(target_os = "macos", windows)) && port != 0 {
+                match TcpListener::bind((Ipv4Addr::LOCALHOST, port as u16)) {
+                    Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(why(&e)),
+                    _ => {}
+                }
+            }
             let s = TcpListener::bind(at).map_err(|e| why(&e))?;
             s.set_nonblocking(true).map_err(|e| why(&e))?;
             Ok((s.local_addr().map_err(|e| why(&e))?.port() as i128, Port::Listener(s)))

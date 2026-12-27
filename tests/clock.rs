@@ -34,5 +34,10 @@ fn goes_back() {
     let (code, out, err) = with("wraps");
     assert_eq!((code, out.as_str()), (101, "drive 0.5\ndrive 0"), "{err}");
     assert!(err.contains("the clock went back"), "{err}");
+    for bad in ["nan", "infinite"] {
+        let (code, out, err) = with(bad);
+        assert_eq!((code, out.as_str()), (101, "drive 0.5\ndrive 0"), "{bad}: {err}");
+        assert!(err.contains("the clock gave no finite time"), "{err}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

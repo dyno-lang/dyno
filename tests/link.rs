@@ -123,3 +123,51 @@ fn scratch_folder() {
     assert!(code == 0 && out == "700", "{code} {out} {said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What `dyno` writes next to a program can have the name of a file that
+/// somebody wrote by hand: `arm.c` is where the C code of a robot often is.
+#[test]
+fn files_of_others() {
+    let dir = room("others");
+    let p = file(&dir, "arm.dy", "type P = 0..=9\nmotor fn go(p: P)\n    when true\n    off 0\nexport fn start() { go(3) }\n");
+    let hw = file(&dir, "hw.c", "#include <stdint.h>\nvoid go(int64_t p) { (void)p; }\n");
+    let mine = "// my own\n";
+    let (arm, hw, p) = (dir.join("arm"), hw.to_str().unwrap().to_string(), p.to_str().unwrap().to_string());
+    let made: [(&[&str], &str); 5] = [(&["mcu", &p], "arm.c"), (&["mcu", &p], "arm.h"), (&["lib", &p], "arm.h"), (&["lib", &p, &hw, "--python"], "arm.py"), (&["sim", &p], "arm.py")];
+    for (args, name) in made {
+        for f in ["arm.c", "arm.h", "arm.py"] {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        let at = file(&dir, name, mine);
+        let (code, _, said) = run(dyno().args(args).arg("-o").arg(&arm));
+        assert!(code == 1 && said.contains("was not made by dyno"), "{args:?} over {name}: {code}\n{said}");
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), mine, "{args:?} wrote over {name}");
+        // nothing else is left half done
+        assert!(["arm.c", "arm.h", "arm.py"].iter().filter(|f| dir.join(f).exists()).count() == 1, "{args:?}");
+        // and what it made itself it makes again, as often as it is asked
+        std::fs::remove_file(&at).unwrap();
+        for _ in 0..2 {
+            let (code, _, said) = run(dyno().args(args).arg("-o").arg(&arm));
+            assert_eq!(code, 0, "{args:?}: {said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder that already has a package of somebody else.
+#[test]
+fn package_of_others() {
+    let dir = room("package");
+    let p = file(&dir, "arm.dy", "type P = 0..=9\nmotor fn go(p: P)\n    when true\n    off 0\nexport fn start() { go(3) }\n");
+    std::fs::create_dir_all(dir.join("arm")).unwrap();
+    let at = file(&dir.join("arm"), "CMakeLists.txt", "project(mine)\n");
+    let (code, _, said) = run(dyno().arg("ros2").arg(&p).arg("-o").arg(dir.join("arm")));
+    assert!(code == 1 && said.contains("was not made by dyno"), "{code}\n{said}");
+    assert!(std::fs::read_to_string(&at).unwrap() == "project(mine)\n" && !dir.join("arm/src").exists());
+    std::fs::remove_file(&at).unwrap();
+    for _ in 0..2 {
+        let (code, _, said) = run(dyno().arg("ros2").arg(&p).arg("-o").arg(dir.join("arm")));
+        assert_eq!(code, 0, "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

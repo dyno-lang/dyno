@@ -588,7 +588,6 @@ fn main() {
 #[test]
 fn a_listener_again() {
     let dir = room("again");
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let text = "fn main() ! str {
     let server = tcp_listen(PORT)?
     let conn = tcp_connect(\"127.0.0.1:PORT\", 5s)?
@@ -598,10 +597,33 @@ fn a_listener_again() {
     }
 }
 ";
-    let p = program(&dir, "again.dy", &text.replace("PORT", &port.to_string()));
+    // a port that is free now can be somebody else's a moment later
+    let free = || program(&dir, "again.dy", &text.replace("PORT", &TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string()));
+    let mut p = free();
+    for _ in 0..4 {
+        if !run(dyno().arg("run").arg(&p).current_dir(&dir)).2.contains(": taken") {
+            break;
+        }
+        p = free();
+    }
     for _ in 0..3 {
         let (code, out, err) = both(&p, &dir, || {});
         assert_eq!((code, out.as_str()), (0, "[120]"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A port that another program has is taken, also when that one listens at
+/// 127.0.0.1 only. macOS and Windows would give it out, and the callers would go there.
+#[test]
+fn a_port_that_is_taken() {
+    let dir = room("taken");
+    for host in ["127.0.0.1:0", "0.0.0.0:0"] {
+        let other = TcpListener::bind(host).unwrap();
+        let port = other.local_addr().unwrap().port();
+        let p = program(&dir, "taken.dy", &format!("fn main() {{\n    match tcp_listen({port}) {{\n        ok(_) => print(\"listens\")\n        err(e) => print(e)\n    }}\n}}\n"));
+        let (code, out, err) = both(&p, &dir, || {});
+        assert_eq!((code, out), (0, format!("can't listen on port {port}: taken")), "{host} {err}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

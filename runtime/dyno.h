@@ -172,6 +172,7 @@ static volatile bool dy_ended;
 #ifdef DY_RECORD
 #ifndef _WIN32
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 #endif
 #ifndef O_BINARY
@@ -185,6 +186,15 @@ static volatile size_t dy_rec_whole, dy_rec_at;
 static double dy_rec_start, dy_rec_saved;
 
 static void dy_rec_save(void) {
+#ifndef _WIN32
+    // A signal comes when `write` is just done, and what it does writes too. It
+    // has to wait until it is noted here what is in the file: a part would be
+    // there twice, and a program that goes on after a pause would count wrong.
+    // If the disk hangs, another thread turns the motors off all the same.
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+#endif
     size_t done = 0, n = dy_rec_whole;
     while (done < n) {
         long k = (long)write(dy_rec_fd, dy_rec_buf + done, (unsigned)(n - done));
@@ -194,6 +204,9 @@ static void dy_rec_save(void) {
     memmove(dy_rec_buf, dy_rec_buf + n, dy_rec_at - n);
     dy_rec_at -= n;
     dy_rec_whole = 0;
+#ifndef _WIN32
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+#endif
 }
 static void dy_rec_text(const char *s) {
     size_t n = strlen(s);
@@ -646,9 +659,10 @@ static void dy_at_exit(void) { dy_shut_down(true); } // C code called `exit`
 
 #ifdef DY_HOST_CLOCK
 extern double dyno_now(void);
+static double dy_host_now(void);
 static double dy_next_look;
 static void dy_look(void) {
-    double t = dyno_now();
+    double t = dy_host_now();
     if (t < dy_next_look && dy_next_look - t <= 0.005) return;
     dy_next_look = t + 0.005;
     if (dy_motors_on()) dy_check();
@@ -973,6 +987,14 @@ static void dy_killed(int s) {
     dy_shut_down(true);
 #ifdef DY_RECORD
     dy_rec_exit();
+#endif
+#ifdef DY_ROS
+    // A default action ends the node before its timer can send the off
+    // values. Ask the executor to send them before passing the signal on.
+    if (s == SIGXCPU || dy_fault(s) || dy_before[s].sa_handler == SIG_DFL) {
+        extern void DY_API(flush)(void);
+        DY_API(flush)();
+    }
 #endif
     if (s == SIGXCPU) {
 #ifdef DY_LIB
@@ -2002,6 +2024,13 @@ static double dy_host_now(void) {
     static double last;
     static bool any;
     double t = dyno_now();
+    DY_IF_NOT(isfinite(t)) {
+#ifdef DY_MOTORS
+        // Turning motors off can ask for the time again for their history.
+        if (dy_ended) return last;
+#endif
+        dy_panic("dyno_now", "the clock gave no finite time");
+    }
     if (any && t < last) {
         DY_IF_NOT(last - t <= 0.001) {
             last = t;
@@ -3060,8 +3089,27 @@ static const char *dy_bind_now(bool udp, int64_t port, int64_t *id, int64_t *got
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
     a.sin_port = htons((unsigned short)port);
+#if defined(__APPLE__) || defined(_WIN32)
+    // macOS and Windows give out a port that another program has at 127.0.0.1, and
+    // that one gets every caller from this computer. Asking for the same place says so.
+    if (!udp && port) {
+        dy_sock there = socket(AF_INET, SOCK_STREAM, 0);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (there != DY_NO_SOCK) {
+#ifndef _WIN32
+            setsockopt(there, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
+            bool taken = bind(there, (struct sockaddr *)&a, sizeof a) != 0 && dy_net_errno() == DY_NET_E(EADDRINUSE);
+            closesocket(there);
+            if (taken) {
+                closesocket(s);
+                return dy_net_why(DY_NET_E(EADDRINUSE));
+            }
+        }
+    }
+#endif
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
     socklen_t an = sizeof a;
     if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || (!udp && listen(s, 16) != 0) || getsockname(s, (struct sockaddr *)&a, &an) != 0) {
         const char *why = dy_net_why(dy_net_errno());

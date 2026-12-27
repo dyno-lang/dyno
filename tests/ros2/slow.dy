@@ -1,0 +1,13 @@
+type Speed = -0.5m/s..=0.5m/s
+motor fn drive(v: Speed) when true off 0m/s
+
+extern fn fall_over()
+extern fn wait_forever()
+setting hang = false
+
+fn main() {
+    let _ = drive(0.3m/s)
+    sleep(30ms)
+    if hang { wait_forever() }
+    fall_over()
+}

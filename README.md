@@ -53,6 +53,9 @@ anywhere and run `./dyno run examples/arm.dy` in its folder.
 There's also `dyno test`, `dyno check`, `dyno build` and `dyno fmt`, which
 lays a file out the usual way.
 
+`dyno hw arm.dy` writes the C file of your robot to start from, with a function
+for every motor and sensor.
+
 `dyno safety` prints every motor of a program with its range, its `off` value
 and its rules, and what is left of each rule while a sensor has no reading.
 `dyno test --faults` runs every test again with one sensor gone wrong, quiet,

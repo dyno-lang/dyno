@@ -179,3 +179,65 @@ fn main() {
     print(fail)
 }
 --- error D003 `fail` is a keyword, so it can't be a variable name
+
+=== the result of a function after a colon
+fn add(a: int, b: int): int { a + b }
+fn main() { print(add(1, 2)) }
+--- error D003 write `->` before what a function gives back
+
+=== elif
+fn main() {
+    let a = 1
+    if a == 1 { print(1) } elif a == 2 { print(2) }
+}
+--- error D003 it is written `else if`
+
+=== a plus twice
+fn main() {
+    var i = 0
+    i++
+    print(i)
+}
+--- error D003 write `i += 1` to add one
+
+=== a loop as in C
+fn main() {
+    for (int i = 0; i < 3; i++) { print(i) }
+}
+--- error D003 a loop is `for i in 0..10 { ... }`
+
+=== a comment as in Python
+# the arm
+fn main() { print(1) }
+--- error D001 a comment starts with `//`
+
+=== a class
+class Arm {
+}
+fn main() { print(1) }
+--- error D003 a `struct` holds the values
+
+=== an import
+import math
+fn main() { print(sin(1rad)) }
+--- error D003 `use hw` brings in `hw.dy`
+
+=== a function from another language
+def turn() { print(1) }
+fn main() { turn() }
+--- error D003 a function starts with `fn`
+
+=== a wait from another language
+fn main() {
+    delay(100ms)
+}
+--- error D007 `sleep(100ms)` waits
+
+=== degrees of heat
+fn main() { print(25degC) }
+--- error D006 a temperature is in kelvin
+
+=== a type with the name of a unit
+type V = -1m/s..=1m/s
+fn main() { print(1) }
+--- error D004 a longer one is always free

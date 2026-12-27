@@ -10,6 +10,11 @@ pub const KEYWORDS: &[&str] = &[
     "unit", "fail",
 ];
 
+/// How deep a program can be nested. Everything after the parser goes down the
+/// tree by calling itself. A sum of 600 numbers in one line, two steps for each,
+/// still has to fit: it runs in a browser, though clang breaks on its C code.
+const MOST: u32 = 1280;
+
 pub struct Units(pub HashMap<String, (Dim, f64)>);
 
 pub const SECONDS: Dim = Dim([0, 0, 1, 0, 0, 0]);
@@ -42,13 +47,39 @@ pub struct Parser<'a> {
     tight: Vec<(String, Span)>,
     done: Vec<(Span, String, Span)>,
     pub uses: Vec<(String, Span)>,
+    /// How deep the place is that is being read, and how deep what was read
+    /// in it so far goes down from there.
+    above: u32,
+    below: u32,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], wires: vec![], tight: vec![], done: vec![], uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], wires: vec![], tight: vec![], done: vec![], uses: vec![], above: 0, below: 0 })
+    }
+
+    /// Reads something that stands one step further in.
+    fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.above += 1;
+        let before = std::mem::replace(&mut self.below, 0);
+        self.grow(0)?;
+        let r = f(self)?;
+        self.above -= 1;
+        self.grow(1)?;
+        self.below = self.below.max(before);
+        Ok(r)
+    }
+
+    /// What was just read goes into something around it, as `a + b` does into
+    /// `a + b + c`.
+    fn grow(&mut self, by: u32) -> Res<()> {
+        self.below += by;
+        if self.above + self.below > MOST {
+            return err_hint("D099", self.span(), "this is nested too deeply", "give a part of it a name with `let`, or move it into a function. A long `else if` can be a `match`, and a long sum a loop");
+        }
+        Ok(())
     }
 
     fn tok(&self) -> &Tok {
@@ -131,7 +162,7 @@ impl<'a> Parser<'a> {
             });
         }
         if self.units.0.contains_key(&n) {
-            return err("D004", s, format!("`{n}` is already a unit"));
+            return err_hint("D004", s, format!("`{n}` is already a unit"), "a type has a name of its own, and a longer one is always free: `Speed`, `Side`");
         }
         Ok((n, s))
     }
@@ -297,7 +328,12 @@ impl<'a> Parser<'a> {
                         "D003",
                         self.span(),
                         format!("expected a declaration, found `{k}`"),
-                        "code goes inside a function, for example `fn main() { ... }`",
+                        match k.as_str() {
+                            "class" => "a `struct` holds the values, and its functions stand outside: `fn Arm.stop(mut self) { ... }`",
+                            "import" | "include" | "from" => "`use hw` brings in `hw.dy` from the same folder. What is built in, such as `sin` and `sqrt`, needs no line",
+                            "def" | "func" | "function" | "void" => "a function starts with `fn`: `fn main() { ... }`",
+                            _ => "code goes inside a function, for example `fn main() { ... }`",
+                        },
                     )
                 }
             }
@@ -373,6 +409,9 @@ impl<'a> Parser<'a> {
             return err("D004", span, format!("function names start with a small letter: `{name}`"));
         }
         let params = self.params(owner)?;
+        if self.is(":") {
+            return err_hint("D003", self.span(), format!("expected `{}`, found `:`", if ext { "->" } else { "{" }), "write `->` before what a function gives back: `fn half(n: int) -> int { n / 2 }`");
+        }
         let ret = if self.eat("->") { self.ty()? } else { TyEx::Unit };
         let ret = if self.is("!") && !self.nl() {
             // `fn f() ! E` fails without giving a value
@@ -638,6 +677,10 @@ impl<'a> Parser<'a> {
     }
 
     pub fn ty(&mut self) -> Res<TyEx> {
+        self.deeper(|p| p.whole_ty())
+    }
+
+    fn whole_ty(&mut self) -> Res<TyEx> {
         let mut t = self.ty_atom()?;
         // `m/s in Base` is a vector, `point in Base` a place, and `Camera to Base`
         // the way from one frame to another. The checker knows them by these names,
@@ -657,6 +700,7 @@ impl<'a> Parser<'a> {
         while self.is("?") {
             self.bump();
             t = TyEx::Opt(Box::new(t));
+            self.grow(1)?;
         }
         if self.is("!") && !self.nl() {
             self.bump();
@@ -746,6 +790,10 @@ impl<'a> Parser<'a> {
     }
 
     pub fn block(&mut self) -> Res<Block> {
+        self.deeper(|p| p.whole_block())
+    }
+
+    fn whole_block(&mut self) -> Res<Block> {
         let lo = self.need("{")?;
         let (ns, d) = (std::mem::replace(&mut self.no_struct, false), std::mem::replace(&mut self.depth, 0));
         let mut stmts = vec![];
@@ -757,6 +805,9 @@ impl<'a> Parser<'a> {
             if !self.is("}") && !self.nl() && !self.eat(";") {
                 if self.is_kw("as") {
                     return err_hint("D003", self.span(), "there is no `as`", "convert with `float(x)` or `int(x)`, and take the number out of a measurement with `x to cm`");
+                }
+                if self.is_kw("elif") || self.is_kw("elsif") {
+                    return err_hint("D003", self.span(), format!("expected a new line, found {}", self.show()), "it is written `else if`");
                 }
                 return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
             }
@@ -826,6 +877,9 @@ impl<'a> Parser<'a> {
             if parallel && !mutable {
                 return err_hint("D053", lo, "a parallel loop has to change the items it goes through", "write `parallel for mut x in list { ... }`");
             }
+            if self.is("(") {
+                return err_hint("D003", self.span(), "expected a variable name, found `(`", "a loop is `for i in 0..10 { ... }` or `for x in list { ... }`, without brackets");
+            }
             let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
             // `for key, value in map`
             let second = if self.eat(",") {
@@ -891,7 +945,7 @@ impl<'a> Parser<'a> {
             if !self.in_test {
                 return err_hint("D061", lo, "`given` is for tests", "it sets what a sensor reads, so it goes inside `test \"...\" { ... }`");
             }
-            let call = self.postfix()?;
+            let call = self.deeper(|p| p.postfix())?;
             // `given speed = 0.1m/s`: a setting, as if the program had been started with it
             if let (EK::Ident(_), true) = (&call.kind, self.is("=")) {
                 self.bump();
@@ -987,7 +1041,7 @@ impl<'a> Parser<'a> {
             let b = if self.is("{") {
                 self.block()?
             } else {
-                let e = self.expr()?;
+                let e = self.deeper(|p| p.expr())?;
                 Block { span: e.span, stmts: vec![Stmt::Expr(e)] }
             };
             return Ok(self.mk(lo, EK::Else(Box::new(e), b)));
@@ -996,6 +1050,13 @@ impl<'a> Parser<'a> {
     }
 
     fn binary(&mut self, min: u8) -> Res<Expr> {
+        let before = std::mem::replace(&mut self.below, 0);
+        let e = self.chain(min)?;
+        self.below = self.below.max(before);
+        Ok(e)
+    }
+
+    fn chain(&mut self, min: u8) -> Res<Expr> {
         let lo = self.span();
         let mut l = self.unary()?;
         loop {
@@ -1007,6 +1068,7 @@ impl<'a> Parser<'a> {
                 };
                 self.done.extend(self.tight.drain(..).map(|(n, at)| (lo, n, at)));
                 l = self.mk(lo, EK::To(Box::new(l), d, k));
+                self.grow(1)?;
                 continue;
             }
             let Tok::Op(op) = *self.tok() else { return Ok(l) };
@@ -1041,10 +1103,15 @@ impl<'a> Parser<'a> {
                 }
             }
             l = self.mk(lo, EK::Bin(op, Box::new(l), Box::new(r)));
+            self.grow(2)?; // a pair of brackets and an operator in C
         }
     }
 
     fn unary(&mut self) -> Res<Expr> {
+        self.deeper(|p| p.prefixed())
+    }
+
+    fn prefixed(&mut self) -> Res<Expr> {
         let lo = self.span();
         for op in ["-", "!"] {
             if self.eat(op) {
@@ -1064,7 +1131,11 @@ impl<'a> Parser<'a> {
     fn postfix(&mut self) -> Res<Expr> {
         let lo = self.span();
         let mut e = self.atom()?;
+        let mut first = true;
         loop {
+            if !std::mem::take(&mut first) {
+                self.grow(1)?;
+            }
             let fresh = !self.nl() || self.depth > 0;
             if self.is(".") {
                 self.bump();
@@ -1122,6 +1193,7 @@ impl<'a> Parser<'a> {
                 Some((_, k)) if !(v * k).is_finite() => err("D001", lo, "this number is too large"),
                 Some((d, k)) if d.is_none() => Ok(self.mk(lo, EK::Float(v * k))),
                 Some((d, k)) => Ok(self.mk(lo, EK::Qty(v * k, d))),
+                None if matches!(n.as_str(), "C" | "degC" | "celsius" | "degF") => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "a temperature is in kelvin: 25 degrees Celsius is `298.15K`"),
                 None => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "define it with `unit name = ...`"),
             };
         }
@@ -1209,6 +1281,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Ident(n) => self.word(lo, &n),
             Tok::Op("&") => err_hint("D003", lo, "there is no `&`", "a value is lent by itself. Write `mut x` at the call if the function changes it"),
+            Tok::Op("+") if self.p > 0 && matches!(self.toks[self.p - 1].tok, Tok::Op("+")) && self.prev().hi == lo.lo => err_hint("D003", lo, "expected a value, found `+`", "there is no `++`: write `i += 1` to add one"),
             _ => err("D003", lo, format!("expected a value, found {}", self.show())),
         }
     }
@@ -1250,7 +1323,7 @@ impl<'a> Parser<'a> {
                 let b = if self.eat_kw("else") {
                     if self.is_kw("if") {
                         let s = self.span();
-                        let e = self.word(s, "if")?;
+                        let e = self.deeper(|p| p.word(s, "if"))?;
                         Some(Block { span: e.span, stmts: vec![Stmt::Expr(e)] })
                     } else {
                         Some(self.block()?)
@@ -1382,9 +1455,9 @@ impl<'a> Parser<'a> {
 
     fn pattern(&mut self) -> Res<Pat> {
         let lo = self.span();
-        let mut v = vec![self.pattern_one()?];
+        let mut v = vec![self.deeper(|p| p.pattern_one())?];
         while self.eat("|") {
-            v.push(self.pattern_one()?);
+            v.push(self.deeper(|p| p.pattern_one())?);
         }
         if v.len() == 1 {
             return Ok(v.pop().unwrap());
