@@ -11,6 +11,7 @@ mod machine;
 mod mcp;
 mod parser;
 mod run;
+mod safety;
 mod settings;
 mod tape;
 mod units;
@@ -33,6 +34,8 @@ dyno 0.4.0
   dyno build file.dy          build a program
   dyno test file.dy           run the tests in a file
   dyno check file.dy          look for mistakes without building
+  dyno safety file.dy         every motor with its rules, and what is left of
+                              them while a sensor is quiet
   dyno replay file.dy run.rec play a recorded run again, without the robot
   dyno emit file.dy           print the C code
   dyno lib file.dy            build a library for C and C++ from its `export fn`
@@ -42,7 +45,7 @@ dyno 0.4.0
                               that takes its motors, sensors and clock from Python
   dyno fmt file.dy            put a file into the standard layout
   dyno lsp                    for an editor: mistakes as you type, types, declarations
-  dyno mcp                    for an AI agent: check, test, fmt, replay and guide
+  dyno mcp                    for an AI agent: check, test, safety, fmt, replay and guide
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
@@ -320,7 +323,7 @@ fn start() {
     let [cmd, file, linked @ ..] = rest.as_slice() else {
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
+    if !["run", "build", "test", "check", "safety", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
         fail(&format!("unknown command {cmd}\n\n{HELP}"));
     }
     if given.is_some() && cmd != "run" {
@@ -418,6 +421,10 @@ fn start() {
         fail(&v.join("\n"));
     }
     if cmd == "check" {
+        return;
+    }
+    if cmd == "safety" {
+        print!("{}", safety::report(&program, &ck, &src, flags.contains("--json")));
         return;
     }
     let as_lib = mcu || ros || sim || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
