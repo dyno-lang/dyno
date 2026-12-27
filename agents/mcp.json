@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "dyno": { "command": "dyno", "args": ["mcp"] }
+  }
+}
