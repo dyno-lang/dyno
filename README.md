@@ -49,8 +49,8 @@ type of what the cursor is on, and where a name is declared.
 [editors](editors) says how to point an editor at it, and has an extension for
 VS Code with colours.
 
-For an AI agent there is `dyno mcp`: check, test, fmt, replay and the guide as
-tools, over the Model Context Protocol.
+For an AI agent there is `dyno mcp`: check, test, safety, fmt, replay and the
+guide as tools, over the Model Context Protocol.
 
 `dyno` also builds as WebAssembly, for a page where a program is written and
 run in the browser. [play](play) has what it needs around it.

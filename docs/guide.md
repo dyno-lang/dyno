@@ -1554,6 +1554,53 @@ mistake shows the shortest way there. To keep that exact:
   and nothing happened
 - a field can't have the name of a constant
 
+## The rules on one page
+
+`dyno safety pump.dy` reads the declarations of a program and prints what they
+say about each motor: its range, its `off` value, every rule, the sensors a
+rule asks, and what is left of the rule while one of them has no reading.
+
+```
+set_pump(power: Power)  pump.dy:6
+    range   0..=100
+    off     0, also when the program ends, fails or crashes
+    rule    power == 0 || (lid_closed() && water_level() > 5cm)
+            asks lid_closed, water_level
+            without a reading of water_level: holds only while power == 0
+
+sensors
+    lid_closed() -> bool  pump.dy:3
+        always answers
+        asked for set_pump
+    water_level() -> cm?  pump.dy:4
+        fresh 500ms
+        asked for set_pump
+
+A reading runs out when it is as old as `fresh` says, and a rule that asks it is
+then without one. The rules of a motor that is on are looked at every 5 ms.
+
+worth a look
+    pump.dy:3  `lid_closed` always answers, so a rule can't tell when it has stopped measuring. With `-> bool?` and `fresh` a reading can run out
+```
+
+A reading that is missing ends a rule with a no at the place where it is
+asked, so what is left depends on the order: `a() || level() > 5cm` still holds
+while `a()` does, and `level() > 5cm || a()` doesn't hold at all. The page says
+which it is for each rule and each sensor that can go quiet. Where a rule takes
+a value for a missing reading with `else`, asks through a function, or asks
+inside an `if` or a `match`, it says that instead.
+
+"Worth a look" lists what you may not have meant: a motor with no rule, a
+sensor that always answers, a rule that goes on without a reading, a sensor no
+rule asks, and a motor that keeps its value when `main` ends. None of these is
+a mistake, and each can be right.
+
+`--json` prints the same as one JSON object, for a tool or an agent.
+
+The page is read off the declarations, and nothing runs for it. It doesn't say
+that the rules are the right ones for the robot, or that the C code does what
+it is told. Tests are for what the program does with the rules.
+
 ## Several files
 
 `use hw` at the top brings in everything from `hw.dy` in the same folder.
@@ -1897,6 +1944,7 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 ```
 dyno check file.dy            look for mistakes, and build nothing
 dyno test file.dy             run the tests, without a robot
+dyno safety file.dy           every motor with its rules, on one page
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno run file.dy hw.c -- speed=0.1rad/s  the same, with a setting
 dyno build file.dy hw.c       build a program to keep
@@ -1909,7 +1957,7 @@ dyno ros2 file.dy             write a ROS 2 package with the program as a node
 dyno sim file.dy              build it for a simulator: motors, sensors and clock from Python
 dyno fmt file.dy              put a file into the layout of this page
 dyno lsp                      a language server, for an editor
-dyno mcp                      tools for an AI agent: check, test, fmt, replay, guide
+dyno mcp                      tools for an AI agent: check, test, safety, fmt, replay, guide
 dyno guide                    print this page
 ```
 
@@ -1959,10 +2007,11 @@ client starts it with a config like this:
 {"mcpServers":{"dyno":{"command":"dyno","args":["mcp"]}}}
 ```
 
-There are five tools. `check` looks for mistakes in a file or in a program
+There are six tools. `check` looks for mistakes in a file or in a program
 given as text, and answers with one line of JSON for each, as `--json` prints
-them. `test` runs the tests and gives back what they printed. `fmt` gives a
-program back in the layout of this page. `guide` gives this page, or one
+them. `test` runs the tests and gives back what they printed. `safety` gives
+the page of `dyno safety` as JSON. `fmt` gives a program back in the layout of
+this page. `guide` gives this page, or one
 section of it by the name of its heading. `replay` plays a recording.
 
 No tool runs a program: a program can read files and open sockets, and tests
