@@ -147,9 +147,36 @@ pub struct Family {
     pub members: Vec<(String, Vec<usize>)>,
 }
 
+/// One step into a ROS 2 message: `linear`, `[2]`, or `[j]` for one of a group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seg {
+    Field(String),
+    At(usize),
+    By(String),
+}
+
+/// `topic "cmd_vel" geometry_msgs/Twist.linear.x` under a motor or a sensor:
+/// where its value is in a ROS 2 node.
+#[derive(Clone, Debug)]
+pub struct Wire {
+    /// the motor, the sensor or the group
+    pub of: String,
+    pub topic: String,
+    pub package: String,
+    pub message: String,
+    pub path: Vec<Seg>,
+    /// the message has a header, and its stamp is the time of the reading
+    pub stamped: bool,
+    /// one of a group: the name of its case, as a joint is named in a message
+    pub named: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub funcs: Vec<Func>,
+    /// The motors and sensors that say which ROS 2 message they are in.
+    pub wires: Vec<Wire>,
     /// With the place in `funcs` where each was declared.
     pub raw: Vec<(usize, Raw)>,
     pub families: Vec<Family>,

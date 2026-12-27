@@ -37,6 +37,7 @@ pub struct Parser<'a> {
     made: Vec<Func>,
     /// Motors and sensors with parameters, and where in the functions they stand.
     raw: Vec<(usize, Raw)>,
+    wires: Vec<Wire>,
     /// Units read tight behind `/` or `*`, until the expression they are in is made.
     tight: Vec<(String, Span)>,
     done: Vec<(Span, String, Span)>,
@@ -47,7 +48,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], tight: vec![], done: vec![], uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], wires: vec![], tight: vec![], done: vec![], uses: vec![] })
     }
 
     fn tok(&self) -> &Tok {
@@ -306,6 +307,7 @@ impl<'a> Parser<'a> {
         }
         out.tight.append(&mut self.done);
         out.raw.append(&mut self.raw);
+        out.wires.append(&mut self.wires);
         out.units.extend(self.units.0.keys().cloned());
         out.unit_table = self.units.0.iter().map(|(n, (d, k))| (n.clone(), *d, *k)).collect();
         out.unit_table.sort_by(|a, b| a.0.cmp(&b.0));
@@ -408,6 +410,8 @@ impl<'a> Parser<'a> {
                 // one `when` for each rule, and all of them have to hold
                 self.bump();
                 whens.push(self.expr()?);
+            } else if self.is_topic() {
+                self.topic(&f.name)?;
             } else {
                 break;
             }
@@ -421,17 +425,82 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `topic`, with the name of one in quotes after it. So `topic` can still be a name.
+    fn is_topic(&self) -> bool {
+        self.is_kw("topic") && matches!(self.toks.get(self.p + 1).map(|t| &t.tok), Some(Tok::Str(_)))
+    }
+
+    /// `topic "cmd_vel" geometry_msgs/Twist.linear.x`: the message of a ROS 2
+    /// node that a motor or a sensor is in, and where in it.
+    fn topic(&mut self, of: &str) -> Res<()> {
+        let lo = self.bump().span;
+        let shape = "write the topic, its message and the field: `topic \"cmd_vel\" geometry_msgs/Twist.linear.x`";
+        let name = match self.bump().tok {
+            Tok::Str(pieces) => match &pieces[..] {
+                [Piece::Text(t)] if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '/') => t.clone(),
+                _ => return err_hint("D097", self.prev(), "the name of a topic is letters, digits, `_` and `/`", shape),
+            },
+            _ => unreachable!(),
+        };
+        if self.wires.iter().any(|w| w.of == of) {
+            return err_hint("D097", lo, format!("`{of}` has a topic already"), "a motor or a sensor is in one message");
+        }
+        let word = |p: &mut Parser| -> Res<String> {
+            match p.tok().clone() {
+                Tok::Ident(s) if !p.nl() => {
+                    p.bump();
+                    Ok(s)
+                }
+                _ => err_hint("D097", p.span(), format!("expected the message of the topic, found {}", p.show()), shape),
+            }
+        };
+        let package = word(self)?;
+        if !self.is("/") || self.nl() {
+            return err_hint("D097", self.span(), format!("expected the message of the topic, found {}", self.show()), shape);
+        }
+        self.bump();
+        let message = word(self)?;
+        let mut path = vec![];
+        loop {
+            if self.is(".") && !self.nl() {
+                self.bump();
+                path.push(Seg::Field(word(self)?));
+            } else if self.is("[") && !self.nl() && !path.is_empty() {
+                self.bump();
+                path.push(match self.bump().tok {
+                    Tok::Int(n) if (0..4096).contains(&n) => Seg::At(n as usize),
+                    Tok::Ident(n) => Seg::By(n),
+                    _ => return err_hint("D097", self.prev(), "a place in a list of a message is a number, or the name that says which one of a group this is", "as in `position[2]` or `position[j]`"),
+                });
+                self.need("]")?;
+            } else {
+                break;
+            }
+        }
+        if path.is_empty() {
+            return err_hint("D097", self.span(), format!("which field of `{package}/{message}` is it?"), shape);
+        }
+        let stamped = !self.nl() && self.eat_kw("stamped");
+        self.wires.push(Wire { of: of.to_string(), topic: name, package, message, path, stamped, named: None, span: lo.to(self.prev()) });
+        Ok(())
+    }
+
     /// `sensor fn distance() -> mm? fresh 200ms` keeps the last reading for that
     /// long.
     fn sensor(&mut self, out: &mut Vec<Func>) -> Res<()> {
         self.bump();
         let f = self.func(true)?;
-        let fresh = if self.is_kw("fresh") {
-            self.bump();
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        let mut fresh = None;
+        loop {
+            if fresh.is_none() && self.is_kw("fresh") {
+                self.bump();
+                fresh = Some(self.expr()?);
+            } else if self.is_topic() {
+                self.topic(&f.name)?;
+            } else {
+                break;
+            }
+        }
         if !f.params.is_empty() {
             // asked with values, or one sensor for each case of an enum
             self.raw.push((out.len(), Raw::Sensor { f, fresh }));

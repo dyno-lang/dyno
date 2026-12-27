@@ -1,6 +1,7 @@
 //! A ROS 2 node around a program. Its sensors, its motors and the functions it
 //! exports become topics.
 use super::*;
+use crate::ast::Seg;
 
 pub struct Node {
     pub cpp: String,
@@ -27,6 +28,26 @@ fn v_int(v: &TE) -> String {
     match v.kind {
         E::Int(n) => format!("{n}LL"),
         _ => "0".into(),
+    }
+}
+
+/// A field of a message as C++ writes it after the message: `.linear.x`, `.position[2]`.
+fn field(path: &[Seg]) -> String {
+    path.iter()
+        .map(|s| match s {
+            Seg::Field(f) => format!(".{f}"),
+            Seg::At(k) => format!("[{k}]"),
+            Seg::By(n) => format!("[{n}]"),
+        })
+        .collect()
+}
+
+/// A joint of a `sensor_msgs/JointState`, which has a list of names beside its
+/// lists of numbers: the list, the place, and the name of the joint.
+fn joint(x: &crate::ast::Wire) -> Option<(&str, usize, &str)> {
+    match (&x.path[..], &x.named) {
+        ([Seg::Field(list), Seg::At(k)], Some(name)) if x.package == "sensor_msgs" && x.message == "JointState" => Some((list, *k, name)),
+        _ => None,
     }
 }
 
@@ -84,9 +105,18 @@ impl Gen<'_> {
         let (mut wrong, mut topics) = (vec![], vec![]);
         // what the node keeps, the C functions of the program, the topics, what goes out, and the calls
         let (mut state, mut theirs, mut open, mut sends, mut calls) = (String::new(), String::new(), String::new(), String::new(), String::new());
-        let mut close = String::new();
+        let (mut close, mut senders) = (String::new(), String::new());
         let mut messages: Vec<String> = vec![];
         let only = "only numbers, `bool`, points, vectors and the way from one frame to another go over a topic yet";
+        // the ones with a `topic` line: several can be in one message
+        let wires = self.ck.wires.clone();
+        let one = "only a number or a `bool` can be one field of a message";
+        // a topic that sensors read: its message, a line for each sensor, and whether the stamp is used
+        let mut heard_from: Vec<(String, String, Vec<String>, bool)> = vec![];
+        // a topic that motors write: its message, and the motors
+        let mut sent_to: Vec<(String, String, Vec<crate::ast::Wire>)> = vec![];
+        // the sensors that `main` waits for
+        let mut waits: Vec<String> = vec![];
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Motor(..) | Role::Sensor(_))) {
             let name = f.name.split('\'').next().unwrap();
             if f.name != name && !f.name.ends_with("'run") {
@@ -101,6 +131,41 @@ impl Gen<'_> {
                     wrong.push(format!("`{name}` always has a reading, and a topic can be quiet. Write `-> {}?`", f.ret));
                     continue;
                 };
+                if let Some(x) = wires.iter().find(|x| x.of == name) {
+                    let Some(wire) = self.wire(t).filter(|_| !three(t) && !seven(t)) else {
+                        wrong.push(format!("`{name}` reads a `{t}`: {one}"));
+                        continue;
+                    };
+                    let kept = wire.kept;
+                    let message = format!("{}/{}", x.package, x.message);
+                    writeln!(state, "Heard<{kept}> in_{name};").unwrap();
+                    if fresh {
+                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;\n    {w}_dyno_taken(in_{name}.waited);\n    return true;\n}}").unwrap();
+                    } else {
+                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
+                    }
+                    let age = if x.stamped { ", age" } else { "" };
+                    let line = match joint(x) {
+                        Some((list, k, joint)) => format!("if (size_t i = place(m.name, \"{joint}\", {k}); i < m.{list}.size()) in_{name}.put(static_cast<{kept}>(m.{list}[i]){age});"),
+                        None => {
+                            let room: Vec<String> = x.path.iter().enumerate().filter_map(|(i, s)| if let Seg::At(k) = s { Some(format!("m{}.size() > {k}", field(&x.path[..i]))) } else { None }).collect();
+                            let put = format!("in_{name}.put(static_cast<{kept}>(m{}){age});", field(&x.path));
+                            if room.is_empty() { put } else { format!("if ({}) {put}", room.join(" && ")) }
+                        }
+                    };
+                    match heard_from.iter_mut().find(|h| h.0 == x.topic) {
+                        Some(h) => {
+                            h.2.push(line);
+                            h.3 |= x.stamped;
+                        }
+                        None => heard_from.push((x.topic.clone(), message.replace('/', "::msg::"), vec![line], x.stamped)),
+                    }
+                    topics.push(["in".into(), x.topic.clone(), message.clone(), format!("`{}` is the sensor `{name}`, `{}`", &field(&x.path)[1..], f.ret)]);
+                    messages.push(message);
+                    waits.push(name.to_string());
+                    continue;
+                }
+                waits.push(name.to_string());
                 let Some(wire) = self.wire(t) else {
                     wrong.push(format!("`{name}` reads a `{t}`: {only}"));
                     continue;
@@ -130,6 +195,24 @@ impl Gen<'_> {
                 messages.push(wire.message);
             } else {
                 let t = f.vars[f.params[0].0].ty.clone();
+                if let Some(x) = wires.iter().find(|x| x.of == name) {
+                    let Some(wire) = self.wire(&t).filter(|_| !three(&t) && !seven(&t)) else {
+                        wrong.push(format!("the motor `{name}` takes a `{t}`: {one}"));
+                        continue;
+                    };
+                    let kept = wire.kept;
+                    let message = format!("{}/{}", x.package, x.message);
+                    let id = x.topic.replace('/', "_");
+                    writeln!(state, "std::atomic<{kept}> out_{name}{{}};").unwrap();
+                    writeln!(theirs, "void {name}({kept} v) {{\n    out_{name} = v;\n    share_{id}.changes++;\n}}").unwrap();
+                    match sent_to.iter_mut().find(|s| s.0 == x.topic) {
+                        Some(s) => s.2.push(x.clone()),
+                        None => sent_to.push((x.topic.clone(), message.replace('/', "::msg::"), vec![x.clone()])),
+                    }
+                    topics.push(["out".into(), x.topic.clone(), message.clone(), format!("`{}` is what the motor `{name}` gets, `{t}`", &field(&x.path)[1..])]);
+                    messages.push(message);
+                    continue;
+                }
                 let Some(wire) = self.wire(&t).filter(|_| !three(&t) && !seven(&t)) else {
                     wrong.push(format!("the motor `{name}` takes a `{t}`: {only}"));
                     continue;
@@ -142,6 +225,71 @@ impl Gen<'_> {
                 writeln!(close, "    out_{name}.topic.reset();").unwrap();
                 topics.push(["out".into(), name.into(), wire.message.clone(), format!("what the motor gets, `{t}`")]);
                 messages.push(wire.message);
+            }
+        }
+        // one subscription for each message that sensors are in
+        for (topic, cpp, lines, stamped) in &heard_from {
+            let id = topic.replace('/', "_");
+            let (hold, age) = if *stamped { ("n = node.get()", "        double age = (n->now() - rclcpp::Time(m.header.stamp)).seconds();\n") } else { ("", "") };
+            let lines: String = lines.iter().map(|l| format!("        {l}\n")).collect();
+            writeln!(open, "    auto heard_{id} = node->create_subscription<{cpp}>(\"{topic}\", rclcpp::SensorDataQoS(), [{hold}](const {cpp} &m) {{\n{age}{lines}    }});").unwrap();
+        }
+        // and one message for the motors that share a topic
+        let mut stamps = false;
+        for (topic, cpp, motors) in &sent_to {
+            let id = topic.replace('/', "_");
+            // a list is made as long as the furthest place that a motor has in it
+            let mut room: Vec<(String, usize)> = vec![];
+            let mut names: Vec<(usize, &str)> = vec![];
+            for x in motors {
+                for (i, s) in x.path.iter().enumerate() {
+                    let Seg::At(k) = s else { continue };
+                    let list = field(&x.path[..i]);
+                    match room.iter_mut().find(|r| r.0 == list) {
+                        Some(r) => r.1 = r.1.max(k + 1),
+                        None => room.push((list, k + 1)),
+                    }
+                }
+                if let Some((_, k, name)) = joint(x) {
+                    names.push((k, name));
+                }
+            }
+            room.sort_by_key(|r| r.0.matches(['.', '[']).count());
+            let mut fill = String::new();
+            for (list, n) in &room {
+                writeln!(fill, "    m{list}.resize({n});").unwrap();
+            }
+            if !names.is_empty() {
+                // the joints by their names, as whoever reads the message looks for them
+                writeln!(fill, "    m.name.resize({});", names.iter().map(|n| n.0 + 1).max().unwrap()).unwrap();
+                for (k, name) in &names {
+                    writeln!(fill, "    m.name[{k}] = \"{name}\";").unwrap();
+                }
+            }
+            for x in motors {
+                writeln!(fill, "    m{} = out_{};", field(&x.path), x.of).unwrap();
+            }
+            if motors.iter().any(|x| x.stamped) {
+                stamps = true;
+                fill.push_str("    if (the_node) m.header.stamp = the_node->now();\n");
+            }
+            writeln!(state, "Shared<{cpp}> share_{id};").unwrap();
+            writeln!(senders, "void send_{id}() {{\n    if (!share_{id}.due()) return;\n    {cpp} m;\n{fill}    share_{id}.topic->publish(m);\n}}\n").unwrap();
+            writeln!(open, "    share_{id}.topic = node->create_publisher<{cpp}>(\"{topic}\", 10);").unwrap();
+            writeln!(sends, "    send_{id}();").unwrap();
+            writeln!(close, "    share_{id}.topic.reset();").unwrap();
+        }
+        if stamps {
+            state.push_str("rclcpp::Node *the_node = nullptr; // for the time of a stamp\n");
+            open.push_str("    the_node = node.get();\n");
+            close.push_str("    the_node = nullptr;\n");
+        }
+        // a topic with a `topic` line and one that is the name of a motor, a sensor or a function
+        for topic in heard_from.iter().map(|h| &h.0).chain(sent_to.iter().map(|s| &s.0)) {
+            let plain = insts.iter().any(|f| f.name == *topic && !wires.iter().any(|x| x.of == *topic) && (f.role == Role::Export || f.ext && matches!(f.role, Role::Sensor(_))))
+                || insts.iter().any(|f| f.name.strip_suffix("'run") == Some(topic.as_str()) && !wires.iter().any(|x| x.of == *topic));
+            if plain {
+                wrong.push(format!("`{topic}` is the topic of `{topic}` already, with a message of its own. Give one of the two another name"));
             }
         }
         for f in insts.iter().filter(|f| f.role == Role::Export) {
@@ -212,7 +360,7 @@ impl Gen<'_> {
         }
         // `main` should not start blind: the node waits for a first message on
         // every topic that a sensor reads, for a while
-        let quiet: Vec<String> = topics.iter().filter(|t| t[0] == "in").map(|t| t[1].clone()).collect();
+        let quiet = waits;
         let mut wait = String::new();
         if main && !quiet.is_empty() && !params.iter().any(|p| p[0] == "wait_for_topics") {
             writeln!(takes, "    double wait_for = 5.0;\n    try {{\n        wait_for = node->declare_parameter<double>(\"wait_for_topics\", 5.0);\n    }} catch (const std::exception &e) {{\n        RCLCPP_FATAL(node->get_logger(), \"`wait_for_topics`: %s\", e.what());\n        rclcpp::shutdown();\n        return 2;\n    }}").unwrap();
@@ -282,11 +430,14 @@ impl Gen<'_> {
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 {includes}
@@ -307,10 +458,13 @@ struct Heard {{
     std::chrono::steady_clock::time_point came;
     double waited = 0; // seconds between the message that `next` gave and the call that took it
 
-    void put(const T &v) {{
+    // `age` is how old the stamp of the message calls the reading. A stamp from
+    // a clock that disagrees says nonsense, so an hour is the most.
+    void put(const T &v, double age = 0) {{
         std::lock_guard<std::mutex> hold(lock);
         last = v;
         came = std::chrono::steady_clock::now();
+        if (age > 0) came -= std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(age < 3600 ? age : 3600));
         count++;
     }}
     // Every message once. The program keeps a reading for as long as `fresh`
@@ -365,8 +519,36 @@ struct Sent {{
     }}
 }};
 
+// Several motors that are in one message. It goes out when one of them has
+// changed, with what each of them has now.
+template <class M>
+struct Shared {{
+    std::atomic<unsigned> changes{{0}}, sent{{0}};
+    std::atomic<size_t> listeners{{0}};
+    typename rclcpp::Publisher<M>::SharedPtr topic;
+
+    bool due() {{
+        if (!topic) return false;
+        size_t now = topic->get_subscription_count();
+        bool joined = now > listeners.exchange(now);
+        unsigned n = changes, s = sent;
+        if (n == 0 || (n == s && !joined)) return false;
+        return n == s || sent.compare_exchange_strong(s, n);
+    }}
+}};
+
+// Where a joint is in a message: by its name, or at its own place when the
+// message names nothing. Past the end if the message doesn't have it.
+[[maybe_unused]] size_t place(const std::vector<std::string> &names, const char *name, size_t own) {{
+    if (names.empty()) return own;
+    for (size_t i = 0; i < names.size(); i++) {{
+        if (names[i] == name) return i;
+    }}
+    return SIZE_MAX;
+}}
+
 {state}
-std::atomic<bool> spinning{{false}}, last_words{{false}}, said{{false}}, ended_well{{false}};
+{senders}std::atomic<bool> spinning{{false}}, last_words{{false}}, said{{false}}, ended_well{{false}};
 
 void send_motors() {{
 {sends}    if (last_words) said = true;

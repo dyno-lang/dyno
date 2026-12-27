@@ -222,8 +222,13 @@ ament_package()
     }
     println!("{} is a ROS 2 package now. Its node is `{name}_node`, with these topics:", at.display());
     let wide = node.topics.iter().map(|t| t[1].len()).max().unwrap_or(0);
+    // several motors or sensors can be in one message
+    let mut said: Vec<&[String]> = vec![];
     for t in &node.topics {
-        println!("  {:<3}  {:<wide$}  {}", t[0], t[1], t[2]);
+        if !said.contains(&&t[..3]) {
+            println!("  {:<3}  {:<wide$}  {}", t[0], t[1], t[2]);
+            said.push(&t[..3]);
+        }
     }
     if !node.params.is_empty() {
         println!("and these parameters:");

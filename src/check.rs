@@ -155,6 +155,8 @@ pub struct Checker {
     pub tapes: Vec<crate::tape::Recording>,
     /// The groups: a motor or a sensor for every case of an enum.
     pub families: Vec<Family>,
+    /// Where a motor or a sensor is in a ROS 2 message, each one of a group by itself.
+    pub wires: Vec<Wire>,
     /// The motors that some `sent(name, 200ms)` asks: they keep what they got, with the time.
     pub past: HashSet<String>,
     /// for an editor: what was found where
@@ -342,6 +344,7 @@ impl Checker {
             recordings: vec![],
             tapes: vec![],
             families: vec![],
+            wires: vec![],
             past: HashSet::new(),
             seen: None,
             together: HashSet::new(),
@@ -363,6 +366,10 @@ impl Checker {
             self.tight.entry((of.file, of.lo)).or_default().push((n.clone(), *at));
         }
         if let Err(e) = self.declare(p) {
+            self.errors.push(*e);
+            return;
+        }
+        if let Err(e) = self.topics(p) {
             self.errors.push(*e);
             return;
         }
@@ -1000,6 +1007,53 @@ impl Checker {
                 }
             }
         }
+    }
+
+    /// `topic "joint_states" sensor_msgs/JointState.position[j]`: each motor and
+    /// sensor gets its own place in the message, and no two motors the same one.
+    fn topics(&mut self, p: &Program) -> Res<()> {
+        let mut all: Vec<Wire> = vec![];
+        for w in &p.wires {
+            let by = w.path.iter().find_map(|s| if let Seg::By(n) = s { Some(n.clone()) } else { None });
+            let Some(g) = self.families.iter().find(|g| g.name == w.of) else {
+                if let Some(n) = by {
+                    return err_hint("D097", w.span, format!("`{n}` is not a number"), format!("`{}` is at one place of the message, as in `position[2]`. A name there is for a group, `sensor fn angle(j: Joint) -> rad?`", w.of));
+                }
+                all.push(w.clone());
+                continue;
+            };
+            if let Some(n) = by.filter(|n| !g.by.iter().any(|b| b.0 == *n)) {
+                let its: Vec<String> = g.by.iter().map(|b| format!("`{}`", b.0)).collect();
+                return err_hint("D097", w.span, format!("`{n}` doesn't say which of `{}` this is", w.of), format!("that is {}", its.join(" and ")));
+            }
+            for (member, which) in &g.members {
+                let at = |n: &str| which[g.by.iter().position(|b| b.0 == n).unwrap()];
+                let path = w.path.iter().map(|s| if let Seg::By(n) = s { Seg::At(at(n)) } else { s.clone() }).collect();
+                let named = member.strip_prefix(&format!("{}_", g.name)).map(str::to_string);
+                all.push(Wire { of: member.clone(), path, named, ..w.clone() });
+            }
+        }
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[..i] {
+                if a.topic != b.topic {
+                    continue;
+                }
+                let (first, second) = (self.shown(&b.of), self.shown(&a.of));
+                if (&a.package, &a.message) != (&b.package, &b.message) {
+                    return err_hint("D097", a.span, format!("`{}` is a `{}/{}` for `{first}` and a `{}/{}` here", a.topic, b.package, b.message, a.package, a.message), "a topic has one kind of message");
+                }
+                let motor = |n: &str| self.funcs.contains_key(&format!("{n}'run"));
+                if motor(&a.of) != motor(&b.of) {
+                    return err_hint("D097", a.span, format!("`{}` is read by a sensor and written by a motor", a.topic), "the node would hear itself. A topic goes one way");
+                }
+                if motor(&a.of) && a.path == b.path {
+                    let same = if first == second { format!("two of `{first}`") } else { format!("`{first}` and `{second}`") };
+                    return err_hint("D097", a.span, format!("{same} would write the same field of `{}`", a.topic), "give each its own field, or its own place in a list: `data[j]`");
+                }
+            }
+        }
+        self.wires = all;
+        Ok(())
     }
 
     /// Only values that mean the same thing in C can go there and back.
