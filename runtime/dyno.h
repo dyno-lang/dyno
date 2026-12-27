@@ -726,10 +726,12 @@ static void dy_tell(int s) {
 }
 static void *dy_stand_in(void *arg) {
     int s = (int)(intptr_t)arg, n = dy_acted;
-    sigset_t one;
-    sigemptyset(&one);
-    sigaddset(&one, s);
-    pthread_sigmask(SIG_UNBLOCK, &one, NULL); // one that waits for the whole program arrives here
+    sigset_t none;
+    sigemptyset(&none);
+    // One that waits for the whole program arrives here. Every signal is let
+    // in, and not that one alone: a handler of the program's own runs on this
+    // thread after Dyno's, and what it raises has to arrive too.
+    pthread_sigmask(SIG_SETMASK, &none, NULL);
     if (dy_acted == n) pthread_kill(pthread_self(), s);
     return NULL;
 }
