@@ -642,9 +642,12 @@ const PY_WORDS: &[&str] = &[
 
 /// Words that a C or C++ compiler won't take as the name of a value.
 const C_WORDS: &[&str] = &[
-    "auto", "case", "char", "class", "default", "delete", "do", "double", "extern", "float", "friend", "goto", "inline", "int",
-    "long", "namespace", "new", "operator", "private", "protected", "public", "register", "short", "signed", "sizeof", "static",
-    "switch", "template", "this", "throw", "try", "typedef", "union", "unsigned", "virtual", "void", "volatile", "out",
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class",
+    "co_await", "co_return", "co_yield", "compl", "concept", "consteval", "constexpr", "constinit", "const_cast", "decltype", "default", "delete",
+    "do", "double", "dynamic_cast", "explicit", "extern", "float", "friend", "goto", "inline", "int", "long", "mutable", "namespace", "new",
+    "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires",
+    "restrict", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "switch", "template", "this", "thread_local", "throw", "try",
+    "typedef", "typeid", "typename", "typeof", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "xor", "xor_eq", "out",
 ];
 
 /// A point or a vector: three numbers to C.
@@ -1813,6 +1816,14 @@ impl Gen<'_> {
             };
             writeln!(theirs, "{ret} {name}({});", if ps.is_empty() { "void".into() } else { ps.join(", ") }).unwrap();
         }
+        // C++ has no way to say the name of a function that is one of its words
+        let theirs: String = theirs
+            .lines()
+            .map(|l| {
+                let name = l.split('(').next().and_then(|l| l.rsplit(' ').next()).unwrap_or("");
+                if C_WORDS.contains(&name) { format!("#ifndef __cplusplus\n{l}\n#endif\n") } else { format!("{l}\n") }
+            })
+            .collect();
         if !theirs.is_empty() {
             write!(h, "\n// {} calls these. Write them in your {}.\n{theirs}", if mcu { "The program" } else { "The library" }, if mcu { "firmware" } else { "program" }).unwrap();
         }

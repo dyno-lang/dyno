@@ -101,7 +101,8 @@ impl Gen<'_> {
                 let keep = if b == Ty::Str { "DY_LIT(x, (int64_t)strlen(x))".to_string() } else { "x".to_string() };
                 writeln!(code, "const char *e_set{k}({c}x) DY_SYMBOL({w}_dyno_set_{name});\nconst char *e_set{k}({c}x) {{\n{body}dy_setting{k} = {keep};\nreturn NULL;\n}}").unwrap();
                 let note = if b == Ty::Str { " /* it has to stay where it is */".to_string() } else { self.unit_note(&t) };
-                writeln!(header, "const char *{w}_dyno_set_{name}({c}{name}{note});").unwrap();
+                let word = if C_WORDS.contains(&name.as_str()) { "_" } else { "" };
+                writeln!(header, "const char *{w}_dyno_set_{name}({c}{name}{word}{note});").unwrap();
             }
             return (kept, defines, code, header);
         }

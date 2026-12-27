@@ -251,6 +251,38 @@ fn from_python() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A name that is fine in Dyno can be a word of C or C++. The header is for both.
+#[test]
+fn keywords() {
+    let words = [
+        "alignas", "alignof", "and", "asm", "auto", "bitand", "bitor", "case", "catch", "char", "class", "compl", "constexpr", "decltype", "default", "delete",
+        "do", "double", "explicit", "extern", "friend", "goto", "inline", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "operator", "or",
+        "private", "protected", "public", "register", "restrict", "short", "signed", "sizeof", "static", "static_assert", "switch", "template", "this",
+        "thread_local", "throw", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "xor",
+    ];
+    let dir = std::env::temp_dir().join(format!("dyno-keywords-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut program = String::from("type P = 0..=9\nextern fn delete()\nextern fn using(x: int) -> int\n");
+    for (k, w) in words.iter().enumerate() {
+        if !["delete", "using"].contains(w) {
+            program += &format!("setting {w} = {k}\n"); // those two are functions here
+        }
+        program += &format!("motor fn motor{k}({w}: P)\n    when true\n    off 0\nexport fn ask{k}({w}: int) {{ motor{k}(P.clamp({w})) }}\n");
+    }
+    std::fs::write(dir.join("words.dy"), program + "export fn go() -> int {\n    delete()\n    using(1)\n}\n").unwrap();
+    let (s, _, e) = run(dyno().arg("lib").arg(dir.join("words.dy")).arg("-o").arg(dir.join("words")));
+    assert!(s == 0, "the library doesn't build\n{e}");
+    std::fs::write(dir.join("host.c"), "#include \"words.h\"\nint main(void) { return words_dyno_set_explicit(3) != 0; }\n").unwrap();
+    for (compiler, more) in [(cc(), &[][..]), (cxx(), &["-x", "c++", "-std=c++17"][..])] {
+        let Ok(o) = Command::new(&compiler).args(more).arg("-fsyntax-only").arg(dir.join("host.c")).output() else {
+            println!("no {compiler}, so the header wasn't tried with it");
+            continue;
+        };
+        assert!(o.status.success(), "{compiler} doesn't take the header:\n{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A point and a vector are three numbers on both sides, in C and in Python.
 #[test]
 fn places() {
