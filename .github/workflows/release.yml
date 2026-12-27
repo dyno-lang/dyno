@@ -103,3 +103,19 @@ jobs:
           cd dyno-${{ matrix.name }}
           ./dyno run examples/arm.dy
           ./dyno test examples/tank.dy
+      - name: and with the install script
+        run: |
+          from=https://raw.githubusercontent.com/dyno-lang/dyno/$GITHUB_SHA
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -c "irm $from/install.ps1 | iex"
+            dyno="$LOCALAPPDATA/dyno/dyno.exe"
+            "$dyno" run "$LOCALAPPDATA/dyno/examples/arm.dy"
+          else
+            curl -fsSL $from/install.sh | sh
+            dyno=~/.local/bin/dyno
+            $dyno run ~/.dyno/examples/arm.dy
+          fi
+          "$dyno" -V
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$("$dyno" -V)" = "dyno ${GITHUB_REF_NAME#v}" ]
+          fi
