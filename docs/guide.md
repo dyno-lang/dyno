@@ -946,6 +946,11 @@ The mistake names the function and the line when it is a few calls away.
 written, not a measurement: a round can still be longer than its period, and
 what C does behind a sensor, a motor or an `extern fn` is not looked at.
 
+When a round begins is up to the computer. `experiments/timing` measures it:
+on a Mac, half of the rounds of a 5 ms loop began 1.7 ms after they were due
+and the worst 3.5 ms, and the same loop written by hand in C was as late. On a
+Raspberry Pi and on a microcontroller it has not been measured.
+
 ## Values that may be missing, and errors
 
 ```
