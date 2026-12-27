@@ -395,6 +395,22 @@ fn other_signals() {
     }
 }
 
+/// A driver may keep signals away from the thread of the program. Another
+/// thread then does what a signal asks for, and the node still ends.
+#[test]
+fn deaf() {
+    let exe = build("deaf", &["tests/ros2/deaf.dy", "tests/ros2/deaf.c"]);
+    for s in ["HUP", "QUIT", "TERM"] {
+        let mut n = Node::start(&exe);
+        let both = &["range_ahead 2", "wanted 0.3"];
+        assert!(n.wait(LONG, both, 0, "drive 0.3").is_some(), "{:?}", n.since(0));
+        let mark = n.mark();
+        n.signal(s);
+        n.ends();
+        assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+    }
+}
+
 /// When `main` comes back, the motors have their `off` values and the node ends.
 #[test]
 fn main_ends() {
