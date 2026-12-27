@@ -407,6 +407,10 @@ chip are linked somewhere else, and there it is not.
 
 Every `motor fn`, `sensor fn` and `extern fn` is one C function with the same
 name. Put the C file after the program: `dyno run tank.dy tank.c`.
+`dyno hw tank.dy` writes `tank_hw.c` to start from, with every function in it.
+As it is, a motor prints what it gets and a sensor with `T?` has no reading, so a
+rule that asks one keeps its motor off. A sensor that always answers ends the
+program until you have written it. A file that is there already is left alone.
 
 | in Dyno | in C |
 |---|---|
@@ -2056,6 +2060,7 @@ dyno safety file.dy           every motor with its rules, on one page
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno run file.dy hw.c -- speed=0.1rad/s  the same, with a setting
 dyno build file.dy hw.c       build a program to keep
+dyno hw file.dy               write a C file to start from, file_hw.c
 dyno run file.dy hw.c --record  the same, and it writes its run to a file
 dyno replay file.dy run.rec   play that run again, without the robot
 dyno lib file.dy              build a library for C and C++

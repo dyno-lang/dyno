@@ -13,6 +13,7 @@ mod parser;
 mod run;
 mod safety;
 mod settings;
+mod starter;
 mod tape;
 mod units;
 
@@ -38,6 +39,8 @@ dyno 0.5.0
                               them while a sensor is quiet
   dyno replay file.dy run.rec play a recorded run again, without the robot
   dyno emit file.dy           print the C code
+  dyno hw file.dy             write a C file to start from, file_hw.c, with a
+                              function for every motor and sensor
   dyno lib file.dy            build a library for C and C++ from its `export fn`
   dyno mcu file.dy            write C code for a microcontroller: file.c and file.h
   dyno ros2 file.dy           write a ROS 2 package with the program as a node
@@ -350,7 +353,7 @@ fn start() {
         print!("{HELP}");
         return;
     }
-    let commands = ["run", "build", "test", "check", "safety", "emit", "lib", "mcu", "ros2", "sim", "replay"];
+    let commands = ["run", "build", "test", "check", "safety", "emit", "hw", "lib", "mcu", "ros2", "sim", "replay"];
     if let Some(cmd) = rest.first().filter(|c| !commands.contains(&c.as_str())) {
         let near = commands.iter().chain(&["fmt", "guide"]).find(|c| check::close(c, cmd));
         let near = near.map_or(String::new(), |c| format!("\n  = fix: did you mean `dyno {c}`?"));
@@ -465,6 +468,24 @@ fn start() {
     }
     if cmd == "safety" {
         print!("{}", safety::report(&program, &ck, &src, flags.contains("--json")));
+        return;
+    }
+    if cmd == "hw" {
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let at = PathBuf::from(output.unwrap_or_else(|| format!("{stem}_hw.c")));
+        let own = at.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let program_name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let made = gen::generate(&mut ck, &src, false, false, Some("hw"), gen::For::C, gen::Tape::No);
+        let Some(text) = starter::file(&program_name, &own, &made.header, &program.funcs, MATH) else {
+            fail(&format!("{file} has no motor, no sensor and no `extern fn`, so it needs no C file"));
+        };
+        // somebody may have filled one in already
+        let new = std::fs::OpenOptions::new().write(true).create_new(true).open(&at);
+        match new.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
+            Ok(()) => println!("{} has a function for every motor and sensor. Fill it in, and run it with\n  dyno run {file} {}", at.display(), at.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => fail(&format!("{} is there already, and stays as it is\n  = fix: name another file with `-o`", at.display())),
+            Err(e) => fail(&format!("can't write {}: {e}", at.display())),
+        }
         return;
     }
     let as_lib = mcu || ros || sim || cmd == "lib" || (cmd == "emit" && flags.contains("--lib"));
@@ -720,6 +741,9 @@ fn start() {
                     eprintln!("{} {} declared here, but no C code has {}", names.join(", "), if names.len() == 1 { "is" } else { "are" }, if names.len() == 1 { "it" } else { "them" });
                     let how = if shared && !sim { " --shared" } else { "" };
                     eprintln!("  = fix: put the C file after the program: `dyno {cmd} {file} hw.c{how}`. `dyno test` needs none, there `given` says what a sensor reads");
+                    if linked.is_empty() {
+                        eprintln!("  = fix: `dyno hw {file}` writes such a file to start from");
+                    }
                     clean(3)
                 }
                 eprintln!("linking with the C code failed:\n{said}");
