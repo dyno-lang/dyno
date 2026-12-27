@@ -153,7 +153,13 @@ fn stopped() {
     for (signal, last) in [("-INT", "\nstop outside "), ("-KILL", "")] {
         let rec = dir.join(format!("{signal}.rec"));
         let mut p = Command::new(&exe).env("HOW", "0").env("DYNO_RECORD", &rec).stderr(std::process::Stdio::null()).spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        // a runner that is busy starts it late, so wait for what it has written
+        for _ in 0..500 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if std::fs::read_to_string(&rec).is_ok_and(|t| t.lines().count() > 250) {
+                break;
+            }
+        }
         assert!(Command::new("kill").arg(signal).arg(p.id().to_string()).status().unwrap().success());
         p.wait().unwrap();
         let tape = std::fs::read_to_string(&rec).unwrap();
