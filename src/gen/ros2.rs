@@ -122,6 +122,7 @@ impl Gen<'_> {
             if f.name != name && !f.name.ends_with("'run") {
                 continue;
             }
+            let symbol = self.driver_symbol(name, f.role);
             if let Role::Sensor(fresh) = f.role {
                 if !f.params.is_empty() {
                     wrong.push(format!("`{name}` is asked with a value, and a topic can't be asked. Only a `sensor fn` without values can come from a topic"));
@@ -140,9 +141,9 @@ impl Gen<'_> {
                     let message = format!("{}/{}", x.package, x.message);
                     writeln!(state, "Heard<{kept}> in_{name};").unwrap();
                     if fresh {
-                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;\n    {w}_dyno_taken(in_{name}.waited);\n    return true;\n}}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;\n    {w}_dyno_taken(in_{name}.waited);\n    return true;\n}}").unwrap();
                     } else {
-                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
                     }
                     let age = if x.stamped { ", age" } else { "" };
                     let line = match joint(x) {
@@ -178,16 +179,16 @@ impl Gen<'_> {
                 writeln!(state, "Heard<{kept}> in_{name};").unwrap();
                 if seven(t) {
                     // where the frame is, and its turn as x, y, z, w
-                    writeln!(theirs, "bool {name}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {symbol}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.translation.x, m.translation.y, m.translation.z, m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w}}); }});").unwrap();
                 } else if three(t) {
-                    writeln!(theirs, "bool {name}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {symbol}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.x, m.y, m.z}}); }});").unwrap();
                 } else {
                     if fresh {
-                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;{aged}\n    return true;\n}}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;{aged}\n    return true;\n}}").unwrap();
                     } else {
-                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
+                        writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
                     }
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put(m.data); }});").unwrap();
                 }
@@ -202,10 +203,10 @@ impl Gen<'_> {
                     };
                     let kept = wire.kept;
                     let message = format!("{}/{}", x.package, x.message);
-                    let id = x.topic.replace('/', "_");
+                    let id = sent_to.iter().position(|s| s.0 == x.topic).unwrap_or(sent_to.len());
                     writeln!(state, "std::atomic<{kept}> out_{name}{{}};").unwrap();
-                    writeln!(theirs, "void {name}({kept} v) {{\n    out_{name} = v;\n    share_{id}.changes++;\n}}").unwrap();
-                    match sent_to.iter_mut().find(|s| s.0 == x.topic) {
+                    writeln!(theirs, "void {symbol}({kept} v) {{\n    out_{name} = v;\n    share_{id}.changes++;\n}}").unwrap();
+                    match sent_to.get_mut(id) {
                         Some(s) => s.2.push(x.clone()),
                         None => sent_to.push((x.topic.clone(), message.replace('/', "::msg::"), vec![x.clone()])),
                     }
@@ -219,7 +220,7 @@ impl Gen<'_> {
                 };
                 let (kept, cpp) = (wire.kept, wire.cpp());
                 writeln!(state, "Sent<{cpp}, {kept}> out_{name};").unwrap();
-                writeln!(theirs, "void {name}({kept} v) {{ out_{name}.set(v); }}").unwrap();
+                writeln!(theirs, "void {symbol}({kept} v) {{ out_{name}.set(v); }}").unwrap();
                 writeln!(open, "    out_{name}.topic = node->create_publisher<{cpp}>(\"{name}\", 10);").unwrap();
                 writeln!(sends, "    out_{name}.send();").unwrap();
                 writeln!(close, "    out_{name}.topic.reset();").unwrap();
@@ -228,16 +229,14 @@ impl Gen<'_> {
             }
         }
         // one subscription for each message that sensors are in
-        for (topic, cpp, lines, stamped) in &heard_from {
-            let id = topic.replace('/', "_");
+        for (id, (topic, cpp, lines, stamped)) in heard_from.iter().enumerate() {
             let (hold, age) = if *stamped { ("n = node.get()", "        double age = (n->now() - rclcpp::Time(m.header.stamp)).seconds();\n") } else { ("", "") };
             let lines: String = lines.iter().map(|l| format!("        {l}\n")).collect();
             writeln!(open, "    auto heard_{id} = node->create_subscription<{cpp}>(\"{topic}\", rclcpp::SensorDataQoS(), [{hold}](const {cpp} &m) {{\n{age}{lines}    }});").unwrap();
         }
         // and one message for the motors that share a topic
         let mut stamps = false;
-        for (topic, cpp, motors) in &sent_to {
-            let id = topic.replace('/', "_");
+        for (id, (topic, cpp, motors)) in sent_to.iter().enumerate() {
             // a list is made as long as the furthest place that a motor has in it
             let mut room: Vec<(String, usize)> = vec![];
             let mut names: Vec<(usize, &str)> = vec![];

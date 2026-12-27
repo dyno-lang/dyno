@@ -531,3 +531,12 @@ fn slow_hang_interrupt() {
     assert_eq!(n.ends(), 0);
     assert_eq!(n.since(1), ["fan 40", "fan 0"]);
 }
+
+#[test]
+fn topic_names() {
+    let mut n = Node::start(&build("names", &["tests/ros2/names.dy"]));
+    for line in ["delete 0.1", "motors 0.2", "a/b 0.3", "a_b 0.4"] {
+        assert!(n.wait(LONG, &["class 1"], 0, line).is_some(), "{:?}", n.since(0));
+    }
+    assert_eq!(n.ends(), 0);
+}

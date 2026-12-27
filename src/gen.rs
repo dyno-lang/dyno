@@ -101,6 +101,7 @@ pub struct Gen<'a> {
     /// A group is one function in C, which is told the case as a number. A
     /// ROS 2 node and a simulator have each one of a group by its own name.
     by_case: bool,
+    ros: bool,
 }
 
 /// `v`, `v + k`, `k + v` or `v - k`: it goes up by one when `v` does.
@@ -270,6 +271,7 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let mut g = Gen {
         ck,
         src,
+        ros: use_ == For::Ros2,
         by_case: !matches!(use_, For::Ros2 | For::Sim),
         names: HashMap::new(),
         order: vec![],
@@ -1814,6 +1816,7 @@ impl Gen<'_> {
             } else {
                 format!("{}{}", self.cty(&f.ret), self.unit_note(&f.ret))
             };
+            let name = self.driver_symbol(name, f.role);
             writeln!(theirs, "{ret} {name}({});", if ps.is_empty() { "void".into() } else { ps.join(", ") }).unwrap();
         }
         // C++ has no way to say the name of a function that is one of its words
@@ -1830,6 +1833,15 @@ impl Gen<'_> {
         h.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif\n");
         self.ck.insts = insts;
         h
+    }
+
+    // The node defines these in C++. A topic name can be a keyword there.
+    fn driver_symbol(&self, name: &str, role: Role) -> String {
+        if self.ros && matches!(role, Role::Sensor(_) | Role::Motor(..) | Role::Stop) {
+            format!("dy_ros_{name}")
+        } else {
+            name.to_string()
+        }
     }
 
     /// The group that this motor or sensor is one of, and the numbers of its
@@ -1923,7 +1935,7 @@ static {ret} x_{name}({named}) {{
 {}y_{group}({});
 }}", ints.join(", "), if ret == "void" { "" } else { "return " }, pass.join(", "))
                 }
-                None => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({name});")),
+                None => shim.unwrap_or_else(|| format!("extern {ret} x_{name}({tys}) DY_SYMBOL({});", self.driver_symbol(name, f.role))),
             },
         };
         if self.tape != Tape::No && !self.tests {
@@ -2129,7 +2141,7 @@ static {ret} x_{name}({named}) {{
             (c.clone(), c.clone(), format!("{pre}return y_{name}({});", pass.join(", ")))
         };
         let list = |v: Vec<String>| if v.is_empty() { "void".to_string() } else { v.join(", ") };
-        Some(format!("extern {cret} y_{name}({}) DY_SYMBOL({name});\nstatic {xret} x_{name}({}) {{\n{body}\n}}", list(theirs), list(ours)))
+        Some(format!("extern {cret} y_{name}({}) DY_SYMBOL({});\nstatic {xret} x_{name}({}) {{\n{body}\n}}", list(theirs), self.driver_symbol(name, f.role), list(ours)))
     }
 
     /// In a test a sensor is a list of readings: what it was asked with, from
