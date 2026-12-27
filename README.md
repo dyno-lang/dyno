@@ -464,8 +464,9 @@ real servo either. The network is IPv4 only.
 
 It has moved one real robot so far: the four joints of its arm, slowly, on two
 days. [examples/pincer1](examples/pincer1) has what was measured. Legs, faster
-moves and other robots are not tried. Settings, one motor for every joint and
-`topic` lines came after that, and no robot has run with them.
+moves and other robots are not tried. Values that a program is started with
+(`setting`), one motor declaration for all the joints and `topic` lines came
+after that, and no robot has run with them.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
 needs no operating system, and the test programs give the same results that way
