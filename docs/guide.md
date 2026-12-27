@@ -837,7 +837,8 @@ here first.
 ## On a microcontroller
 
 `dyno mcu arm.dy` writes `arm.c` and `arm.h`: C code that needs no operating
-system. Build `arm.c` with your firmware, next to the C functions of the motors
+system. A file with one of these names that `dyno` did not make is left alone,
+and the command says so. Build `arm.c` with your firmware, next to the C functions of the motors
 and sensors. `arm_main()` runs `main`, and every `export fn` can be called as
 in a library. A `setting` has its function as in a library too:
 `arm_dyno_set_speed(0.1)`, before `arm_main()`. Give the C compiler `-fwrapv -fno-strict-aliasing` for `arm.c`,

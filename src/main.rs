@@ -146,6 +146,19 @@ fn bring(from: &Path, src: &Path, own: &[String], there: &mut HashMap<String, Pa
     done.unwrap_or_else(|e| fail(&format!("can't write {}: {e}", to.display())));
 }
 
+/// Stops before anything is written over a file that is not from here. `arm.c`
+/// is what `dyno mcu arm.dy` writes, and often also the C code of the robot.
+fn only_own(files: &[PathBuf]) {
+    for f in files {
+        let Ok(had) = std::fs::read(f) else { continue };
+        let had = String::from_utf8_lossy(&had);
+        let signs = ["Made by `dyno ", "Written by `dyno ", RUNTIME.lines().next().unwrap_or_default()];
+        if !had.trim().is_empty() && !signs.iter().any(|s| had.contains(s)) {
+            fail(&format!("{} is there already, and it was not made by dyno, so nothing was written\n  = fix: give the new files another name with `-o`, or move that one", f.display()));
+        }
+    }
+}
+
 /// Writes the package: the program as C, the node around it, and what colcon
 /// needs to build them.
 #[allow(clippy::too_many_arguments)]
@@ -484,6 +497,15 @@ fn start() {
         if let Some(f) = exported.iter().find(|f| sim && ["dyno_give", "dyno_how", "dyno_said", "dyno_lost"].contains(&f.name.as_str())) {
             fail(&format!("`{}` is a name that every library for a simulator has. Give the function another one", f.name));
         }
+    }
+    let next = |end: &str| lib_at.with_file_name(format!("{lib_name}.{end}"));
+    match cmd.as_str() {
+        "mcu" => only_own(&[next("c"), next("h")]),
+        "lib" if flags.contains("--python") => only_own(&[next("h"), next("py")]),
+        "lib" => only_own(&[next("h")]),
+        "sim" => only_own(&[next("py")]),
+        "ros2" => only_own(&[lib_at.join("CMakeLists.txt"), lib_at.join(format!("src/{lib_name}_node.cpp")), lib_at.join(format!("src/{lib_name}.h")), lib_at.join(format!("src/{lib_name}.dy.c"))]),
+        _ => {}
     }
     // a shared library is complete, so the C code of the motors and sensors is in it
     let shared = cmd == "sim" || (cmd == "lib" && (flags.contains("--shared") || flags.contains("--python")));
