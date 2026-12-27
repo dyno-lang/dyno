@@ -280,3 +280,78 @@ fn g(w: Most) -> Power { min(max(-w, 0), 100) }
 fn main() { print("{f(Most.clamp(-250))} {g(Most.clamp(-7))}") }
 --- out
 100 7
+=== a let that is one of a few fixed values fits
+type Speed = -1m/s..=1m/s
+type Level = 0..=3
+enum Gear { Low, Mid, High }
+fn pick(up: bool) -> Speed {
+    let v = if up { 0.5m/s } else { -0.5m/s }
+    v
+}
+fn geared(g: Gear) -> Speed {
+    let v = match g {
+        Gear.Low => 0.1m/s
+        Gear.Mid => 0.4m/s
+        Gear.High => 1m/s
+    }
+    let w = v
+    -w
+}
+fn early(up: bool) -> Speed? {
+    let v = if up { 0.5m/s } else { return none }
+    v
+}
+fn level(n: int) -> Level {
+    let l = if n > 10 { 3 } else if n > 5 { 2 } else { 0 }
+    l
+}
+fn main() {
+    print("{pick(true)} {pick(false)} {geared(Gear.High)} {early(true) else 0m/s} {level(7)}")
+}
+--- out
+0.5 m/s -0.5 m/s -1 m/s 0.5 m/s 2
+=== one of them outside is refused
+type Speed = -1m/s..=1m/s
+fn pick(up: bool) -> Speed {
+    let v = if up { 0.5m/s } else { 1.5m/s }
+    v
+}
+fn main() {}
+--- error D021 this value could be outside `Speed`
+=== a var can change after it is made
+type Speed = -1m/s..=1m/s
+fn pick(up: bool) -> Speed {
+    var v = if up { 0.5m/s } else { -0.5m/s }
+    v = v * 4
+    v
+}
+fn main() {}
+--- error D021 this value could be outside `Speed`
+=== one way that is not fixed is enough
+type Speed = -1m/s..=1m/s
+fn far() -> m/s {
+    7m/s
+}
+fn pick(up: bool) -> Speed {
+    let v = if up { 0.5m/s } else { far() }
+    v
+}
+fn main() {}
+--- error D021 this value could be outside `Speed`
+=== a sum of a fixed value is a new value
+type Speed = -1m/s..=1m/s
+fn pick(up: bool) -> Speed {
+    let v = if up { 0.5m/s } else { -0.5m/s }
+    v * 3
+}
+fn main() {}
+--- error D021 this value could be outside `Speed`
+=== a setting is not a fixed value
+type Speed = -1m/s..=1m/s
+setting s = 0.5m/s
+fn pick() -> Speed {
+    let v = s
+    v
+}
+fn main() {}
+--- error D021 this value could be outside `Speed`

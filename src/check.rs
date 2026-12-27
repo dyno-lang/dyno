@@ -86,6 +86,8 @@ struct Ctx {
     open_ret: bool,
     /// What it uses from around it: the name, its own copy, and the variable outside.
     held: Vec<(String, usize, usize)>,
+    /// A `let` that is one of a few fixed values: the smallest and the largest.
+    known: HashMap<usize, (Const, Const)>,
 }
 
 #[derive(Default, Clone)]
@@ -1375,8 +1377,31 @@ impl Checker {
             (Some(a), Some(b)) => Some(if (a < b) == small { a } else { b }),
             _ => None,
         };
+        // what one of several ways gives is between the smallest and the largest of them
+        let any_of = |ways: Vec<&HB>| {
+            let mut all: Option<(Const, Const)> = None;
+            for b in ways {
+                let Some(x) = &b.tail else { return (None, None) };
+                if x.ty == Ty::Never {
+                    continue;
+                }
+                let (Some(lo), Some(hi)) = self.bounds(x) else { return (None, None) };
+                all = Some(match all {
+                    Some((a, b)) => (if lo < a { lo } else { a }, if hi > b { hi } else { b }),
+                    None => (lo, hi),
+                });
+            }
+            (all.map(|a| a.0), all.map(|a| a.1))
+        };
         match &e.kind {
-            E::Retag(x) => self.bounds(x),
+            E::Retag(x) | E::Copy(x) => self.bounds(x),
+            E::Var(i) | E::Move(i) => match self.cx.known.get(i) {
+                Some((lo, hi)) => (Some(*lo), Some(*hi)),
+                None => (None, None),
+            },
+            E::If(_, a, b) => any_of(vec![a, b]),
+            E::Match(_, _, arms) => any_of(arms.iter().map(|a| &a.1).collect()),
+            E::Block(b) => any_of(vec![b]),
             E::Neg(x) => {
                 let (lo, hi) = self.bounds(x);
                 if lowest(x, lo) {
@@ -1776,7 +1801,11 @@ impl Checker {
                     return err("D014", value.span, "this gives no value, so there is nothing to name");
                 }
                 self.saw_next(stmt_span(s));
+                let plain = matches!(t, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_));
                 let i = self.add_var(name, t, *mutable, false, true);
+                if let (true, false, (Some(lo), Some(hi))) = (plain, *mutable, self.bounds(&v)) {
+                    self.cx.known.insert(i, (lo, hi));
+                }
                 Ok(HS::Let(i, v))
             }
             Stmt::Assign { place, op, value, span } => {
