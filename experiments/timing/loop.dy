@@ -1,0 +1,28 @@
+// A loop that has to keep its time, with a motor on and a rule that asks a
+// sensor, as on a robot. `mark` is C code that writes down when each round
+// began, on a clock of its own.
+
+type Torque = -2..=2
+
+sensor fn tilt() -> rad? fresh 100ms
+extern fn mark()
+extern fn report()
+
+motor fn balance(t: Torque)
+    when t == 0 || abs(tilt()) < 0.5rad
+    off 0
+
+setting period = 5ms
+setting rounds = 2000
+
+fn main() {
+    var done = 0
+    every period steady {
+        mark()
+        let lean = tilt() else { continue }
+        if !balance(if lean > 0rad { -1 } else { 1 }) { break }
+        done += 1
+        if done == rounds { break }
+    }
+    report()
+}
