@@ -355,3 +355,13 @@ fn pick() -> Speed {
 }
 fn main() {}
 --- error D021 this value could be outside `Speed`
+=== a list of ranged values stays one
+type Speed = -1m/s..=1m/s
+fn longest(xs: [m/s]) -> m/s {
+    xs[0]
+}
+fn main() {
+    let xs: [Speed] = [0.5m/s]
+    print(longest(xs))
+}
+--- error D010 expected `[m/s]`, found `[Speed]`

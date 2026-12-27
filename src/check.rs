@@ -1560,6 +1560,9 @@ impl Checker {
                 let (w, f) = (frames::place(w).unwrap(), frames::place(f).unwrap());
                 Some(format!("take it over first, with a `{f} to {w}`: `way.apply(...)`"))
             }
+            (Ty::List(w), Ty::List(f)) if matches!(&**f, Ty::Range(n) if self.ranges[&**n].base == **w) => {
+                Some(format!("a list of `{f}` stays one. Write `[{f}]` where it is taken"))
+            }
             (_, f) if f.as_option().is_some() => Some("it may be empty: add `else default` or use `match`".into()),
             (_, f) if f.as_result().is_some() => Some("it may have failed: add `?`, `else default` or use `match`".into()),
             _ => None,
