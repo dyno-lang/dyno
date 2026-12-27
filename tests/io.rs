@@ -614,7 +614,7 @@ fn a_listener_again() {
 }
 
 /// A port that another program has is taken, also when that one listens at
-/// 127.0.0.1 only. macOS would give it out, and the callers would go there.
+/// 127.0.0.1 only. macOS and Windows would give it out, and the callers would go there.
 #[test]
 fn a_port_that_is_taken() {
     let dir = room("taken");
