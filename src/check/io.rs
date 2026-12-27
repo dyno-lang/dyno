@@ -272,12 +272,15 @@ impl Checker {
     fn io_fn(&mut self, n: &'static str, args: &[(bool, Expr)], span: Span) -> Res<TE> {
         let text = Ty::Str;
         if n == "file'given" {
-            // the parser puts the value and the time of `after` behind what stands in the brackets
-            let [path, value, later] = args else {
+            // the parser puts the value and the times of `after` and `late` behind what stands in the brackets
+            let [path, value, later, late] = args else {
                 return err_hint("D090", span, "`given file` takes the path of one file", "say which file and what it holds: `given file(\"limits.txt\") = \"max 40\\n\"`");
             };
             if !matches!(later.1.kind, EK::Qty(v, _) if v == 0.0) {
                 return err_hint("D090", later.1.span, "a file that a test gives is there from then on, and not later", "leave out `after`, and write the `given` where the file should appear");
+            }
+            if !matches!(late.1.kind, EK::Qty(v, _) if v == 0.0) {
+                return err_hint("D096", late.1.span, "a file is not a reading, so it can't come late", "`late` is for a sensor with `fresh`: that one counts from when a reading was taken");
             }
             let path = self.lent("given file", path, &text)?;
             let list = bytes();

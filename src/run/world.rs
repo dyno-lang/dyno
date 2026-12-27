@@ -28,6 +28,11 @@ struct Motor {
     last: V,
     /// What it was sent in this test.
     log: Vec<V>,
+    /// Some `sent(name, 200ms)` asks it: each change with its time, and how many there were.
+    keeps: bool,
+    past: Vec<(f64, V)>,
+    /// More changes than the table holds: the oldest are gone.
+    lost: bool,
     /// Which of its rules have stopped it in some test.
     missed: Vec<bool>,
 }
@@ -35,6 +40,8 @@ struct Motor {
 struct Reading {
     keys: Vec<f64>,
     from: f64,
+    /// How old it is when it comes: `late 200ms`.
+    late: f64,
     v: V,
 }
 
@@ -68,6 +75,8 @@ enum Leaf {
     Sensor(usize),
     Given(usize),
     Changing(usize),
+    Age(usize),
+    Past(usize),
     /// C code. `able` keeps a program with one of these away.
     Outside,
 }
@@ -79,6 +88,8 @@ pub struct World {
     /// Some test gives a reading that changes.
     moves: bool,
     moved_to: f64,
+    /// How old the reading was that a sensor gave last.
+    late: f64,
     pub moving: bool,
     ended: bool,
     finished: bool,
@@ -116,6 +127,9 @@ impl World {
                 any: false,
                 last: V::Unit,
                 log: vec![],
+                keeps: ck.past.contains(name),
+                past: vec![],
+                lost: false,
                 missed: vec![false; rules],
             });
         }
@@ -159,12 +173,14 @@ impl World {
                     Role::Sensor(_) => sensor(f).map(Leaf::Sensor),
                     Role::Given => sensor(f).map(Leaf::Given),
                     Role::Changing => sensor(f).map(Leaf::Changing),
+                    Role::Age => sensor(f).map(Leaf::Age),
+                    Role::Past => motor(f).map(Leaf::Past),
                     Role::Plain | Role::Export => None,
                 };
                 found.unwrap_or(Leaf::Outside)
             })
             .collect();
-        World { motors, sensors, leaves, moves: testing && fns.iter().any(|f| f.name.contains("'rate'")), moved_to: 0.0, moving: false, ended: false, finished: false, checking: false }
+        World { motors, sensors, leaves, moves: testing && fns.iter().any(|f| f.name.contains("'rate'")), moved_to: 0.0, late: 0.0, moving: false, ended: false, finished: false, checking: false }
     }
 
     pub fn any_on(&self) -> bool {
@@ -184,6 +200,8 @@ impl World {
         for m in &mut self.motors {
             (m.used, m.done, m.on, m.busy, m.any) = (false, false, false, false, false);
             m.log.clear();
+            m.past.clear();
+            m.lost = false;
         }
         (self.ended, self.finished, self.checking) = (false, false, false);
     }
@@ -200,19 +218,25 @@ impl<'a> Run<'a> {
                     return Ok(V::B(false));
                 }
                 let v = args.swap_remove(0);
+                let i = m;
                 let m = &mut w.motors[m];
                 (m.used, m.on, m.any) = (true, true, true);
                 m.last = v.clone();
-                m.log.push(v);
+                m.log.push(v.clone());
+                self.keep(i, v);
                 V::B(true)
             }
             Leaf::Stop(m) => {
                 self.move_world()?;
                 let v = args.swap_remove(0);
+                let i = m;
                 let m = &mut self.world.motors[m];
                 (m.on, m.any) = (false, true);
                 m.last = v.clone();
-                m.log.push(v);
+                m.log.push(v.clone());
+                if !self.world.ended {
+                    self.keep(i, v);
+                }
                 V::Unit
             }
             Leaf::Sent(m) => {
@@ -237,7 +261,31 @@ impl<'a> Run<'a> {
                 V::Unit
             }
             Leaf::Sensor(s) => self.sensor(s, args)?,
+            Leaf::Past(m) => {
+                let V::F(ago) = args[1] else { unreachable!() };
+                if !self.world.motors[m].keeps {
+                    let m = &self.world.motors[m];
+                    return Ok(super::some(if m.any { m.last.clone() } else { args.swap_remove(0) }));
+                }
+                let then = self.clock() - ago;
+                let past = &self.world.motors[m].past;
+                match past.iter().rev().find(|p| p.0 <= then) {
+                    Some(p) => super::some(p.1.clone()),
+                    // before anything was sent it had its `off` value, and what is lost is not known
+                    None if self.world.motors[m].lost => NONE,
+                    None => super::some(args.swap_remove(0)),
+                }
+            }
+            Leaf::Age(s) => match self.world.sensors[s].last.first().map(|l| l.from) {
+                // the clock is looked at only when there is a reading, as the built program does
+                Some(from) => super::some(V::F(self.clock() - from)),
+                None => NONE,
+            },
             Leaf::Given(s) => {
+                let late = match args.pop() {
+                    Some(V::F(late)) if late > 0.0 => late,
+                    _ => 0.0,
+                };
                 let after = match args.pop() {
                     Some(V::F(after)) if after > 0.0 => after,
                     _ => 0.0,
@@ -252,7 +300,7 @@ impl<'a> Run<'a> {
                 if s.bare {
                     s.moving = None;
                 }
-                s.rows.push(Reading { keys: args.iter().map(as_key).collect(), from, v });
+                s.rows.push(Reading { keys: args.iter().map(as_key).collect(), from, late, v });
                 V::Unit
             }
             Leaf::Changing(s) => {
@@ -278,9 +326,29 @@ impl<'a> Run<'a> {
 
     /// What a sensor reads in a test: the newest reading that has begun, of
     /// the ones given for these values. `None` is no reading.
+    /// A motor that `sent(name, 200ms)` asks keeps each change with its time.
+    fn keep(&mut self, m: usize, v: V) {
+        let same = |a: &V, b: &V| match (a, b) {
+            (V::I(a), V::I(b)) => a == b,
+            (V::F(a), V::F(b)) => a == b,
+            _ => false,
+        };
+        if !self.world.motors[m].keeps || self.world.motors[m].past.last().is_some_and(|p| same(&p.1, &v)) {
+            return;
+        }
+        let at = self.clock();
+        let m = &mut self.world.motors[m];
+        if m.past.len() == crate::gen::PAST {
+            m.past.remove(0);
+            m.lost = true;
+        }
+        m.past.push((at, v));
+    }
+
     fn reading(&mut self, s: usize, keys: &[f64]) -> R<Option<V>> {
         if self.world.moves && self.world.sensors[s].moving.is_some() {
             self.move_world()?;
+            self.world.late = 0.0;
             return Ok(self.world.sensors[s].moving.as_ref().map(|m| m.1.clone()));
         }
         let now = self.now;
@@ -296,11 +364,14 @@ impl<'a> Run<'a> {
             let dots = if sensor.bare { "" } else { "..." };
             return Err(self.panic_at(&name, format!("this test gave it no reading. Write `given {name}({dots}) = ...` first").as_bytes()));
         };
-        Ok(match (sensor.maybe, &at.v) {
+        let late = at.late;
+        let found = match (sensor.maybe, &at.v) {
             (true, V::E(0, Some(v))) => Some(v[0].clone()),
             (true, _) => None,
             (false, v) => Some(v.clone()),
-        })
+        };
+        self.world.late = late;
+        Ok(found)
     }
 
     fn sensor(&mut self, s: usize, args: Vec<V>) -> R {
@@ -317,18 +388,38 @@ impl<'a> Run<'a> {
         }
         // one with `fresh` goes on with its last reading while that is good
         let i = sensor.last.iter().position(|l| l.keys == keys);
+        let mut i = i;
         if let Some(v) = self.reading(s, &keys)? {
             let v = super::some(v);
+            let late = self.world.late;
             let n = self.world.sensors[s].last.len();
             if i.is_some() || n < KEPT {
-                let from = self.clock();
+                let from = self.clock() - late;
                 let last = &mut self.world.sensors[s].last;
                 match i {
+                    // one that is older than the one that is kept is dropped
+                    Some(i) if late > 0.0 && last[i].from > from => {}
                     Some(i) => (last[i].from, last[i].v) = (from, v.clone()),
-                    None => last.push(Reading { keys, from, v: v.clone() }),
+                    None => {
+                        last.push(Reading { keys, from, late: 0.0, v: v.clone() });
+                        i = Some(last.len() - 1);
+                    }
                 }
             }
-            return Ok(v);
+            if late == 0.0 {
+                return Ok(v);
+            }
+            // it is as old as it came: the one that is kept counts, while it is good
+            let limit = match self.world.sensors[s].fresh {
+                Some(f) => match self.invoke(f, vec![])?.0 {
+                    V::F(limit) => limit,
+                    v => unreachable!("a time that is {v:?}"),
+                },
+                None => return Ok(v),
+            };
+            let Some(i) = i else { return Ok(if late <= limit { v } else { NONE }) };
+            let age = self.clock() - self.world.sensors[s].last[i].from;
+            return Ok(if age >= 0.0 && age <= limit { self.world.sensors[s].last[i].v.clone() } else { NONE });
         }
         let Some(i) = i else { return Ok(NONE) };
         let limit = match self.world.sensors[s].fresh {

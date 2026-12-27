@@ -145,6 +145,20 @@ static _Atomic bool dy_failed;
 // function, and when the rules of the motors were looked at. What the motors got
 // is there too. `dyno replay` gives the program all of it again, without the
 // robot, and the run is the same one.
+// The C function of a sensor can say that its reading is older than the call
+// that fetched it: `dyno_taken(0.2)` inside it is a reading from 200 ms ago.
+// `fresh` counts from then. In a library the name has the library's in front.
+static double dy_taken_ago;
+#ifdef DY_TAKEN
+#ifdef DY_API
+void DY_API(taken)(double ago);
+void DY_API(taken)(double ago) { dy_taken_ago = ago > 0 ? ago : 0; }
+#else
+void dyno_taken(double ago);
+void dyno_taken(double ago) { dy_taken_ago = ago > 0 ? ago : 0; }
+#endif
+#endif
+
 #if defined(DY_RECORD) || defined(DY_REPLAY)
 DY_LOCAL bool dy_tape_mine; // only the thread that runs the program is on the recording
 static int64_t dy_looks;    // how often the program has come round to its motors
@@ -384,6 +398,7 @@ static char *dy_tape_word(void) {
     dy_tape_at = p;
     return w;
 }
+static double dy_tape_ago; // how old the next reading was, when its driver said so
 static void dy_tape_next(void) {
     dy_tape_kind = 0;
     while (fgets(dy_tape_line, sizeof dy_tape_line, dy_tape)) {
@@ -396,6 +411,12 @@ static void dy_tape_next(void) {
             return;
         }
         bool stop = strcmp(w, "stop") == 0;
+        if (strcmp(w, "age") == 0) {
+            // the reading in the next line was that old when it came
+            v = dy_tape_word();
+            dy_tape_ago = v ? strtod(v, NULL) : 0;
+            continue;
+        }
 #ifdef DY_SETTINGS_TEXT
         // the settings that the run was started with
         if (strcmp(w, "setting") == 0 && (v = dy_tape_word())) {

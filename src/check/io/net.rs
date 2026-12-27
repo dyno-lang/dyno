@@ -325,11 +325,14 @@ impl Checker {
         if let Some(kind) = n.strip_suffix("'given") {
             let (what, example) = if kind == "serial" { ("port", "/dev/ttyUSB0") } else { ("address", "192.168.1.20:502") };
             let shape = format!("write `given {kind}(\"{example}\") = fn(sent: [u8]) -> [u8] {{ ... }}`. The function gets what the program sends there, and gives what comes back");
-            let [addr, value, later] = args else {
+            let [addr, value, later, late] = args else {
                 return err_hint("D090", span, format!("`given {kind}` takes one {what}"), shape);
             };
             if !matches!(later.1.kind, EK::Qty(v, _) if v == 0.0) {
                 return err_hint("D090", later.1.span, "a stand-in is there from then on, and not later", "leave out `after`, and write the `given` where it should start");
+            }
+            if !matches!(late.1.kind, EK::Qty(v, _) if v == 0.0) {
+                return err_hint("D096", late.1.span, "a stand-in is not a reading, so it can't come late", "`late` is for a sensor with `fresh`: that one counts from when a reading was taken");
             }
             if self.cx.arena.is_some() {
                 return err_hint("D090", span, "a stand-in is kept for the whole test, and an `arena` frees what is made in it", "write the `given` outside the `arena`");

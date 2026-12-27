@@ -172,6 +172,7 @@ struct Group {
     family: Family,
     /// the cases of each enum that says which one
     cases: Vec<Vec<String>>,
+    /// a motor with `off`, which `sent` needs, or a sensor with `fresh`, which `age` needs
     off: bool,
 }
 
@@ -195,6 +196,32 @@ pub fn expand(p: &mut Program) -> Res<()> {
     // an enum whose cases are names and nothing else
     let plain: HashMap<String, Vec<String>> =
         p.enums.iter().filter(|e| e.generics.is_empty() && e.variants.iter().all(|v| v.1.is_empty())).map(|e| (e.name.clone(), e.variants.iter().map(|v| v.0.clone()).collect())).collect();
+    // `sent(speed, j, 200ms)` with a case that is not written out: the group
+    // needs a function that picks one of its motors for it
+    let mut by_value: Vec<String> = vec![];
+    if !p.raw.is_empty() {
+        let mut look = |e: &mut Expr| -> Res<()> {
+            let EK::Call(to, args) = &e.kind else { return Ok(()) };
+            if matches!(&to.kind, EK::Ident(n) if n == "sent") && args.len() > 2 {
+                if let EK::Ident(m) = &args[0].1.kind {
+                    by_value.push(m.clone());
+                }
+            }
+            Ok(())
+        };
+        let mut no = |_: &str, _: Span| Ok(());
+        for f in &mut p.funcs {
+            in_block(&mut f.body, &mut look, &mut no)?;
+        }
+        for f in &mut p.tests {
+            in_block(&mut f.body, &mut look, &mut no)?;
+        }
+        for m in &mut p.machines {
+            for a in &mut m.actions {
+                in_block(&mut a.body, &mut look, &mut no)?;
+            }
+        }
+    }
     // from the last one back, so that the places of the others stay right
     let mut raw: Vec<(usize, Raw)> = std::mem::take(&mut p.raw);
     raw.reverse();
@@ -280,6 +307,7 @@ pub fn expand(p: &mut Program) -> Res<()> {
         // and the ones that pick by a value: `speed(j, v)`
         let sp = f.span;
         let ident = |n: &str| at(EK::Ident(n.to_string()), sp);
+        let plain_sensor = matches!(&r, Raw::Sensor { fresh: None, .. });
         let pick = |suffix: &str, rest: &[Param], ret: TyEx, made: &mut Vec<Func>| {
             fn arms(family: &Family, cases: &[Vec<String>], k: usize, which: &mut Vec<usize>, sp: Span, leaf: &dyn Fn(&str) -> Expr) -> Expr {
                 if k == cases.len() {
@@ -296,7 +324,8 @@ pub fn expand(p: &mut Program) -> Res<()> {
                 }
                 at(EK::Match(Box::new(at(EK::Ident(family.by[k].0.clone()), sp)), all), sp)
             }
-            let pass: Vec<(bool, Expr)> = rest.iter().map(|q| (false, ident(&q.name))).collect();
+            // sensors without `fresh` keep no reading, so none of theirs comes late
+            let pass: Vec<(bool, Expr)> = rest.iter().map(|q| (false, if q.name == "late" && plain_sensor { at(EK::Qty(0.0, crate::parser::SECONDS), sp) } else { ident(&q.name) })).collect();
             let leaf = |member: &str| at(EK::Call(Box::new(ident(&format!("{member}{suffix}"))), pass.clone()), sp);
             let body = arms(&family, &cases, 0, &mut vec![], sp, &leaf);
             let mut params = f.params[..family.by.len()].to_vec();
@@ -311,20 +340,28 @@ pub fn expand(p: &mut Program) -> Res<()> {
                 if off.is_some() {
                     pick("'sent", &[], value.ty.clone(), &mut made);
                 }
+                if off.is_some() && by_value.contains(&f.name) {
+                    let ago = Param { name: "ago".into(), mode: Mode::Borrow, ty: TyEx::Qty(crate::parser::SECONDS), span: sp };
+                    pick("'past", &[ago], TyEx::Opt(Box::new(value.ty.clone())), &mut made);
+                }
                 pick("'all", &[], TyEx::List(Box::new(value.ty.clone())), &mut made);
                 has_off = off.is_some();
             }
-            Raw::Sensor { f, .. } => {
+            Raw::Sensor { f, fresh } => {
                 pick("", &[], f.ret.clone(), &mut made);
                 if !matches!(f.ret, TyEx::Unit) {
                     let reading = Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: sp };
                     let after = Param { name: "after".into(), mode: Mode::Borrow, ty: TyEx::Qty(crate::parser::SECONDS), span: sp };
-                    pick("'given", &[reading, after], TyEx::Unit, &mut made);
+                    let late = Param { name: "late".into(), ..after.clone() };
+                    pick("'given", &[reading, after, late], TyEx::Unit, &mut made);
+                }
+                if fresh.is_some() {
+                    pick("'age", &[], TyEx::Opt(Box::new(TyEx::Qty(crate::parser::SECONDS))), &mut made);
                 }
             }
         }
         p.funcs.splice(place..place, made);
-        groups.push(Group { family, cases, off: has_off });
+        groups.push(Group { family, cases, off: has_off || matches!(&r, Raw::Sensor { fresh: Some(_), .. }) });
     }
     groups.reverse();
     if groups.is_empty() {
@@ -345,13 +382,27 @@ pub fn expand(p: &mut Program) -> Res<()> {
         let span = e.span;
         let EK::Call(to, args) = &mut e.kind else { return Ok(()) };
         let EK::Ident(name) = &mut to.kind else { return Ok(()) };
-        if name == "sent" || name == "all_sent" {
+        if name == "sent" || name == "all_sent" || name == "age" {
             let Some(EK::Ident(m)) = args.first().map(|a| &a.1.kind) else { return Ok(()) };
-            let Some(g) = by_name.get(m.as_str()).filter(|g| g.family.motor) else { return Ok(()) };
+            let Some(g) = by_name.get(m.as_str()).filter(|g| g.family.motor == (name != "age")) else { return Ok(()) };
             let (m, n) = (m.clone(), g.family.by.len());
+            if name == "sent" && g.off && args.len() == n + 2 {
+                // with a time after it: what that motor had so long ago
+                if let Some(member) = g.named(&args[1..]) {
+                    let ago = args.pop().unwrap();
+                    *args = vec![(false, at(EK::Ident(member.to_string()), args[0].1.span)), ago];
+                    return Ok(());
+                }
+                *name = format!("{m}'past");
+                args.remove(0);
+                return Ok(());
+            }
             if args.len() != n + 1 {
                 let hint = format!("say which one after its name: `{name}({m}, {})`", g.family.by.iter().zip(&g.cases).map(|(b, c)| format!("{}.{}", b.1, c[0])).collect::<Vec<_>>().join(", "));
-                return err_hint("D018", span, format!("`{m}` is {} motors", g.family.members.len()), hint);
+                return err_hint("D018", span, format!("`{m}` is {} {}", g.family.members.len(), if g.family.motor { "motors" } else { "sensors" }), hint);
+            }
+            if name == "age" && !g.off {
+                return err_hint("D007", span, "`age` takes the name of a sensor with `fresh`", "it gives how long ago the reading that the sensor keeps was taken: `age(range_ahead)`");
             }
             if name == "sent" && !g.off {
                 return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`");
@@ -363,7 +414,11 @@ pub fn expand(p: &mut Program) -> Res<()> {
             if name == "all_sent" && !in_test {
                 return err_hint("D061", span, "`all_sent` is for tests", "outside of a test nothing keeps what a motor got. `sent(set_pump)` is the last value");
             }
-            *name = format!("{m}{}", if name == "sent" { "'sent" } else { "'all" });
+            *name = format!("{m}{}", match name.as_str() {
+                "sent" => "'sent",
+                "age" => "'age",
+                _ => "'all",
+            });
             args.remove(0);
             return Ok(());
         }

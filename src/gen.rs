@@ -210,6 +210,8 @@ fn constant(e: &TE) -> bool {
     }
 }
 
+/// How many changes of a motor are kept for `sent(name, 200ms)`.
+pub const PAST: usize = 128;
 /// How many readings one test can give to one sensor.
 const GIVEN: usize = 64;
 
@@ -500,6 +502,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
         code.push_str("}\nstatic void dy_motors_reset(void) {\n");
         for n in &motors {
             writeln!(code, "m_{n}.used = m_{n}.done = m_{n}.on = m_{n}.busy = m_{n}.any = false;").unwrap();
+            if g.ck.past.contains(*n) {
+                writeln!(code, "h_{n}.n = 0;").unwrap();
+            }
             if tests {
                 writeln!(code, "l_{n}.n = 0;").unwrap();
             }
@@ -568,6 +573,10 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     }
     if io::uses_serial(g.ck, tests, true) {
         settings.push_str("#define DY_SERIAL_REAL\n");
+    }
+    if !tests && g.ck.insts.iter().any(|f| f.ext && f.role == Role::Sensor(true)) {
+        // the C function of such a sensor can say how old its reading is
+        settings.push_str("#define DY_TAKEN\n");
     }
     if tests && !sensors.is_empty() {
         // every test starts without readings
@@ -1756,6 +1765,10 @@ impl Gen<'_> {
         if mcu {
             h.push_str("\n// The program calls these four. Write them in your firmware.\n// Seconds since the chip started. It never goes back, and `dyno_tick` asks it too.\ndouble dyno_now(void);\n// Waits that long.\nvoid dyno_sleep(double seconds);\n// Where `print` and messages go, such as a serial port.\nvoid dyno_write(const char *text, int n);\n// The program failed and the motors are off. This must not come back.\nvoid dyno_halt(void);\n");
         }
+        if insts.iter().any(|f| f.ext && f.role == Role::Sensor(true)) {
+            let name = if mcu { "dyno_taken".to_string() } else { format!("{}_dyno_taken", c_word(lib)) };
+            write!(h, "\n// The function of a sensor with `fresh` can call this before it gives its\n// reading: the reading was taken that many seconds ago. `fresh` counts from then.\nvoid {name}(double seconds_ago);\n").unwrap();
+        }
         // every motor, sensor and other function that the program takes from C
         let mut theirs = String::new();
         for f in insts.iter().filter(|f| f.ext && matches!(f.role, Role::Plain | Role::Motor(..) | Role::Sensor(_))) {
@@ -1829,8 +1842,18 @@ impl Gen<'_> {
         let name = f.name.split('\'').next().unwrap();
         match f.role {
             Role::Sent => return (String::new(), format!("return m_{name}.any ? m_{name}.last : {};", args[0])),
+            Role::Past => {
+                // the newest one that is at least that old. Before anything was sent
+                // the motor had its `off` value, and what the table has lost is not known.
+                let t = self.cty(&f.ret);
+                if !self.ck.past.contains(name) {
+                    return (String::new(), format!("{t} r;\nr.tag = 0;\nr.u.v0.a0 = m_{name}.any ? m_{name}.last : {};\nreturn r;", args[0]));
+                }
+                return (String::new(), format!("{t} r;\nr.tag = 0;\ndouble then = dy_now() - {ago};\nint n = h_{name}.n, lo = n > {PAST} ? n - {PAST} : 0;\nfor (int i = n - 1; i >= lo; i--) if (h_{name}.at[i % {PAST}] <= then) {{\nr.u.v0.a0 = h_{name}.v[i % {PAST}];\nreturn r;\n}}\nr.u.v0.a0 = {off};\nif (lo > 0) r.tag = 1;\nreturn r;", ago = args[1], off = args[0]));
+            }
             Role::Given => return (String::new(), self.given(name, f, &args)),
             Role::Changing => return (String::new(), self.changing(name, f, &args)),
+            Role::Age => return (String::new(), format!("{} r;\nr.tag = !s_{name}.any;\nr.u.v0.a0 = s_{name}.any ? dy_now() - s_{name}.at : 0;\nreturn r;", self.cty(&f.ret))),
             Role::Rest => return (String::new(), format!("m_{name}.on = false;\nreturn 0;")),
             Role::Log => {
                 let Ty::List(item) = &f.ret else { unreachable!() };
@@ -1898,7 +1921,13 @@ static {ret} x_{name}({named}) {{
         let at = |g: &Gen, part: &str| g.fnames.iter().find(|n| n.split_once('_').map_or(false, |x| x.1 == format!("{name}__{part}"))).cloned().unwrap_or_default();
         let body = match f.role {
             Role::Motor(..) => {
-                write!(proto, "\nstatic struct {{ bool used, done, any; volatile bool on, busy; {} last; }} m_{name};", self.cty(&f.vars[0].ty)).unwrap();
+                let value = self.cty(&f.vars[0].ty);
+                write!(proto, "\nstatic struct {{ bool used, done, any; volatile bool on, busy; {value} last; }} m_{name};").unwrap();
+                if self.ck.past.contains(name) {
+                    // what it got and when, for `sent(name, 200ms)`: only a change is kept
+                    write!(proto, "\nstatic struct {{ int n; double at[{PAST}]; {value} v[{PAST}]; }} h_{name};\nstatic void hp_{name}({value} v) {{\nint n = h_{name}.n;\nif (n > 0 && h_{name}.v[(n - 1) % {PAST}] == v) return;\nh_{name}.at[n % {PAST}] = dy_now();\nh_{name}.v[n % {PAST}] = v;\nh_{name}.n = n < 2 * {PAST} ? n + 1 : n + 1 - {PAST};\n}}").unwrap();
+                }
+                let kept = if self.ck.past.contains(name) { format!("hp_{name}({});\n", args[0]) } else { String::new() };
                 // Ctrl+C in a library can turn the motors off while this call is on
                 // its way to the driver, and the program around it may go on. Then
                 // the driver got this value last, so it gets the `off` value again.
@@ -1906,14 +1935,18 @@ static {ret} x_{name}({named}) {{
                 let off = at(self, "off");
                 let again = format!("if (dy_ended) {{\nDY_PARK();\n{off}();\nreturn 0;\n}}\nif (DY_PAUSES != pauses) {{\n{off}();\nreturn 0;\n}}\n");
                 let world = if self.world { "dy_world();\n" } else { "" };
-                format!("{world}m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nint pauses = DY_PAUSES;\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
+                format!("{world}m_{name}.busy = true;\nDY_FENCE();\nif (dy_ended) {{\nm_{name}.busy = false;\nDY_PARK();\nreturn 0;\n}}\nint pauses = DY_PAUSES;\nm_{name}.used = m_{name}.on = m_{name}.any = true;\nm_{name}.last = {};\n{kept}{}", args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n{again}"), 1))
             }
-            Role::Stop => format!("{}m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\nm_{name}.busy = true;\n{}", if self.world { "dy_world();\n" } else { "" }, args[0], body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
+            Role::Stop => format!("{}m_{name}.on = false;\nm_{name}.any = true;\nm_{name}.last = {};\n{}m_{name}.busy = true;\n{}", if self.world { "dy_world();\n" } else { "" }, args[0], if self.ck.past.contains(name) { format!("if (!dy_ended) hp_{name}({});\n", args[0]) } else { String::new() }, body.replacen(";\n", &format!(";\nm_{name}.busy = false;\n"), 1)),
             Role::Sensor(true) if plain.is_empty() => {
                 let t = self.cty(&f.ret);
                 write!(proto, "\nstatic struct {{ bool any, held; double at; {t} last; }} s_{name};").unwrap();
                 let limit = at(self, "fresh");
-                format!("{t} r;\nif (x_{name}({})) {{\nr.tag = 0;\ns_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_fresh(s_{name}.at, {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last;\n}}\nr.tag = 1;\nreturn r;", args.join(", "))
+                // A reading that its driver calls older than this moment is that old:
+                // an older one than the one that is kept is dropped, and one that is
+                // too old when it comes is no reading.
+                let aged = format!("if (dy_taken_ago > 0) {{\ndouble at = dy_now() - dy_taken_ago;\nif (!s_{name}.any || at >= s_{name}.at) {{\ns_{name}.any = true;\ns_{name}.at = at;\ns_{name}.last = r;\n}}\nif (dy_fresh(s_{name}.at, {limit}())) return s_{name}.last;\nr.tag = 1;\nreturn r;\n}}\n");
+                format!("{t} r;\ndy_taken_ago = 0;\nif (x_{name}({})) {{\nr.tag = 0;\n{aged}s_{name}.any = true;\ns_{name}.at = dy_now();\ns_{name}.last = r;\nreturn r;\n}}\nif (s_{name}.any && dy_fresh(s_{name}.at, {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last;\n}}\nr.tag = 1;\nreturn r;", args.join(", "))
             }
             Role::Sensor(true) => {
                 // a sensor that is asked with values keeps the last reading of each of
@@ -1922,11 +1955,11 @@ static {ret} x_{name}({named}) {{
                 let keys = &args[..plain.len()];
                 write!(proto, "\nstatic struct {{ int n; bool held; double key[{KEPT}][{}]; double at[{KEPT}]; {t} last[{KEPT}]; }} s_{name};", keys.len()).unwrap();
                 let limit = at(self, "fresh");
-                let mut b = format!("{t} r;\nint i = 0;\nwhile (i < s_{name}.n && !({})) i++;\nif (x_{name}({})) {{\nr.tag = 0;\nif (i == s_{name}.n && i < {KEPT}) {{\ns_{name}.n++;\n", same_key("s", name, keys), args.join(", "));
+                let mut b = format!("{t} r;\ndy_taken_ago = 0;\nint i = 0;\nwhile (i < s_{name}.n && !({})) i++;\nif (x_{name}({})) {{\nr.tag = 0;\nbool added = i == s_{name}.n && i < {KEPT};\nif (added) {{\ns_{name}.n++;\n", same_key("s", name, keys), args.join(", "));
                 for (k, a) in keys.iter().enumerate() {
                     writeln!(b, "s_{name}.key[i][{k}] = (double)({a});").unwrap();
                 }
-                write!(b, "}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_fresh(s_{name}.at[i], {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last[i];\n}}\nr.tag = 1;\nreturn r;").unwrap();
+                write!(b, "}}\nif (dy_taken_ago > 0) {{\nif (i >= {KEPT}) {{\nif (!(dy_taken_ago <= {limit}())) r.tag = 1;\nreturn r;\n}}\ndouble at = dy_now() - dy_taken_ago;\nif (added || at >= s_{name}.at[i]) {{\ns_{name}.at[i] = at;\ns_{name}.last[i] = r;\n}}\nif (dy_fresh(s_{name}.at[i], {limit}())) return s_{name}.last[i];\nr.tag = 1;\nreturn r;\n}}\nif (i < {KEPT}) {{\ns_{name}.at[i] = dy_now();\ns_{name}.last[i] = r;\n}}\nreturn r;\n}}\nif (i < s_{name}.n && dy_fresh(s_{name}.at[i], {limit}())) {{\ns_{name}.held = true;\nreturn s_{name}.last[i];\n}}\nr.tag = 1;\nreturn r;").unwrap();
                 b
             }
             _ => body,
@@ -1999,7 +2032,9 @@ static {ret} x_{name}({named}) {{
                     (None, false) => (format!("{ret} r = q_{name}({pass});"), "return r;"),
                 };
                 let answer = if maybe.is_some() { format!("dy_rec_int(ok);\nif (ok) {{\n{}}}\n", write(&out)) } else { write(&out) };
-                format!("{call}\nif (dy_tape_mine) {{\ndy_rec_text({label});\n{}dy_rec_text(\" =\");\n{answer}dy_rec_end();\n}}\n{give}", write(&given))
+                // an `age` line before it says how old the driver called the reading
+                let aged = if kind == 's' { "if (dy_taken_ago > 0) {\ndy_rec_text(\"age\");\ndy_rec_num(dy_taken_ago);\ndy_rec_end();\n}\n" } else { "" };
+                format!("{call}\nif (dy_tape_mine) {{\n{aged}dy_rec_text({label});\n{}dy_rec_text(\" =\");\n{answer}dy_rec_end();\n}}\n{give}", write(&given))
             };
             return format!("{real}\nstatic {ret} x_{name}({sig}) {{\n{body}\n}}");
         }
@@ -2012,7 +2047,8 @@ static {ret} x_{name}({named}) {{
                 (None, true) => (String::new(), String::new()),
                 (None, false) => (format!("{ret} r;\n{}", read(&out)), "return r;".to_string()),
             };
-            format!("dy_tape_want('{kind}', {});\n{}dy_tape_word();\n{first}dy_tape_done();\n{give}", c_text(name), same(&given))
+            let aged = if kind == 's' { "dy_taken_ago = dy_tape_ago;\ndy_tape_ago = 0;\n" } else { "" };
+            format!("dy_tape_want('{kind}', {});\n{aged}{}dy_tape_word();\n{first}dy_tape_done();\n{give}", c_text(name), same(&given))
         };
         format!("static {ret} x_{name}({sig}) {{\n{lost}{body}\n}}")
     }
@@ -2097,28 +2133,28 @@ static {ret} x_{name}({named}) {{
             "int at = -1;\nfor (int i = 0; i < t_{name}.n; i++) if ({same} && t_{name}.from[i] <= dy_virtual_now && (at < 0 || t_{name}.from[i] >= t_{name}.from[at])) at = i;\nif (at < 0) dy_panic({}, \"this test gave it no reading. Write `given {name}({dots}) = ...` first\");",
             c_text(name)
         );
-        let mut table = format!("static struct {{ int n; double key[{GIVEN}][{}]; double from[{GIVEN}]; {value} v[{GIVEN}]; }} t_{name};", tys.len().max(1));
+        let mut table = format!("static struct {{ int n; double key[{GIVEN}][{}]; double from[{GIVEN}]; double late[{GIVEN}]; {value} v[{GIVEN}]; }} t_{name};", tys.len().max(1));
         // After `given recorded(...)` the readings of a run are behind `r_`, with
         // the time each came. One that can be missing is given once, as the
         // driver gave it, and the newest one if several have come since.
         let mut taped = String::new();
         if tys.is_empty() {
             let one = self.cty(f.ret.as_option().unwrap_or(&f.ret));
-            write!(table, "\nstatic struct {{ const double *t; const bool *ok; const {one} *v; int n, next; double from; }} r_{name};").unwrap();
+            write!(table, "\nstatic struct {{ const double *t; const double *late; const bool *ok; const {one} *v; int n, next; double from; }} r_{name};").unwrap();
             let mut moving = String::new();
             if self.world {
                 write!(table, "\nstatic struct {{ bool on; int64_t rate; {one} v; }} w_{name};").unwrap();
                 moving = format!("if (w_{name}.on) {{\ndy_world();\n{}\n}}\n", if f.ret.as_option().is_some() { format!("*out = w_{name}.v;\nreturn true;") } else { format!("return w_{name}.v;") });
             }
             taped = moving + &if f.ret.as_option().is_some() {
-                format!("if (r_{name}.t) {{\nint got = -1;\nfor (; r_{name}.next < r_{name}.n && r_{name}.t[r_{name}.next] <= dy_virtual_now - r_{name}.from; r_{name}.next++) if (r_{name}.ok[r_{name}.next]) got = r_{name}.next;\nif (got < 0) return false;\n*out = r_{name}.v[got];\nreturn true;\n}}\n")
+                format!("if (r_{name}.t) {{\nint got = -1;\nfor (; r_{name}.next < r_{name}.n && r_{name}.t[r_{name}.next] <= dy_virtual_now - r_{name}.from; r_{name}.next++) if (r_{name}.ok[r_{name}.next]) got = r_{name}.next;\nif (got < 0) return false;\n*out = r_{name}.v[got];\ndy_taken_ago = r_{name}.late[got];\nreturn true;\n}}\n")
             } else {
                 format!("if (r_{name}.t) {{\nwhile (r_{name}.next + 1 < r_{name}.n && r_{name}.t[r_{name}.next + 1] <= dy_virtual_now - r_{name}.from) r_{name}.next++;\nreturn r_{name}.v[r_{name}.next];\n}}\n")
             };
         }
         if let Some(t) = f.ret.as_option() {
             let ps = ps.iter().cloned().chain([format!("{} *out", self.cty(t))]).collect::<Vec<_>>().join(", ");
-            return format!("{table}\nstatic bool x_{name}({ps}) {{\n{taped}{find}\nif (t_{name}.v[at].tag) return false;\n*out = t_{name}.v[at].u.v0.a0;\nreturn true;\n}}");
+            return format!("{table}\nstatic bool x_{name}({ps}) {{\n{taped}{find}\nif (t_{name}.v[at].tag) return false;\n*out = t_{name}.v[at].u.v0.a0;\ndy_taken_ago = t_{name}.late[at];\nreturn true;\n}}");
         }
         let ps = if ps.is_empty() { "void".into() } else { ps.join(", ") };
         format!("{table}\nstatic {value} x_{name}({ps}) {{\n{taped}{find}\nreturn t_{name}.v[at];\n}}")
@@ -2146,9 +2182,10 @@ static {ret} x_{name}({named}) {{
             let t = f.ret.as_option().unwrap_or(&f.ret).clone();
             let parts = self.tape_parts(&t, "");
             let one = self.cty(&t);
-            let (mut times, mut oks, mut values) = (vec![], vec![], vec![]);
-            for (at, reading) in all {
+            let (mut times, mut ages, mut oks, mut values) = (vec![], vec![], vec![], vec![]);
+            for (at, ago, reading) in all {
                 times.push(format!("{at:?}"));
+                ages.push(format!("{ago:?}"));
                 oks.push(if reading.is_some() { "1" } else { "0" });
                 let numbers: Vec<String> = match reading {
                     Some(words) if words.len() == parts.len() => parts.iter().zip(words).map(|((field, _, whole), w)| format!("{}{}", if field.is_empty() { String::new() } else { format!("{field} = ") }, number(w, *whole))).collect(),
@@ -2156,7 +2193,7 @@ static {ret} x_{name}({named}) {{
                 };
                 values.push(if three(&t) || seven(&t) { format!("{{{}}}", numbers.join(", ")) } else { numbers.join(", ") });
             }
-            writeln!(out, "static const double rt_{k}_{name}[] = {{{}}};\nstatic const bool ro_{k}_{name}[] = {{{}}};\nstatic const {one} rv_{k}_{name}[] = {{{}}};", times.join(", "), oks.join(", "), values.join(", ")).unwrap();
+            writeln!(out, "static const double rt_{k}_{name}[] = {{{}}};\nstatic const double ra_{k}_{name}[] = {{{}}};\nstatic const bool ro_{k}_{name}[] = {{{}}};\nstatic const {one} rv_{k}_{name}[] = {{{}}};", times.join(", "), ages.join(", "), oks.join(", "), values.join(", ")).unwrap();
             has.push((name.to_string(), all.len()));
         }
         if let Some((then, now)) = crate::tape::clash(&r.head, &now) {
@@ -2171,8 +2208,8 @@ static {ret} x_{name}({named}) {{
         if !self.tests {
             return "return 0;".into(); // a test in a program that is built to run
         }
-        let (keys, rest) = args.split_at(args.len() - 2);
-        let (v, _) = f.params[f.params.len() - 2];
+        let (keys, rest) = args.split_at(args.len() - 3);
+        let (v, _) = f.params[f.params.len() - 3];
         let reading = if f.vars[v].ptr { format!("*{}", rest[0]) } else { rest[0].clone() };
         let mut out = format!("if (t_{name}.n == {GIVEN}) dy_panic({}, \"a test can give one sensor {GIVEN} readings at most\");\nint i = t_{name}.n++;\n", c_text(name));
         if keys.is_empty() {
@@ -2184,7 +2221,7 @@ static {ret} x_{name}({named}) {{
         for (k, a) in keys.iter().enumerate() {
             writeln!(out, "t_{name}.key[i][{k}] = (double)({a});").unwrap();
         }
-        write!(out, "t_{name}.from[i] = dy_virtual_now + ({} > 0 ? {} : 0);\nt_{name}.v[i] = {reading};\nreturn 0;", rest[1], rest[1]).unwrap();
+        write!(out, "t_{name}.from[i] = dy_virtual_now + ({} > 0 ? {} : 0);\nt_{name}.late[i] = {} > 0 ? {} : 0;\nt_{name}.v[i] = {reading};\nreturn 0;", rest[1], rest[1], rest[2], rest[2]).unwrap();
         out
     }
 
@@ -3558,7 +3595,7 @@ static {ret} x_{name}({named}) {{
                     if self.world {
                         ln!(self, "w_{name}.on = false;");
                     }
-                    ln!(self, "r_{name}.t = rt_{k}_{name};\nr_{name}.ok = ro_{k}_{name};\nr_{name}.v = rv_{k}_{name};\nr_{name}.n = {n};\nr_{name}.next = 0;\nr_{name}.from = dy_virtual_now;");
+                    ln!(self, "r_{name}.t = rt_{k}_{name};\nr_{name}.late = ra_{k}_{name};\nr_{name}.ok = ro_{k}_{name};\nr_{name}.v = rv_{k}_{name};\nr_{name}.n = {n};\nr_{name}.next = 0;\nr_{name}.from = dy_virtual_now;");
                 }
                 // and the settings are what that run was started with
                 let given = self.ck.tapes.get(k as usize).map(|t| t.settings.clone()).unwrap_or_default();

@@ -48,6 +48,10 @@ pub enum Role {
     Given,
     /// `given ... changing by` in a test: a reading that changes while time passes.
     Changing,
+    /// `age(sensor)`: how long ago its last reading was taken.
+    Age,
+    /// `sent(motor, 200ms)`: what the motor had that long ago.
+    Past,
     /// `sent`: the last value a motor got.
     Sent,
     /// In a test, a motor remembers which of its rules stopped it.

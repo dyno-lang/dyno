@@ -155,6 +155,8 @@ pub struct Checker {
     pub tapes: Vec<crate::tape::Recording>,
     /// The groups: a motor or a sensor for every case of an enum.
     pub families: Vec<Family>,
+    /// The motors that some `sent(name, 200ms)` asks: they keep what they got, with the time.
+    pub past: HashSet<String>,
     /// for an editor: what was found where
     pub seen: Option<Box<Seen>>,
     /// Where the `together` blocks are: after checking they are plain loops.
@@ -340,6 +342,7 @@ impl Checker {
             recordings: vec![],
             tapes: vec![],
             families: vec![],
+            past: HashSet::new(),
             seen: None,
             together: HashSet::new(),
             products: HashMap::new(),
@@ -1001,7 +1004,7 @@ impl Checker {
 
     /// Only values that mean the same thing in C can go there and back.
     fn check_extern(&mut self, i: usize, f: &Func) -> Res<()> {
-        if matches!(f.role, Role::Given | Role::Changing | Role::Sent | Role::Missed | Role::Rest | Role::Log) {
+        if matches!(f.role, Role::Given | Role::Changing | Role::Age | Role::Past | Role::Sent | Role::Missed | Role::Rest | Role::Log) {
             return Ok(()); // these never reach C, and the motor or sensor itself is checked
         }
         let name = f.name.split('\'').next().unwrap();
@@ -2780,10 +2783,29 @@ impl Checker {
                     // `sent(set_pump)`: the argument is the name of a motor, not a value
                     let motor = match args {
                         [(false, Expr { kind: EK::Ident(m), .. })] => self.funcs.get(&format!("{m}'sent")).cloned(),
+                        // with a time after it: what it had that long ago
+                        [(false, Expr { kind: EK::Ident(m), .. }), (false, _)] => {
+                            let d = self.funcs.get(&format!("{m}'past")).cloned();
+                            if d.is_some() {
+                                self.past.insert(m.clone());
+                            }
+                            d
+                        }
                         _ => None,
                     };
                     let Some(d) = motor else {
-                        return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`");
+                        return err_hint("D007", span, "`sent` takes the name of a motor", "it gives the last value that the motor got: `sent(set_pump)`. With a time after it, what the motor had that long ago: `sent(set_pump, 200ms)`");
+                    };
+                    return self.call_fn(&d, None, &args[1..], h, span);
+                }
+                if n == "age" && !self.funcs.contains_key("age") {
+                    // `age(range_ahead)`: the argument is the name of a sensor, not a value
+                    let sensor = match args {
+                        [(false, Expr { kind: EK::Ident(m), .. })] => self.funcs.get(&format!("{m}'age")).cloned(),
+                        _ => None,
+                    };
+                    let Some(d) = sensor else {
+                        return err_hint("D007", span, "`age` takes the name of a sensor with `fresh`", "it gives how long ago the reading that the sensor keeps was taken: `age(range_ahead)`");
                     };
                     return self.call_fn(&d, None, &[], h, span);
                 }
@@ -2818,12 +2840,18 @@ impl Checker {
                     return Ok(te(E::Prim("recorded", vec![te(E::Int(i as i128), Ty::Int(INT), span)]), Ty::Unit, span));
                 }
                 if let (Some(s), Some(d)) = (n.strip_suffix("'given"), self.funcs.get(n)) {
-                    // the last two are the reading and its delay, the others are what the sensor is asked with
-                    let want = d.params.len() - 2;
-                    if args.len() - 2 != want {
+                    // the last three are the reading, its delay and its age, the others are what the sensor is asked with
+                    let want = d.params.len() - 3;
+                    if args.len() - 3 != want {
                         let sig: Vec<String> = d.params[..want].iter().map(|p| p.name.clone()).collect();
                         let hint = if want == 0 { format!("write `given {s}() = ...`") } else { format!("it takes: {}", sig.join(", ")) };
-                        return err_hint("D018", f.span, format!("`{s}` takes {want} value{}, found {}", if want == 1 { "" } else { "s" }, args.len() - 2), hint);
+                        return err_hint("D018", f.span, format!("`{s}` takes {want} value{}, found {}", if want == 1 { "" } else { "s" }, args.len() - 3), hint);
+                    }
+                    let late = &args[args.len() - 1].1;
+                    // a group has `'age` when its sensors have `fresh`
+                    let keeps = self.funcs.contains_key(&format!("{s}'fresh")) || self.funcs.contains_key(&format!("{s}'age"));
+                    if !keeps && !matches!(late.kind, EK::Qty(v, _) if v == 0.0) {
+                        return err_hint("D096", late.span, format!("`{}` keeps no reading, so one can't come late", self.shown(s)), "`late` is for a sensor with `fresh`: that one counts from when a reading was taken");
                     }
                 }
                 if let (Some(s), Some(d)) = (n.strip_suffix("'changing"), self.funcs.get(n).cloned()) {

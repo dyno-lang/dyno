@@ -108,16 +108,22 @@ impl Gen<'_> {
                 let (kept, cpp) = (wire.kept, wire.cpp());
                 // without `fresh` the program asks every time, and the newest message is the reading
                 let take = if fresh { "next" } else { "newest" };
+                // one with `fresh` is as old as its message has waited for the program
+                let aged = if fresh { format!("\n    {w}_dyno_taken(in_{name}.waited);") } else { String::new() };
                 writeln!(state, "Heard<{kept}> in_{name};").unwrap();
                 if seven(t) {
                     // where the frame is, and its turn as x, y, z, w
-                    writeln!(theirs, "bool {name}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {name}(double out[7]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    for (int i = 0; i < 7; i++) out[i] = v[i];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.translation.x, m.translation.y, m.translation.z, m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w}}); }});").unwrap();
                 } else if three(t) {
-                    writeln!(theirs, "bool {name}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
+                    writeln!(theirs, "bool {name}(double out[3]) {{\n    {kept} v;\n    if (!in_{name}.{take}(v)) return false;{aged}\n    out[0] = v[0], out[1] = v[1], out[2] = v[2];\n    return true;\n}}").unwrap();
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put({{m.x, m.y, m.z}}); }});").unwrap();
                 } else {
-                    writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
+                    if fresh {
+                        writeln!(theirs, "bool {name}({kept} *out) {{\n    if (!in_{name}.next(*out)) return false;{aged}\n    return true;\n}}").unwrap();
+                    } else {
+                        writeln!(theirs, "bool {name}({kept} *out) {{ return in_{name}.{take}(*out); }}").unwrap();
+                    }
                     writeln!(open, "    auto sub_{name} = node->create_subscription<{cpp}>(\"{name}\", rclcpp::SensorDataQoS(), [](const {cpp} &m) {{ in_{name}.put(m.data); }});").unwrap();
                 }
                 topics.push(["in".into(), name.into(), wire.message.clone(), format!("the sensor, `{}`", f.ret)]);
@@ -285,10 +291,13 @@ struct Heard {{
     T last{{}};
     unsigned count = 0; // how many messages have come
     unsigned taken = 0;
+    std::chrono::steady_clock::time_point came;
+    double waited = 0; // seconds between the message that `next` gave and the call that took it
 
     void put(const T &v) {{
         std::lock_guard<std::mutex> hold(lock);
         last = v;
+        came = std::chrono::steady_clock::now();
         count++;
     }}
     // Every message once. The program keeps a reading for as long as `fresh`
@@ -299,6 +308,7 @@ struct Heard {{
         if (count == taken) return false;
         taken = count;
         v = last;
+        waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
         return true;
     }}
     // The newest message, as often as it is asked for.

@@ -877,8 +877,19 @@ impl<'a> Parser<'a> {
                 return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), args))));
             }
             args.push((false, value));
-            let later = if self.eat_kw("after") { self.expr()? } else { self.mk(lo, EK::Qty(0.0, SECONDS)) };
-            args.push((false, later));
+            // `after 2s`: from then on. `late 200ms`: each reading is that old when it comes
+            let (mut later, mut late) = (None, None);
+            loop {
+                if later.is_none() && !self.nl() && self.eat_kw("after") {
+                    later = Some(self.expr()?);
+                } else if late.is_none() && !self.nl() && self.eat_kw("late") {
+                    late = Some(self.expr()?);
+                } else {
+                    break;
+                }
+            }
+            args.push((false, later.unwrap_or_else(|| self.mk(lo, EK::Qty(0.0, SECONDS)))));
+            args.push((false, late.unwrap_or_else(|| self.mk(lo, EK::Qty(0.0, SECONDS)))));
             let to = Expr { kind: EK::Ident(format!("{n}'given")), span: f.span };
             return Ok(Stmt::Expr(self.mk(lo, EK::Call(Box::new(to), args))));
         }
@@ -1428,7 +1439,15 @@ pub fn motor_funcs(f: Func, off: Option<Expr>, whens: Vec<Expr>, crash: bool, ou
         // `sent(name)` is what it got last, and its `off` value before anything was sent
         let ty = f.params[0].ty.clone();
         out.push(make("'sent", &[], ty.clone(), vec![call("last", v)]));
-        out.push(Func { name: format!("{}'last", f.name), ret: ty, role: Role::Sent, ..f.clone() });
+        out.push(Func { name: format!("{}'last", f.name), ret: ty.clone(), role: Role::Sent, ..f.clone() });
+        // `sent(name, 200ms)` is what it had that long ago
+        let ago = Param { name: "ago".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: sp };
+        let maybe = TyEx::Opt(Box::new(ty));
+        let then = e(EK::Call(Box::new(e(EK::Ident(format!("{}'then", f.name)))), vec![(false, off.clone().unwrap()), (false, e(EK::Ident("ago".into())))]));
+        out.push(make("'past", std::slice::from_ref(&ago), maybe.clone(), vec![Stmt::Expr(then)]));
+        let mut both = f.params.clone();
+        both.push(ago);
+        out.push(Func { name: format!("{}'then", f.name), params: both, ret: maybe, role: Role::Past, ..f.clone() });
     }
     let which = Param { name: "rule".into(), mode: Mode::Borrow, ty: TyEx::Name("int".into(), vec![], sp), span: sp };
     out.push(Func { name: format!("{}'miss", f.name), params: vec![which], role: Role::Missed, ..f.clone() });
@@ -1452,6 +1471,7 @@ pub fn sensor_funcs(mut f: Func, fresh: Option<Expr>, out: &mut Vec<Func>) {
     given.name = format!("{}'given", f.name);
     given.params.push(Param { name: "reading".into(), mode: Mode::Borrow, ty: f.ret.clone(), span: f.span });
     given.params.push(Param { name: "after".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: f.span });
+    given.params.push(Param { name: "late".into(), mode: Mode::Borrow, ty: TyEx::Qty(SECONDS), span: f.span });
     given.ret = TyEx::Unit;
     given.role = Role::Given;
     let reads = !matches!(f.ret, TyEx::Unit);
@@ -1465,6 +1485,11 @@ pub fn sensor_funcs(mut f: Func, fresh: Option<Expr>, out: &mut Vec<Func>) {
     changing.ret = TyEx::Unit;
     changing.role = Role::Changing;
     let bare = f.params.is_empty();
+    if bare && matches!(f.role, Role::Sensor(true)) {
+        // `age(name)`: how long ago the reading that it keeps was taken
+        let ret = TyEx::Opt(Box::new(TyEx::Qty(SECONDS)));
+        out.push(Func { name: format!("{}'age", f.name), ret, role: Role::Age, ..f.clone() });
+    }
     out.push(f);
     if reads {
         out.push(given);
