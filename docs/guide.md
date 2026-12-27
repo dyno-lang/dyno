@@ -14,6 +14,10 @@ fn main() {
 A line ends the statement, there are no semicolons. `//` starts a comment.
 A value that never changes can stand outside the functions: `const REACH = 40cm`.
 
+For a first program with a motor, a sensor and its tests, six parts of this
+page are enough: "Numbers and units", "Limits", "Motors and sensors", "Time",
+"Tests" and "A whole program".
+
 ## Numbers and units
 
 `int` is a whole number of 64 bits, `float` has 64 bits. There are also `i8` to
@@ -74,6 +78,18 @@ A constant is checked when you build. A value that is only known later has to go
 through `clamp` or `check`. A `Volume` can be used wherever an `int` can. A
 constant that misses a limit by the last digit of a `float` only, as `10cm + 20cm`
 does with `30cm`, is that limit.
+
+A `let` that is one of a few fixed values is checked like a constant:
+
+```
+let v = if up { 0.5m/s } else { -0.5m/s }
+belt(v)                             // both fit `Speed`, so nothing to clamp
+```
+
+What is worked out from a value with limits is a plain value again, `v * 0.5`
+as much as `v + step`, and goes back through `clamp` or `check`. `min` and
+`max` of two values that have limits keep them. A list of them stays one: a
+`[Volume]` is no `[int]`, so a function that takes the list says `[Volume]`.
 
 ## Settings
 
@@ -208,7 +224,8 @@ motor fn set_pump(power: Power)
 ```
 
 - The value of a motor has a range type. That is how far it may ever go.
-- `when` is the rule for running it, or `when true` if there is none. It can use
+- `when` is the rule for running it. A motor with no rule still says so, with
+  `when true`: without a `when` line it doesn't build. The rule can use
   the new value and any sensor. If it doesn't hold, the motor gets its `off`
   value instead, and the call gives `false`. The rule is also looked at every few
   milliseconds as long as the motor is on, whatever the program is doing, so the
@@ -277,7 +294,10 @@ the program or in a `machine`.
 
 `sent(set_pump)` is the last value a motor got: what the program sent, or the
 `off` value if the rule refused or stopped it. Before anything was sent it is the
-`off` value too. A rule can use it to look at another motor, also one that is
+`off` value too. A program can ask it as well. A loop that sends its motor a
+value in every round doesn't hear of a stop between two rounds, because the next
+call turns the motor on again: `if sent(set_pump) == 0 { ... }` before that call
+tells it. A rule can use it to look at another motor, also one that is
 declared further down:
 
 ```
@@ -1543,7 +1563,9 @@ fn main() {
 
 Fields of a machine are `bool`, enums, or whole numbers in a range type. A
 function that calls its actions takes it as `mut lock: Airlock`, and the call
-says so too: `cycle(mut lock)`.
+says so too: `cycle(mut lock)`. Every action gives a `bool`, `true` also when
+it has no `when`. Unlike the answer of a motor it can be dropped, as
+`lock.open_inner()` is above: nothing moved when it said no.
 
 The states are found by running the actions the way the program will run
 them, with the types they have there. An action that can leave a range, or
@@ -1672,6 +1694,9 @@ test "the pump stops when the lid opens" {
   every sensor of a rule: `a() || b()` reads `b` only when `a` is false, so a
   missing one can show up late.
 - Every test starts with no readings, nothing sent, and the time at zero.
+- The clock of a test moves on by a millionth of a second every time the
+  program looks at it, so two `now()` in a row are not the same. Compare times
+  with some room: `assert abs(now() - at) < 1ms`.
 - `given speed = 0.1rad/s` gives a `setting` another value for the rest of the
   test. Every test starts with the values that the program has written.
 - A test touches no disk: `given file("limits.txt") = "max 40\n"` says what a
@@ -1685,7 +1710,8 @@ test "the pump stops when the lid opens" {
   motor answers `false`, so they come last in a test.
 - `all_sent(set_pump)` is everything the motor got in this test, in order, as a
   list. A value that was refused shows as the `off` value the motor got instead:
-  `assert all_sent(set_pusher) == [-1, 0]`.
+  `assert all_sent(set_pusher) == [-1, 0]`. It is for tests only, and its items
+  have the motor's own type: a function that takes the list says `[Power]`.
 
 A test can also say how the world answers the motors. `changing by` gives a
 reading a rate, and the reading moves on with the clock of the test:
