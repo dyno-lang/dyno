@@ -1,0 +1,120 @@
+=== a topic line changes nothing outside of a ROS 2 node
+type Speed = -0.5m/s..=0.5m/s
+type Rate = -0.5rad/s..=0.5rad/s
+enum Joint { Pan, Tilt }
+sensor fn range_ahead() -> m? fresh 300ms
+    topic "scan/front" sensor_msgs/Range.range stamped
+sensor fn angle(j: Joint) -> rad? fresh 300ms
+    topic "joint_states" sensor_msgs/JointState.position[j]
+motor fn drive(v: Speed)
+    when v <= 0m/s || range_ahead() > 0.5m
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+motor fn swing(j: Joint, v: Rate)
+    topic "mast/joints" sensor_msgs/JointState.velocity[j]
+    when v == 0rad/s || abs(angle(j)) < 1rad
+    off 0rad/s
+test "it drives while the way is free" {
+    given range_ahead() = 2m
+    assert drive(0.3m/s)
+    given range_ahead() = 0.2m
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+}
+test "a joint that is too far round stops" {
+    given angle(Joint.Pan) = 0.1rad
+    given angle(Joint.Tilt) = 1.5rad
+    assert swing(Joint.Pan, 0.2rad/s)
+    assert !swing(Joint.Tilt, 0.2rad/s)
+}
+--- tests
+ok    it drives while the way is free
+ok    a joint that is too far round stops
+
+2 passed, 0 failed
+=== topic is still a name
+fn main() {
+    let topic = "weather"
+    print(topic)
+}
+--- out
+weather
+=== a topic line needs a message and a field
+type P = 0..=9
+motor fn pump(p: P)
+    when true
+    off 0
+    topic "pump"
+fn main() {}
+--- error D097 expected the message of the topic
+=== a topic line needs a field
+type P = 0..=9
+motor fn pump(p: P)
+    when true
+    off 0
+    topic "pump" std_msgs/Int64
+fn main() {}
+--- error D097 which field of `std_msgs/Int64` is it?
+=== the name of a topic
+type P = 0..=9
+motor fn pump(p: P)
+    when true
+    off 0
+    topic "the pump" std_msgs/Int64.data
+fn main() {}
+--- error D097 the name of a topic is letters, digits, `_` and `/`
+=== one topic line each
+sensor fn far() -> m? fresh 1s
+    topic "a" sensor_msgs/Range.range
+    topic "b" sensor_msgs/Range.range
+fn main() {}
+--- error D097 `far` has a topic already
+=== a place by a name is for a group
+sensor fn far() -> m? fresh 1s
+    topic "scan" sensor_msgs/LaserScan.ranges[j]
+fn main() {}
+--- error D097 `j` is not a number
+=== the name has to say which one of the group
+enum Joint { Pan, Tilt }
+sensor fn angle(j: Joint) -> rad? fresh 1s
+    topic "joint_states" sensor_msgs/JointState.position[k]
+fn main() {}
+--- error D097 `k` doesn't say which of `angle` this is
+=== two motors in the same field
+type Speed = -1m/s..=1m/s
+motor fn left(v: Speed)
+    when true
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+motor fn right(v: Speed)
+    when true
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+fn main() {}
+--- error D097 `left` and `right` would write the same field of `cmd_vel`
+=== a group whose motors would share one field
+type Rate = -1rad/s..=1rad/s
+enum Joint { Pan, Tilt }
+motor fn swing(j: Joint, v: Rate)
+    when true
+    off 0rad/s
+    topic "mast" std_msgs/Float64MultiArray.data[0]
+fn main() {}
+--- error D097 two of `swing` would write the same field of `mast`
+=== a topic has one kind of message
+sensor fn far() -> m? fresh 1s
+    topic "scan" sensor_msgs/Range.range
+sensor fn near() -> m? fresh 1s
+    topic "scan" sensor_msgs/LaserScan.range_min
+fn main() {}
+--- error D097 `scan` is a `sensor_msgs/Range` for `far` and a `sensor_msgs/LaserScan` here
+=== a topic goes one way
+type Speed = -1m/s..=1m/s
+sensor fn speed() -> m/s? fresh 1s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+motor fn drive(v: Speed)
+    when true
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.y
+fn main() {}
+--- error D097 `cmd_vel` is read by a sensor and written by a motor
