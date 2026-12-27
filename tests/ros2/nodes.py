@@ -10,15 +10,18 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import Point, Quaternion, Transform, Vector3
+from geometry_msgs.msg import Point, Quaternion, Transform, Twist, Vector3
+from rclpy.duration import Duration
 from rclpy.qos import qos_profile_sensor_data
-from std_msgs.msg import Bool, Empty, Float64, Int64
+from sensor_msgs.msg import JointState, Range
+from std_msgs.msg import Bool, Empty, Float64, Float64MultiArray, Int64
 
 INSTALL = sys.argv[1]
 
 
 class Outside:
-    """Everything around one node. `feed` is what it gets every 50 ms."""
+    """Everything around one node. `feed` is what it gets every 50 ms: a
+    message, or a function that makes one."""
 
     def __init__(self, name):
         self.name = name
@@ -47,7 +50,7 @@ class Outside:
             now = time.monotonic()
             if now - self.last >= 0.05:
                 for p, m in self.feed:
-                    p.publish(m)
+                    p.publish(m() if callable(m) else m)
                 self.last = now
             rclpy.spin_once(self.node, timeout_sec=0.005)
             if until is not None and until():
@@ -255,6 +258,65 @@ def first():
     print("first: it started without its topic after half a second")
 
 
+def rover():
+    # motors and sensors that say which message they are in
+    out = Outside("rover")
+    twists, joints, lamps = [], [], []
+    out.node.create_subscription(Twist, "cmd_vel", lambda m: twists.append((m.linear.x, m.angular.z)), 10)
+    out.node.create_subscription(JointState, "mast/joints", lambda m: joints.append((list(m.name), list(m.velocity), m.header.stamp.sec > 0)), 10)
+    out.node.create_subscription(Float64MultiArray, "lamps", lambda m: lamps.append(list(m.data)), 10)
+    scan, states = out.pub(Range, "scan/front"), out.pub(JointState, "joint_states")
+
+    def ranged(ago):
+        def make():
+            m = Range(range=2.0)
+            m.header.stamp = (out.node.get_clock().now() - Duration(seconds=ago)).to_msg()
+            return m
+
+        return (scan, make)
+
+    def jointed(names, angles):
+        return (states, JointState(name=names, position=angles))
+
+    out.start()
+    out.feed = [ranged(0.0), jointed(["pan", "tilt"], [0.1, 0.2])]
+    if not out.wait(30, lambda: (0.3, 0.5) in twists):
+        out.fail(f"it didn't drive and turn in one Twist: {twists[-3:]}")
+    if not out.wait(5, lambda: (["pan", "tilt"], [0.2, 0.2], True) in joints):
+        out.fail(f"the joints of the mast didn't go out by their names, with a stamp: {joints[-3:]}")
+    if [0.0, 0.0, 7.0] not in lamps:
+        out.fail(f"the lamp wasn't at its place in the list: {lamps}")
+    # a joint is found by its name, wherever it is in the message
+    seen = len(joints)
+    out.feed = [ranged(0.0), jointed(["tilt", "pan"], [1.5, 0.1])]
+    if not out.wait(5, lambda: (["pan", "tilt"], [0.2, 0.0], True) in joints[seen:]):
+        out.fail(f"the tilt joint was too far round, and didn't stop: {joints[-3:]}")
+    # and by its place in a message that names nothing
+    seen = len(joints)
+    out.feed = [ranged(0.0), jointed([], [1.5, 0.2])]
+    if not out.wait(5, lambda: (["pan", "tilt"], [0.0, 0.2], True) in joints[seen:]):
+        out.fail(f"the pan joint was too far round, and didn't stop: {joints[-3:]}")
+    # a range that was measured a second ago is no reading, however new the message
+    out.feed = [ranged(1.0), jointed(["pan", "tilt"], [0.1, 0.2])]
+    out.wait(1)
+    seen = len(twists)
+    out.wait(0.5)
+    if not twists[seen:] or any(t != (0.0, 0.0) for t in twists[seen:]):
+        out.fail(f"it drove on a range that was a second old: {twists[seen:][-3:]}")
+    # and one from 0.1 s ago is
+    seen = len(twists)
+    out.feed = [ranged(0.1), jointed(["pan", "tilt"], [0.1, 0.2])]
+    if not out.wait(5, lambda: (0.3, 0.5) in twists[seen:]):
+        out.fail(f"it didn't drive on a range that was 0.1 s old: {twists[-3:]}")
+    seen = len(twists)
+    out.child.send_signal(signal.SIGINT)
+    out.ends(0)
+    if (0.0, 0.0) not in twists[seen:]:
+        out.fail(f"after Ctrl+C the Twist was {twists[seen:]}")
+    out.close()
+    print("rover: two motors in one Twist, joints by name in a JointState, and a Range by its stamp")
+
+
 def main():
     rclpy.init()
     wall()
@@ -262,6 +324,7 @@ def main():
     trouble()
     pace()
     first()
+    rover()
     print("ok")
 
 

@@ -1,0 +1,48 @@
+// A rover on the messages that ROS 2 robots already use: one Twist for both
+// of its motors, the joints of its mast in one JointState, and a Range that
+// says when it was measured.
+
+type Speed = -0.5m/s..=0.5m/s
+type Turn = -1rad/s..=1rad/s
+type Rate = -0.5rad/s..=0.5rad/s
+type Level = 0..=9
+
+enum Joint { Pan, Tilt }
+
+sensor fn range_ahead() -> m? fresh 300ms
+    topic "scan/front" sensor_msgs/Range.range stamped
+
+sensor fn angle(j: Joint) -> rad? fresh 300ms
+    topic "joint_states" sensor_msgs/JointState.position[j]
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || range_ahead() > 0.5m
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+
+motor fn turn(w: Turn)
+    when w == 0rad/s || range_ahead() > 0.2m
+    off 0rad/s
+    topic "cmd_vel" geometry_msgs/Twist.angular.z
+
+motor fn swing(j: Joint, v: Rate)
+    when v == 0rad/s || abs(angle(j)) < 1rad
+    off 0rad/s
+    topic "mast/joints" sensor_msgs/JointState.velocity[j] stamped
+
+motor fn lamp(l: Level)
+    when true
+    off 0
+    topic "lamps" std_msgs/Float64MultiArray.data[2]
+
+fn main() {
+    let _ = lamp(7)
+    while true {
+        let _ = drive(0.3m/s)
+        let _ = turn(0.5rad/s)
+        for j in Joint.all {
+            let _ = swing(j, 0.2rad/s)
+        }
+        sleep(20ms)
+    }
+}

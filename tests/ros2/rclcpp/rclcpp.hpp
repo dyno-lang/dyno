@@ -19,9 +19,37 @@
 #include <string>
 #include <vector>
 
+namespace builtin_interfaces {
+namespace msg {
+struct Time {
+    int32_t sec = 0;
+    uint32_t nanosec = 0;
+};
+} // namespace msg
+} // namespace builtin_interfaces
+
 namespace rclcpp {
 
+struct Duration {
+    double s;
+    double seconds() const { return s; }
+};
+struct Time {
+    double t = 0;
+    Time() = default;
+    explicit Time(double t) : t(t) {}
+    Time(const builtin_interfaces::msg::Time &m) : t(m.sec + m.nanosec * 1e-9) {}
+    operator builtin_interfaces::msg::Time() const {
+        builtin_interfaces::msg::Time m;
+        m.sec = (int32_t)t;
+        m.nanosec = (uint32_t)((t - (double)m.sec) * 1e9);
+        return m;
+    }
+    Duration operator-(const Time &o) const { return {t - o.t}; }
+};
+
 namespace stand_in {
+inline double clock() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 inline std::atomic<bool> running{false}, over{false};
 inline std::atomic<bool> told{false}; // to end, by Ctrl+C
 inline std::atomic<size_t> listeners{1};
@@ -107,6 +135,7 @@ struct Node {
         return &base;
     }
     Logger get_logger() { return {}; }
+    Time now() { return Time(stand_in::clock()); }
     template <class T>
     T declare_parameter(const std::string &name, const T &start) {
         if (!stand_in::given.count(name)) return start;

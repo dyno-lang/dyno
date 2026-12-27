@@ -285,6 +285,46 @@ fn waits() {
     assert!(n.since(0).is_empty(), "{:?}", n.since(0));
 }
 
+/// Motors and sensors that say which message they are in: two motors in one
+/// Twist, the joints of a group in one JointState, a Range with its stamp.
+#[test]
+fn messages() {
+    let mut n = Node::start(&build("rover", &["tests/ros2/rover.dy"]));
+    let near = ["scan/front 2", "joint_states pan:0.1:: tilt:0.2::"];
+    assert!(n.wait(LONG, &near, 0, "cmd_vel 0.3 0 0 0 0 0.5").is_some(), "{:?}", n.since(0));
+    assert!(n.wait(LONG, &near, 0, "mast/joints stamped pan::0.2: tilt::0.2:").is_some(), "{:?}", n.since(0));
+    assert!(n.since(0).contains(&"lamps 0 0 7".to_string()), "{:?}", n.since(0));
+
+    // a joint is found by its name, wherever it is in the message
+    let mark = n.mark();
+    let turned = ["scan/front 2", "joint_states tilt:1.5:: pan:0.1::"];
+    assert!(n.wait(LONG, &turned, mark, "mast/joints stamped pan::0.2: tilt::0:").is_some(), "{:?}", n.since(mark));
+    // and by its place in a message that names nothing
+    let mark = n.mark();
+    assert!(n.wait(LONG, &near, mark, "mast/joints stamped pan::0.2: tilt::0.2:").is_some(), "{:?}", n.since(mark));
+    let mark = n.mark();
+    let nameless = ["scan/front 2", "joint_states :1.5:: :0.2::"];
+    assert!(n.wait(LONG, &nameless, mark, "mast/joints stamped pan::0: tilt::0.2:").is_some(), "{:?}", n.since(mark));
+
+    // a range that was measured a second ago is no reading, however new the message
+    let mark = n.mark();
+    let old = ["scan/front 2 1", "joint_states pan:0.1:: tilt:0.2::"];
+    assert!(n.wait(LONG, &old, mark, "cmd_vel 0 0 0 0 0 0").is_some(), "{:?}", n.since(mark));
+    let mark = n.mark();
+    n.pass(HALF, &old);
+    assert!(n.since(mark).iter().all(|l| !l.starts_with("cmd_vel") || l == "cmd_vel 0 0 0 0 0 0"), "{:?}", n.since(mark));
+    // and one from 0.1 s ago is
+    let mark = n.mark();
+    let newer = ["scan/front 2 0.1", "joint_states pan:0.1:: tilt:0.2::"];
+    assert!(n.wait(LONG, &newer, mark, "cmd_vel 0.3 0 0 0 0 0.5").is_some(), "{:?}", n.since(mark));
+
+    let mark = n.mark();
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    let last = n.since(mark);
+    assert!(last.contains(&"cmd_vel 0 0 0 0 0 0".to_string()) && last.contains(&"lamps 0 0 0".to_string()), "{last:?}");
+}
+
 /// Each one of a group is a topic of its own.
 #[test]
 fn group() {
@@ -420,6 +460,8 @@ fn refused() {
         ("export fn go() {}\nfn main() {}", "has a `main`, and the node runs that"),
         ("extern fn beep()\nexport fn go() { beep() }", "the node has no C code for it"),
         ("fn helper() {}", "has no `fn main()` and exports nothing"),
+        ("sensor fn scan() -> m? fresh 1s\nsensor fn far() -> m? fresh 1s\n    topic \"scan\" sensor_msgs/Range.range\nfn main() { print(far() == scan()) }", "`scan` is the topic of `scan` already"),
+        ("frame Base\nsensor fn seen() -> point in Base? fresh 1s\n    topic \"seen\" geometry_msgs/PointStamped.point\nfn main() { print(seen() == none) }", "only a number or a `bool` can be one field of a message"),
     ];
     for (program, want) in cases {
         let file = dir.join("it.dy");
