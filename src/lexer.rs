@@ -71,6 +71,9 @@ pub fn lex(src: &str, file: u32, from: u32, to: u32) -> Res<Vec<Token>> {
             Tok::Op(op)
         } else {
             let ch = src[i..].chars().next().unwrap();
+            if ch == '#' {
+                return err_hint("D001", sp(i, i + 1), "unexpected character `#`", "a comment starts with `//`");
+            }
             return err("D001", sp(i, i + ch.len_utf8()), format!("unexpected character `{ch}`"));
         };
         out.push(Token { tok, span: sp(lo, i), nl });

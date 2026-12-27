@@ -297,7 +297,12 @@ impl<'a> Parser<'a> {
                         "D003",
                         self.span(),
                         format!("expected a declaration, found `{k}`"),
-                        "code goes inside a function, for example `fn main() { ... }`",
+                        match k.as_str() {
+                            "class" => "a `struct` holds the values, and its functions stand outside: `fn Arm.stop(mut self) { ... }`",
+                            "import" | "include" | "from" => "`use hw` brings in `hw.dy` from the same folder. What is built in, such as `sin` and `sqrt`, needs no line",
+                            "def" | "func" | "function" | "void" => "a function starts with `fn`: `fn main() { ... }`",
+                            _ => "code goes inside a function, for example `fn main() { ... }`",
+                        },
                     )
                 }
             }
@@ -373,6 +378,9 @@ impl<'a> Parser<'a> {
             return err("D004", span, format!("function names start with a small letter: `{name}`"));
         }
         let params = self.params(owner)?;
+        if self.is(":") {
+            return err_hint("D003", self.span(), format!("expected `{}`, found `:`", if ext { "->" } else { "{" }), "write `->` before what a function gives back: `fn half(n: int) -> int { n / 2 }`");
+        }
         let ret = if self.eat("->") { self.ty()? } else { TyEx::Unit };
         let ret = if self.is("!") && !self.nl() {
             // `fn f() ! E` fails without giving a value
@@ -758,6 +766,9 @@ impl<'a> Parser<'a> {
                 if self.is_kw("as") {
                     return err_hint("D003", self.span(), "there is no `as`", "convert with `float(x)` or `int(x)`, and take the number out of a measurement with `x to cm`");
                 }
+                if self.is_kw("elif") || self.is_kw("elsif") {
+                    return err_hint("D003", self.span(), format!("expected a new line, found {}", self.show()), "it is written `else if`");
+                }
                 return err("D003", self.span(), format!("expected a new line, found {}", self.show()));
             }
             while self.eat(";") {}
@@ -825,6 +836,9 @@ impl<'a> Parser<'a> {
             let mutable = self.eat_kw("mut");
             if parallel && !mutable {
                 return err_hint("D053", lo, "a parallel loop has to change the items it goes through", "write `parallel for mut x in list { ... }`");
+            }
+            if self.is("(") {
+                return err_hint("D003", self.span(), "expected a variable name, found `(`", "a loop is `for i in 0..10 { ... }` or `for x in list { ... }`, without brackets");
             }
             let (name, _) = if self.is("_") { ("_".to_string(), self.bump().span) } else { self.value_name("a variable name")? };
             // `for key, value in map`
@@ -1122,6 +1136,7 @@ impl<'a> Parser<'a> {
                 Some((_, k)) if !(v * k).is_finite() => err("D001", lo, "this number is too large"),
                 Some((d, k)) if d.is_none() => Ok(self.mk(lo, EK::Float(v * k))),
                 Some((d, k)) => Ok(self.mk(lo, EK::Qty(v * k, d))),
+                None if matches!(n.as_str(), "C" | "degC" | "celsius" | "degF") => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "a temperature is in kelvin: 25 degrees Celsius is `298.15K`"),
                 None => err_hint("D006", self.span(), format!("unknown unit `{n}`"), "define it with `unit name = ...`"),
             };
         }
@@ -1209,6 +1224,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Ident(n) => self.word(lo, &n),
             Tok::Op("&") => err_hint("D003", lo, "there is no `&`", "a value is lent by itself. Write `mut x` at the call if the function changes it"),
+            Tok::Op("+") if self.p > 0 && matches!(self.toks[self.p - 1].tok, Tok::Op("+")) && self.prev().hi == lo.lo => err_hint("D003", lo, "expected a value, found `+`", "there is no `++`: write `i += 1` to add one"),
             _ => err("D003", lo, format!("expected a value, found {}", self.show())),
         }
     }

@@ -2969,6 +2969,7 @@ impl Checker {
                 d.hint = match n.as_str() {
                     "println" | "printf" => Some("use `print(...)`".into()),
                     "len" => Some("write `x.len`".into()),
+                    "delay" | "wait" | "usleep" => Some("`sleep(100ms)` waits".into()),
                     _ => near.map(|c| format!("did you mean `{c}`?")),
                 };
                 Err(d)
@@ -3838,7 +3839,7 @@ fn unify(t: &TyEx, a: &Ty, generics: &[String], map: &mut Subst) {
     }
 }
 
-fn close(a: &str, b: &str) -> bool {
+pub fn close(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len() < 3 || b.len() < 3 || a.len().abs_diff(b.len()) > 2 {
         return false;
