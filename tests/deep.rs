@@ -71,3 +71,13 @@ fn runs() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Without a C compiler, as `dyno test` and the browser run it.
+#[test]
+fn a_long_sum() {
+    let dir = room("sum");
+    let program = format!("test \"sum\" {{\n    assert {}1 == 600\n}}\n", "1 + ".repeat(599));
+    let (code, out, err) = dyno("test", &dir, &program);
+    assert!(code == Some(0), "{code:?} {out}\n{}", err.chars().take(600).collect::<String>());
+    let _ = std::fs::remove_dir_all(&dir);
+}

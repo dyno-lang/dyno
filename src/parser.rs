@@ -11,9 +11,9 @@ pub const KEYWORDS: &[&str] = &[
 ];
 
 /// How deep a program can be nested. Everything after the parser goes down the
-/// tree by calling itself, and so does the C compiler: clang breaks on a sum of
-/// 400 numbers in one expression.
-const MOST: u32 = 512;
+/// tree by calling itself. A sum of 600 numbers in one line, two steps for each,
+/// still has to fit: it runs in a browser, though clang breaks on its C code.
+const MOST: u32 = 1280;
 
 pub struct Units(pub HashMap<String, (Dim, f64)>);
 
