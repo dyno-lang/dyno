@@ -137,13 +137,24 @@ fn hello() {
     let tools = c.ask("tools/list", "{}");
     let names: Vec<&str> = tools.split("{\"name\":\"").skip(1).map(|t| t.split('"').next().unwrap()).collect();
     // nothing in the list runs a program
-    assert_eq!(names, ["check", "test", "fmt", "guide", "replay"]);
-    assert_eq!(tools.matches("\"description\":\"").count(), 5 + 8, "{tools}");
-    assert_eq!(tools.matches("\"inputSchema\":{\"type\":\"object\",\"properties\":{").count(), 5, "{tools}");
+    assert_eq!(names, ["check", "test", "safety", "fmt", "guide", "replay"]);
+    assert_eq!(tools.matches("\"description\":\"").count(), 6 + 10, "{tools}");
+    assert_eq!(tools.matches("\"inputSchema\":{\"type\":\"object\",\"properties\":{").count(), 6, "{tools}");
     assert!(tools.contains("\"required\":[\"source\"]") && tools.contains("\"required\":[\"path\",\"recording\"]"), "{tools}");
     // the headings of the guide are in it, so that a section can be asked for by name
     assert!(tools.contains(": Numbers and units; Limits; ") && tools.contains("; Tests; "), "{tools}");
     assert_eq!(c.end(), 0);
+}
+
+#[test]
+fn safety() {
+    let mut c = Client::start("safety");
+    let pump = "type Power = 0..=100\n\nsensor fn level() -> cm? fresh 500ms\n\nmotor fn pump(p: Power)\n    when p == 0 || level() > 5cm\n    off 0\n";
+    let (said, failed) = c.source("safety", pump);
+    assert!(!failed && said.starts_with("{\"motors\":[{\"name\":\"pump\",") && said.contains("\"holds\":\"p == 0\""), "{said}");
+    // a program with mistakes gets them, and no report
+    let (said, failed) = c.source("safety", BAD);
+    assert!(!failed && said.starts_with("{\"code\":\"D011\","), "{said}");
 }
 
 #[test]
@@ -277,7 +288,7 @@ fn unknown() {
     // a tool that runs a program is not there
     for tool in ["run", "build", ""] {
         let got = c.ask("tools/call", &format!("{{\"name\":\"{tool}\",\"arguments\":{{\"path\":\"a.dy\"}}}}"));
-        assert_eq!(got, format!("\"error\":{{\"code\":-32602,\"message\":\"unknown tool `{tool}`. The tools are check, test, fmt, guide, replay\"}}"));
+        assert_eq!(got, format!("\"error\":{{\"code\":-32602,\"message\":\"unknown tool `{tool}`. The tools are check, test, safety, fmt, guide, replay\"}}"));
     }
     assert_eq!(c.ask("resources/list", "{}"), "\"error\":{\"code\":-32601,\"message\":\"this server has no method `resources/list`\"}");
     assert_eq!(c.ask("ping", "{}"), "\"result\":{}");

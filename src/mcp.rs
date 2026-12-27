@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 /// The versions of the protocol that this server speaks, the newest last.
 const VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
-const TOOLS: [&str; 5] = ["check", "test", "fmt", "guide", "replay"];
+const TOOLS: [&str; 6] = ["check", "test", "safety", "fmt", "guide", "replay"];
 
 /// The name a program gets in the folder of its call when it came as text.
 const SOURCE: &str = "source.dy";
@@ -60,6 +60,16 @@ fn tools() -> J {
              The answer is what `dyno test` printed: `ok` or `FAIL` for each test, the line and both sides of an `assert` that failed, \
              and a last line with the exit code, 0 when every test passed and 1 when one failed or the program has mistakes. \
              Tests that are not done after 60 seconds are stopped.",
+            &[("path", path), ("source", source)],
+            &[],
+        ),
+        tool(
+            "safety",
+            "Lists every motor of a program written in Dyno, a programming language for robots with units and limits in its types: \
+             its range, its `off` value, each of its rules, the sensors each rule asks, and what is left of a rule while one of those sensors has no reading. \
+             Call it when you have written or changed a `motor fn` or a `sensor fn`, and read `worth_a_look`. It runs nothing. Give `path` or `source`. \
+             The answer is one JSON object with `motors`, `sensors`, `off_order` and `worth_a_look`, or the mistakes of a program that has some. \
+             It is read off the declarations: it doesn't say that the rules are the right ones for the robot.",
             &[("path", path), ("source", source)],
             &[],
         ),
@@ -303,6 +313,11 @@ fn started(name: &str, args: &J, dir: &Path) -> Result<String, String> {
         let ran = run(&["test", &program], dir, inside, 60)?;
         // a test that fails is an answer. A `dyno` that broke or was stopped is none
         return if matches!(ran.code, Some(0 | 1)) { Ok(ran.told("test")) } else { Err(ran.told("test")) };
+    }
+    if name == "safety" {
+        let ran = run(&["safety", "--json", &program], dir, inside, 20)?;
+        // a program with mistakes has no report, and `dyno` has said which they are
+        return if matches!(ran.code, Some(0 | 1)) && !ran.said.is_empty() { Ok(ran.said) } else { Err(ran.told("safety")) };
     }
     let ran = run(&["check", "--json", &program], dir, inside, 20)?;
     match ran.code {
