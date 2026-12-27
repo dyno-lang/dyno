@@ -1,5 +1,6 @@
 // The clock for tests/clock/loop.dy. Nothing here waits: a look at the clock
 // takes a microsecond of its time, and a sleep as long as was asked for.
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,8 @@ double dyno_now(void) {
     const char *how = getenv("CLOCK");
     now += 1e-6;
     looks++;
+    if (how && how[0] == 'n' && now > 0.4) return NAN;
+    if (how && how[0] == 'i' && now > 0.4) return INFINITY;
     if (how && how[0] == 'w') {
         // a counter of microseconds in 32 bits, 400 ms before it is full
         double t = 4294.567296 + now;

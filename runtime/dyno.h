@@ -659,9 +659,10 @@ static void dy_at_exit(void) { dy_shut_down(true); } // C code called `exit`
 
 #ifdef DY_HOST_CLOCK
 extern double dyno_now(void);
+static double dy_host_now(void);
 static double dy_next_look;
 static void dy_look(void) {
-    double t = dyno_now();
+    double t = dy_host_now();
     if (t < dy_next_look && dy_next_look - t <= 0.005) return;
     dy_next_look = t + 0.005;
     if (dy_motors_on()) dy_check();
@@ -2023,6 +2024,13 @@ static double dy_host_now(void) {
     static double last;
     static bool any;
     double t = dyno_now();
+    DY_IF_NOT(isfinite(t)) {
+#ifdef DY_MOTORS
+        // Turning motors off can ask for the time again for their history.
+        if (dy_ended) return last;
+#endif
+        dy_panic("dyno_now", "the clock gave no finite time");
+    }
     if (any && t < last) {
         DY_IF_NOT(last - t <= 0.001) {
             last = t;

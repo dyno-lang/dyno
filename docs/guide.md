@@ -883,9 +883,10 @@ int main(void) {
 - `dyno_now` has to count on for as long as the program runs. A counter of
   microseconds in 32 bits starts again from zero after 71.6 minutes: count how
   often it did, and add that, so the time never goes back. If it does go back
-  by more than a millisecond, the program stops with a panic and the motors are
-  off. A clock that stands still looks like a very short moment, and nothing
-  notices that: no wait ends, and a reading stays fresh.
+  by more than a millisecond or gives a non-finite time, the program stops
+  with a panic and the motors are off. A clock that stands still looks like a
+  very short moment, and nothing notices that. No wait ends, and a reading
+  stays fresh.
 - After a panic the motors get their `off` values, then the message goes to
   `dyno_write`, then `dyno_halt` is called. It must not come back: blink a
   light, or restart the chip.
