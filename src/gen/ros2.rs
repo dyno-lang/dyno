@@ -145,7 +145,7 @@ impl Gen<'_> {
                     } else {
                         writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
                     }
-                    let age = if x.stamped { ", age, stamp" } else { "" };
+                    let age = if x.stamped { format!(", n, \"{name}\", stamp, age") } else { String::new() };
                     let line = match joint(x) {
                         Some((list, k, joint)) => format!("if (size_t i = place(m.name, \"{joint}\", {k}); i < m.{list}.size()) in_{name}.put(static_cast<{kept}>(m.{list}[i]){age});"),
                         None => {
@@ -231,8 +231,9 @@ impl Gen<'_> {
         // one subscription for each message that sensors are in
         for (id, (topic, cpp, lines, stamped)) in heard_from.iter().enumerate() {
             let (hold, age) = if *stamped { ("n = node.get()", "        const auto &t = m.header.stamp;
-        int64_t stamp = int64_t(t.sec) * 1000000000 + t.nanosec;
-        double age = t.sec < 0 || t.nanosec >= 1000000000 ? -1 : (n->now() - rclcpp::Time(t)).seconds();
+        const builtin_interfaces::msg::Time now = n->now();
+        int64_t stamp = t.sec < 0 || t.nanosec >= 1000000000 ? 0 : int64_t(t.sec) * 1000000000 + t.nanosec;
+        int64_t age = int64_t(now.sec) * 1000000000 + now.nanosec - stamp;
 ") } else { ("", "") };
             let lines: String = lines.iter().map(|l| format!("        {l}\n")).collect();
             writeln!(open, "    auto heard_{id} = node->create_subscription<{cpp}>(\"{topic}\", rclcpp::SensorDataQoS(), [{hold}](const {cpp} &m) {{\n{age}{lines}    }});").unwrap();
@@ -470,15 +471,24 @@ struct Heard {{
 
     double initial_age = 0;
     int64_t last_stamp = 0;
+    bool warned = false;
 
-    // A repeated stamp is the same reading, even if the ROS clock stopped.
-    // Unstamped topics use the time of receipt.
-    void put(const T &v, double age = 0, int64_t stamp = -1) {{
+    // Stamp and age are in nanoseconds. Unstamped topics use the time of receipt.
+    void put(const T &v, rclcpp::Node *node = nullptr, const char *name = nullptr, int64_t stamp = 0, int64_t age = 0) {{
+        if (node) {{
+            if (!stamp) return;
+            if (age < -100000000) {{
+                if (!warned) RCLCPP_WARN(node->get_logger(), \"`%s` has a stamp more than 100 ms in the future\", name);
+                warned = true;
+                return;
+            }}
+            // Even after the reading runs out, an earlier stamp can be a late message.
+            if (stamp <= last_stamp) return;
+            last_stamp = stamp;
+        }}
         std::lock_guard<std::mutex> hold(lock);
-        if (!(age >= 0) || (stamp != -1 && stamp <= last_stamp)) return;
-        last_stamp = stamp;
         last = v;
-        initial_age = age;
+        initial_age = age > 0 ? age * 1e-9 : 0;
         came = std::chrono::steady_clock::now();
         count++;
     }}

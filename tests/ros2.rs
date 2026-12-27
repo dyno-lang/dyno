@@ -573,6 +573,31 @@ fn stamp_future() {
 }
 
 #[test]
+fn stamp_a_little_ahead() {
+    let mut n = Node::start(&build("ahead", &["tests/ros2/rover.dy"]));
+    let feed = &["scan/front 2 -0.002", "joint_states pan:0.1:: tilt:0.2::"];
+    assert!(n.wait(LONG, feed, 0, "cmd_vel 0.3 0 0 0 0 0.5").is_some(), "{:?}", n.since(0));
+    assert!(n.said.lock().unwrap().is_empty());
+}
+
+#[test]
+fn stamp_limit() {
+    let exe = build("limit", &["tests/ros2/stamp.dy"]);
+    let mut n = Node::start_with(&exe, &["freeze_clock:=true"]);
+    n.pass(HALF, &["range 2 -0.101"]);
+    n.say("go");
+    n.pass(HALF, &[]);
+    assert!(!n.since(0).contains(&"drive 0.3".to_string()), "{:?}", n.since(0));
+    let said = n.said.lock().unwrap().clone();
+    assert!(said.contains("said no"), "{said}");
+    assert_eq!(said.lines().filter(|l| l.contains("`range`") && l.contains("future")).count(), 1, "{said}");
+
+    n.say("range 2 -0.1");
+    n.say("go");
+    assert!(n.wait(LONG, &[], 0, "drive 0.3").is_some(), "{:?}", n.since(0));
+}
+
+#[test]
 fn stamp_old() {
     refused_stamp("old", "range 2 10800");
 }
@@ -586,4 +611,9 @@ fn stamp_frozen() {
     let mark = n.mark();
     n.pass(Duration::from_secs(1), feed);
     assert_eq!(n.since(mark).iter().rev().find(|s| s.starts_with("cmd_vel")).unwrap(), "cmd_vel 0 0 0 0 0 0");
+
+    // Even after the reading ran out, a delayed message mustn't start the rover.
+    let mark = n.mark();
+    n.pass(HALF, &["scan/front 2 0.05"]);
+    assert!(!n.since(mark).contains(&"cmd_vel 0.3 0 0 0 0 0.5".to_string()), "{:?}", n.since(mark));
 }
