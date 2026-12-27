@@ -987,6 +987,14 @@ static void dy_killed(int s) {
 #ifdef DY_RECORD
     dy_rec_exit();
 #endif
+#ifdef DY_ROS
+    // A default action ends the node before its timer can send the off
+    // values. Ask the executor to send them before passing the signal on.
+    if (s == SIGXCPU || dy_fault(s) || dy_before[s].sa_handler == SIG_DFL) {
+        extern void DY_API(flush)(void);
+        DY_API(flush)();
+    }
+#endif
     if (s == SIGXCPU) {
 #ifdef DY_LIB
         // A second Dyno library in this process took the signal over from the

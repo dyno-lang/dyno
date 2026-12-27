@@ -612,6 +612,9 @@ pub fn generate(ck: &mut Checker, src: &Sources, tests: bool, release: bool, lib
     let (mut header, mut python, mut node) = (String::new(), String::new(), None);
     if let Some(name) = lib {
         settings.push_str("#define DY_LIB\n");
+        if use_ == For::Ros2 {
+            settings.push_str("#define DY_ROS\n");
+        }
         if !mcu {
             writeln!(settings, "#define DY_API(name) {}_dyno_##name", c_word(name)).unwrap();
         }

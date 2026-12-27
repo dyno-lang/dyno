@@ -165,7 +165,7 @@ def blink():
 
 
 def trouble():
-    for how, kind, data, code, says in [("hang", Empty, None, 101, "stuck"), ("give_up", Int64, 7, 101, "gave up with 7"), ("crash", Empty, None, -signal.SIGSEGV, "")]:
+    for how, kind, data, code, says in [("hang", Empty, None, 101, "stuck"), ("give_up", Int64, 7, 101, "gave up with 7"), ("crash", Empty, None, -signal.SIGSEGV, ""), ("trap", Empty, None, -signal.SIGTRAP, "")]:
         out = Outside("trouble")
         out.listen(Int64, "fan")
         lid = (out.pub(Bool, "lid_closed"), Bool(data=True))

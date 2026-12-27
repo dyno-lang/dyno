@@ -582,14 +582,6 @@ void say_last_words() {{
     nanosleep(&t, nullptr);
 }}
 
-// The program was stuck or crashed. It comes here after its own handler.
-void failed(int s) {{
-    say_last_words();
-    if (s == SIGXCPU) _Exit(101);
-    signal(s, SIG_DFL);
-    raise(s);
-}}
-
 // A terminal that closed, a pipe that broke and their kind would end the
 // process at once, with the last value of every motor still on its topic. The
 // node ends as `kill` ends it instead: the motors off, and that said.
@@ -609,6 +601,8 @@ void at_exit() {{
 
 // The program calls these for its sensors and its motors.
 extern \"C\" {{
+void {w}_dyno_flush(void) {{ say_last_words(); }}
+
 {theirs}}}
 
 int main(int argc, char **argv) {{
@@ -622,8 +616,6 @@ int main(int argc, char **argv) {{
     // The program takes these signals at its first call, and passes them on
     // when it has turned its motors off.
     struct sigaction a = {{}};
-    a.sa_handler = failed;
-    for (int s : {{SIGXCPU, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}}) sigaction(s, &a, nullptr);
     a.sa_handler = ended;
     for (int s : {{SIGHUP, SIGQUIT, SIGPIPE, SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM, SIGPROF, SIGXFSZ}}) {{
         // only where nothing else was done with it, such as `nohup`

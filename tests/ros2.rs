@@ -540,3 +540,15 @@ fn topic_names() {
     }
     assert_eq!(n.ends(), 0);
 }
+
+#[test]
+fn driver_trap() {
+    let mut n = Node::start(&build("trap", &["tests/ros2/trouble.dy", "tests/ros2/trouble.c"]));
+    n.pass(HALF, &["lid_closed 1"]);
+    n.say("start");
+    assert!(n.wait(LONG, &["lid_closed 1"], 0, "fan 40").is_some());
+    let mark = n.mark();
+    n.say("trap");
+    assert!(n.ends() < 0);
+    assert_eq!(n.since(mark), ["fan 0"]);
+}
