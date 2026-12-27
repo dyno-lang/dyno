@@ -8,6 +8,7 @@ mod hir;
 mod lexer;
 mod lsp;
 mod machine;
+mod mcp;
 mod parser;
 mod run;
 mod settings;
@@ -41,6 +42,7 @@ dyno 0.4.0
                               that takes its motors, sensors and clock from Python
   dyno fmt file.dy            put a file into the standard layout
   dyno lsp                    for an editor: mistakes as you type, types, declarations
+  dyno mcp                    for an AI agent: check, test, fmt, replay and guide
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
@@ -307,6 +309,9 @@ fn start() {
     }
     if rest.len() == 1 && rest[0] == "lsp" {
         lsp::serve();
+    }
+    if rest.len() == 1 && rest[0] == "mcp" {
+        mcp::serve();
     }
     if rest.len() == 1 && rest[0] == "guide" {
         print!("{GUIDE}");

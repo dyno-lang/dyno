@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 // ---- JSON ----
 
 #[derive(Clone, Debug, PartialEq)]
-enum J {
+pub(crate) enum J {
     Null,
     Bool(bool),
     Num(f64),
@@ -24,14 +24,14 @@ enum J {
 static NULL: J = J::Null;
 
 impl J {
-    fn get(&self, key: &str) -> &J {
+    pub(crate) fn get(&self, key: &str) -> &J {
         match self {
             J::Map(m) => m.iter().find(|x| x.0 == key).map_or(&NULL, |x| &x.1),
             _ => &NULL,
         }
     }
 
-    fn str(&self) -> Option<&str> {
+    pub(crate) fn str(&self) -> Option<&str> {
         match self {
             J::Str(s) => Some(s),
             _ => None,
@@ -45,7 +45,7 @@ impl J {
         }
     }
 
-    fn write(&self, o: &mut String) {
+    pub(crate) fn write(&self, o: &mut String) {
         match self {
             J::Null => o.push_str("null"),
             J::Bool(b) => o.push_str(if *b { "true" } else { "false" }),
@@ -79,11 +79,11 @@ impl J {
     }
 }
 
-fn map<const N: usize>(pairs: [(&str, J); N]) -> J {
+pub(crate) fn map<const N: usize>(pairs: [(&str, J); N]) -> J {
     J::Map(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-fn text(s: &str) -> J {
+pub(crate) fn text(s: &str) -> J {
     J::Str(s.to_string())
 }
 
@@ -217,7 +217,7 @@ impl Reader<'_> {
     }
 }
 
-fn parse(b: &[u8]) -> Option<J> {
+pub(crate) fn parse(b: &[u8]) -> Option<J> {
     let mut r = Reader { b, p: 0 };
     let v = r.value(0)?;
     r.space();
