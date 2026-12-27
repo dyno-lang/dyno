@@ -132,6 +132,26 @@ def wall():
         print(f"wall, {name}: the motor got its off value, and the node ended")
 
 
+def deaf():
+    # a driver keeps signals away from the thread of the program
+    for name in ["SIGHUP", "SIGINT"]:
+        out = Outside("deaf")
+        out.listen(Float64, "drive")
+        far = (out.pub(Float64, "range_ahead"), Float64(data=2.0))
+        wanted = (out.pub(Float64, "wanted"), Float64(data=0.3))
+        out.start()
+        out.feed = [far, wanted]
+        if not out.wait(30, lambda: 0.3 in out.got):
+            out.fail("`main` didn't drive at the speed that was wanted")
+        seen = len(out.got)
+        out.child.send_signal(getattr(signal, name))
+        out.ends(0)
+        if out.got[seen:] != [0.0]:
+            out.fail(f"after {name} the motor got {out.got[seen:]}")
+        out.close()
+        print(f"deaf, {name}: another thread turned the motor off, and the node ended")
+
+
 def blink():
     out = Outside("blink")
     out.listen(Bool, "lamp")
@@ -320,6 +340,7 @@ def rover():
 def main():
     rclpy.init()
     wall()
+    deaf()
     blink()
     trouble()
     pace()

@@ -38,6 +38,7 @@ jobs:
           target/release/dyno ros2 tests/ros2/first.dy -o ws/src/first
           target/release/dyno ros2 tests/ros2/rover.dy -o ws/src/rover
           target/release/dyno ros2 tests/ros2/trouble.dy tests/ros2/trouble.c -o ws/src/trouble
+          target/release/dyno ros2 tests/ros2/deaf.dy tests/ros2/deaf.c -o ws/src/deaf
       - name: build them
         working-directory: ws
         run: |
