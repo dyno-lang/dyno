@@ -210,6 +210,19 @@ impl Gen<'_> {
             let unit = self.unit_note(&t);
             params.push([name, kind.to_string(), format!("the setting, `{t}`{}", unit.trim_end_matches(" */").replace(" /* ", ", in "))]);
         }
+        // `main` should not start blind: the node waits for a first message on
+        // every topic that a sensor reads, for a while
+        let quiet: Vec<String> = topics.iter().filter(|t| t[0] == "in").map(|t| t[1].clone()).collect();
+        let mut wait = String::new();
+        if main && !quiet.is_empty() && !params.iter().any(|p| p[0] == "wait_for_topics") {
+            writeln!(takes, "    double wait_for = 5.0;\n    try {{\n        wait_for = node->declare_parameter<double>(\"wait_for_topics\", 5.0);\n    }} catch (const std::exception &e) {{\n        RCLCPP_FATAL(node->get_logger(), \"`wait_for_topics`: %s\", e.what());\n        rclcpp::shutdown();\n        return 2;\n    }}").unwrap();
+            params.push(["wait_for_topics".to_string(), "double".to_string(), "how many seconds `main` waits for a first message on every topic that a sensor reads".to_string()]);
+            let all: Vec<String> = quiet.iter().map(|n| format!("in_{n}.heard()")).collect();
+            write!(wait, "        // `main` should not start blind: a first message on every topic that a\n        // sensor reads, or `wait_for_topics` seconds\n        auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait_for);\n        while (rclcpp::ok() && std::chrono::steady_clock::now() < until && !({})) std::this_thread::sleep_for(5ms);\n        if (!rclcpp::ok()) return;\n", all.join(" && ")).unwrap();
+            for n in &quiet {
+                writeln!(wait, "        if (!in_{n}.heard()) RCLCPP_WARN(node->get_logger(), \"nothing came on `{n}` in %g s, and the program starts without it\", wait_for);").unwrap();
+            }
+        }
         let named = params.iter().map(|p| p[0].len()).max().unwrap_or(0);
         let mut param_table: String = params.iter().map(|p| format!("//   {:<named$}  {:<11}  {}\n", p[0], p[1], p[2])).collect();
         if !params.is_empty() {
@@ -225,7 +238,7 @@ impl Gen<'_> {
             format!(
                 "    std::atomic<bool> done{{false}};
     std::thread program([&] {{
-        {w}_main();
+{wait}        {w}_main();
         // `main` came back, and every motor has its `off` value
         done = true;
         rclcpp::shutdown();
@@ -310,6 +323,10 @@ struct Heard {{
         v = last;
         waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
         return true;
+    }}
+    bool heard() {{
+        std::lock_guard<std::mutex> hold(lock);
+        return count > 0;
     }}
     // The newest message, as often as it is asked for.
     bool newest(T &v) {{
