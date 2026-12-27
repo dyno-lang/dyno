@@ -92,13 +92,14 @@ main() {
             ;;
         *)
             echo
-            case ${SHELL##*/} in
+            shell=${SHELL:-}
+            case ${shell##*/} in
                 fish)
                     echo "$bin is not on your path yet. This puts it there:"
                     echo "  fish_add_path $bin"
                     ;;
                 zsh | bash)
-                    rc=.${SHELL##*/}rc
+                    rc=.${shell##*/}rc
                     # a Mac's terminal reads this one for bash
                     case "$system $rc" in Darwin*.bashrc) rc=.bash_profile ;; esac
                     echo "$bin is not on your path yet. Put this line in ~/$rc:"
