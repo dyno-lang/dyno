@@ -19,6 +19,10 @@ bool hw_never(void) { return false; }
 int64_t hw_late(void) { for (double t = at(); at() - t < 0.06;) {} return 7; }
 bool hw_distance(double *out) { *out = 1 + asked; return asked++ == 0; }
 bool hw_side(int64_t side, double *out) { *out = 0.3; return side == 0; }
+// a group is one function, with the number of the case first
+void hw_joint(int j, double v) { printf("joint %d gets %g\n", j, v); }
+bool hw_bend(int j, double *out) { *out = 0.5 * j; return j != 3; }
+void hw_wheel(int side, int end, int64_t v) { printf("wheel %d %d gets %lld\n", side, end, (long long)v); }
 void hw_stuck(void) { for (;;) {} }
 void hw_jam(int64_t v) { printf("jam %lld\n", (long long)v); if (v == 0) hw_stuck(); }
 // a point and a vector are three numbers here
