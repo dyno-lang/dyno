@@ -285,6 +285,39 @@ motor fn set_brake(on: bool) when true off true
 motor fn set_speed(v: Speed) when v == 0m/s || !sent(set_brake) off 0m/s
 ```
 
+`age(water_level)` is how long ago the reading that a `fresh` sensor keeps was
+taken, as a time that may be missing: `none` before the first reading. It goes
+on counting after the reading has run out, so it also says for how long the
+sensor has been quiet:
+
+```
+if (age(range_ahead) else 0s) > 300ms {
+    slow_down()
+}
+```
+
+A reading that comes over a network or a slow bus is older than the call that
+fetched it. Its C code can say how old (see "The C side"), and then `fresh` and
+`age` count from when it was taken. One that is already too old when it comes
+is no reading, and one that is older than the reading the sensor keeps is
+dropped.
+
+`sent(turn, 200ms)` is what a motor had 200 ms ago, as a value that may be
+missing. With a reading that is that old, look at what the joint was told when
+the reading was taken, and not at what it is told now:
+
+```
+let then = age(angle) else 0s
+let told = sent(turn, then) else 0rad/s
+```
+
+A motor that is asked like this keeps its last 128 changes with their times.
+Before anything was sent it had its `off` value. If the time is further back
+than what it keeps, the answer is `none`.
+
+`age` and the time after `sent` are new. They run in the tests and against C
+code on a desk, and no robot has been moved with them yet.
+
 A robot with several joints has the same motor and the same sensor several
 times. Say it once, with an enum first:
 
@@ -309,7 +342,9 @@ for j in Joint.all {
 }
 ```
 
-- `sent(speed, Joint.Pan)` is what that one got last.
+- `sent(speed, Joint.Pan)` is what that one got last, `sent(speed, Joint.Pan,
+  200ms)` what it had 200 ms ago, and `age(angle, Joint.Pan)` how old the
+  reading of that one is.
 - More than one enum can stand first, as in `motor fn wheel(s: Side, e: End,
   v: Speed)`. A group has at most 64.
 - Each one is a motor or a sensor like any other, with a name made of the
@@ -389,6 +424,23 @@ These functions are called often, every few milliseconds while a motor is on, so
 they have to answer at once. When a reading takes long to get, as over a network,
 fetch it on a thread of your own in C, and let the sensor function give each new
 reading once and `false` in between. `fresh` covers the time between two readings.
+
+Such a reading is not from the moment of the call. Say how old it is before you
+give it, in seconds, and `fresh` counts from then:
+
+```c
+void dyno_taken(double seconds_ago);
+
+bool water_level(double *out) {
+    if (!link_has_new()) return false;
+    *out = link_value();
+    dyno_taken(now_seconds() - link_stamp());    // when the device measured it
+    return true;
+}
+```
+
+Without the call a reading is as old as the call that fetched it. In a library
+the name has the library's in front, as its header says: `gripper_dyno_taken`.
 
 For some bus servos this side is already written. The `drivers` folder has
 `sts.c` for Feetech STS servos, `dxl.c` for Dynamixel servos with Protocol 2.0
@@ -522,7 +574,9 @@ own: `speed_pan`, `speed_shoulder`, `angle_pan`.
 
 - A sensor gives `T?`, because a topic can be quiet. With `fresh` each message
   is one reading, so a topic that has gone quiet is a missing reading after
-  that time, and a rule that asks the sensor stops its motor.
+  that time, and a rule that asks the sensor stops its motor. A reading is as
+  old as its message has waited in the node for the program to ask. The time
+  a message took to get there is not known: these messages carry no stamp.
 - The node runs `main` if the program has one. Then the program is whole: it
   asks its sensors, also for what it should do, and a command that nobody
   repeats goes stale like any reading. Without `main` the node calls an
@@ -1495,6 +1549,10 @@ test "the pump stops when the lid opens" {
       assert sent(set_pump) == 0       // older than `fresh 500ms`
   }
   ```
+- `given range_ahead() = 2m late 200ms` is a reading that is 200 ms old when
+  it comes, as over a slow link. Then it runs out that much sooner, and `age`
+  starts there. `late` goes with `after` in either order, and it is for a
+  sensor with `fresh`.
 - A sensor that takes values has a reading for each: `given angle(2) = 10deg`.
 - One of a group is given by its case, `given angle(Joint.Pan) = 10deg`, or by
   a value, `given angle(j) = 10deg`. `sent(speed, Joint.Pan)` and
@@ -1667,8 +1725,8 @@ test "the run to the wall" {
 
 From that line on every sensor reads what it read in that run, as long after the
 line as it was after the start of the run. A sensor with `fresh` gets each
-reading once, as its driver gave it, so one that went quiet in the run goes quiet
-in the test. After the last reading it stays quiet, and a sensor without `fresh`
+reading once, as its driver gave it and as old as its driver called it, so one
+that went quiet in the run goes quiet in the test. After the last reading it stays quiet, and a sensor without `fresh`
 keeps its last one.
 
 This is not the same run again: the test asks when it likes. It is the same
