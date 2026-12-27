@@ -96,6 +96,15 @@ impl Node {
         Ok(got)
     }
 
+    /// Waits until the node has said this, however slow the machine is.
+    fn hears(&mut self, what: &str) {
+        let end = Instant::now() + LONG;
+        while !self.said.lock().unwrap().contains(what) {
+            assert!(Instant::now() < end, "never said `{what}`: {}", self.said.lock().unwrap());
+            self.pass(Duration::from_millis(20), &[]);
+        }
+    }
+
     fn mark(&self) -> usize {
         self.got.lock().unwrap().len()
     }
@@ -600,9 +609,8 @@ fn refused_stamp(name: &str, line: &str) {
     let mut n = Node::start(&build(name, &["tests/ros2/stamp.dy"]));
     n.say(line);
     n.say("go");
-    n.pass(HALF, &[]);
+    n.hears("said no");
     assert!(!n.since(0).contains(&"drive 0.3".to_string()), "{:?}", n.since(0));
-    assert!(n.said.lock().unwrap().contains("said no"));
     n.say("range 2 0.1");
     n.say("go");
     assert!(n.wait(LONG, &[], 0, "drive 0.3").is_some());
@@ -629,10 +637,9 @@ fn stamp_limit() {
     let mut n = Node::start_with(&exe, &["freeze_clock:=true"]);
     n.pass(HALF, &["range 2 -0.101"]);
     n.say("go");
-    n.pass(HALF, &[]);
+    n.hears("said no");
     assert!(!n.since(0).contains(&"drive 0.3".to_string()), "{:?}", n.since(0));
     let said = n.said.lock().unwrap().clone();
-    assert!(said.contains("said no"), "{said}");
     assert_eq!(said.lines().filter(|l| l.contains("`range`") && l.contains("future")).count(), 1, "{said}");
 
     n.say("range 2 -0.1");
