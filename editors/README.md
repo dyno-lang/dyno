@@ -13,9 +13,11 @@ What it gives:
   first line and the comment above it.
 - Where a name is declared: a variable, a function, a type, a constant, a
   frame, a field. Also when that is in another file.
+- The file in the standard layout, the one of `dyno fmt`. A file that can't be
+  laid out, such as one with a text that never closes, stays as it is.
 
 It checks the text that is in the editor, saved or not. There is nothing to
-set up in a project. It has no completion, renaming or formatting.
+set up in a project. It has no completion or renaming.
 
 How much it knows depends on how whole the program is. With a mistake inside
 a function there are types up to the mistake in that function, and all of them

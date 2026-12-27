@@ -222,6 +222,7 @@ impl Editor {
         let mut e = Editor { child, to, from, id: 0, lists: HashMap::new(), dir };
         let hello = e.ask("initialize", "{\"processId\":null,\"rootUri\":null,\"capabilities\":{}}");
         assert!(hello.contains("\"hoverProvider\":true") && hello.contains("\"definitionProvider\":true"), "{hello}");
+        assert!(hello.contains("\"documentFormattingProvider\":true"), "{hello}");
         // the whole text comes with each change
         assert!(hello.contains("\"change\":1"), "{hello}");
         e.tell("initialized", "{}");
@@ -316,6 +317,12 @@ impl Editor {
         let got = self.at("textDocument/definition", file, text, word, skip);
         let end = format!("/{to}\",{}}}", range(to_text, to_word, to_skip, name));
         assert!(got.ends_with(&end), "`{word}` + {skip} goes to {got}\nand not to {end}");
+    }
+
+    /// Asks for the file in the standard layout.
+    fn format(&mut self, name: &str) -> String {
+        let params = format!("{{\"textDocument\":{{\"uri\":\"{}\"}},\"options\":{{\"tabSize\":2,\"insertSpaces\":false}}}}", self.uri(name));
+        self.ask("textDocument/formatting", &params)
     }
 
     /// Says goodbye, and gives the exit code.
@@ -592,6 +599,34 @@ fn function_values() {
     e.change("values.dy", &wrong);
     let list = e.mistakes("values.dy").unwrap();
     assert!(list.contains("\"code\":\"D079\"") && list.contains("function values can't be compared"), "{list}");
+    assert_eq!(e.end(), 0);
+}
+
+#[test]
+fn formatting() {
+    let mut e = Editor::start("formatting");
+    let spoiled = "fn main() {\nlet gap=3m // é\n\t\tprint( \"{gap to m}\" )\n}\n\n\n// 🙂 end";
+    let laid = "fn main() {\n    let gap = 3m // é\n    print(\"{gap to m}\")\n}\n\n// 🙂 end\n";
+    // the text on the disk is another one: what counts is what the editor has
+    e.save("a.dy", "fn main() {}\n");
+    e.open("a.dy", spoiled);
+    // one edit from the start to the end, where 🙂 is two units
+    let edit = format!("\"result\":[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":6,\"character\":9}}}},\"newText\":{}}}]", quote(laid));
+    assert_eq!(e.format("a.dy"), edit);
+    // nothing to do for a text that is laid out already
+    e.change("a.dy", laid);
+    assert_eq!(e.format("a.dy"), "\"result\":[]");
+    // a mistake that isn't in the grammar is no reason to leave the layout
+    e.change("a.dy", "fn main() {\nlet gap: s=3m\n}\n");
+    assert!(e.format("a.dy").contains("    let gap: s = 3m\\n"));
+    // a text that never closes can't be laid out
+    e.change("a.dy", "fn main() {\nprint(\"never closed)\n}\n");
+    assert_eq!(e.format("a.dy"), "\"result\":[]");
+    e.change("a.dy", "");
+    assert_eq!(e.format("a.dy"), "\"result\":[]");
+    // a file that isn't open, and no file
+    assert_eq!(e.format("b.dy"), "\"result\":null");
+    assert_eq!(e.ask("textDocument/formatting", "{}"), "\"result\":null");
     assert_eq!(e.end(), 0);
 }
 

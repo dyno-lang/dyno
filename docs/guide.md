@@ -2103,8 +2103,9 @@ the layout and exits with 1 if there are any, for a check before a commit.
 `dyno lsp` speaks the Language Server Protocol over its input and output. An
 editor that starts it gets the mistakes in a file while it is typed, the type
 of what the cursor is on, with its unit and its frame, and the place where a
-name is declared. It reads the text from the editor and not from the disk, so
-nothing has to be saved first.
+name is declared. Asked to format a file, it gives it back the way `dyno fmt`
+lays it out. It reads the text from the editor and not from the disk, so nothing
+has to be saved first.
 
 `dyno mcp` gives the compiler to an AI agent as tools. It speaks the Model
 Context Protocol over its input and output, one JSON message on a line. A
