@@ -59,3 +59,14 @@ fn commands() {
     let (said, _, code) = dyno(&["help"]);
     assert!(code == 0 && said.contains("dyno safety file.dy"), "{said}");
 }
+
+#[test]
+fn negated_group() {
+    for json in [false, true] {
+        let mut args = vec!["safety", "tests/safety/guard.dy"];
+        if json { args.push("--json"); }
+        let (said, err, code) = dyno(&args);
+        assert_eq!(code, 0, "{err}");
+        assert!(said.contains("v == 0.0 || !guard_open() || !person_near() || !key_out()"), "{said}");
+    }
+}

@@ -1,0 +1,12 @@
+type Speed = -1.0..=1.0
+
+sensor fn guard_open() -> bool
+sensor fn person_near() -> bool
+sensor fn key_out() -> bool
+sensor fn level() -> cm? fresh 200ms
+
+motor fn drive(v: Speed)
+    when v == 0.0 || !(guard_open() && person_near() && key_out()) || level() > 5cm
+    off 0.0
+
+fn main() {}
