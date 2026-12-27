@@ -607,6 +607,57 @@ own: `speed_pan`, `speed_shoulder`, `angle_pan`.
 - Time is the clock of the computer, not ROS time: a simulation that runs
   slower or faster is not followed.
 
+A robot that already runs ROS 2 has its own messages: one `Twist` for the
+speed and the turn of its base, one `JointState` for all of its joints. A
+`topic` line under a motor or a sensor says which message it is in, and where:
+
+```
+sensor fn range_ahead() -> m? fresh 300ms
+    topic "scan/front" sensor_msgs/Range.range stamped
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || range_ahead() > 0.5m
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+
+motor fn turn(w: Turn)
+    when w == 0rad/s || range_ahead() > 0.2m
+    off 0rad/s
+    topic "cmd_vel" geometry_msgs/Twist.angular.z
+
+enum Joint { Pan, Tilt }
+
+sensor fn angle(j: Joint) -> rad? fresh 300ms
+    topic "joint_states" sensor_msgs/JointState.position[j]
+```
+
+- After the name of the topic come the package and the message, and then the
+  way to the field: `linear.x`, `ranges[0]`, `pose.pose.position.x`. The
+  field is a number or a `bool`. Any message can stand there, also one of your
+  own packages: the node is C++ that reads or writes that field, and a field
+  that the message doesn't have shows when colcon builds the package.
+- Motors that name the same topic are in one message. It goes out when one of
+  them has changed, with what each of them has now. The field of a motor that
+  the program has sent nothing yet is 0.
+- Sensors that name the same topic read the same message, each its own field.
+- `[2]` is a place in a list. `[j]`, with the name that says which one of a
+  group this is, gives each one its place in the order of the enum. A list
+  that motors write is as long as the furthest place in it.
+- In a `sensor_msgs/JointState` the joints have names. A sensor of a group
+  looks for its joint by the name of its case in small letters, `left_knee`
+  for `LeftKnee`, wherever that is in the message. It takes its place in the
+  enum only when the message names nothing. Motors of a group write the names.
+- `stamped` is for a message with a header. For a sensor the stamp is the
+  moment the reading was taken, and `fresh` and `age` count from then: a
+  reading that was slow on its way is as old as it is. The clocks of the two
+  computers have to agree for that. For motors the node writes the time into
+  the stamp.
+- The line changes nothing anywhere else. In C, in a library, in a simulator
+  and in a test the motor and the sensor are what they were.
+
+`topic` lines are new. They are tried in ROS 2 Humble and Jazzy on Linux,
+against a script that plays the other side, and no robot has run with them yet.
+
 `examples/ros2` is a package made this way, with a test that plays the topics
 around it. It is tried in ROS 2 Humble and Jazzy, on Linux. On a real robot a
 node made this way has moved the four joints of an arm, with ROS 2 Humble:
