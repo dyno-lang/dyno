@@ -1,0 +1,27 @@
+// A range sensor behind a slow link: its C code says how old each reading is.
+sensor fn range_ahead() -> m? fresh 500ms
+
+fn main() {
+    // 200 ms old when it comes
+    print(range_ahead())
+    let first = age(range_ahead) else 0s
+    print(first >= 200ms && first < 450ms)
+    // the next one is older than the one that is kept
+    print(range_ahead())
+    sleep(350ms)
+    print((age(range_ahead) else 0s) > 500ms)
+    print(range_ahead())
+}
+
+export fn nearest() -> m? {
+    range_ahead()
+}
+
+test "the same readings again" {
+    given recorded("far.rec")
+    assert range_ahead() == some(2m)
+    assert (age(range_ahead) else 0s) >= 200ms
+    assert range_ahead() == some(2m)
+    sleep(350ms)
+    assert range_ahead() == none
+}
