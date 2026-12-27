@@ -29,9 +29,27 @@ declared at the top of the files, until that is mended.
 [vscode](vscode) is an extension with colours that starts `dyno lsp` for you.
 Its README says how to put it in.
 
+## Vim
+
+[vim](vim) has the colours. Copy it into the folder where Vim keeps yours:
+
+```sh
+mkdir -p ~/.vim && cp -r editors/vim/. ~/.vim/
+```
+
+A `.dy` file is then `dyno`, and has colours when `syntax on` is in your
+`vimrc`. The words are the ones of the VS Code extension. Tried with Vim 9.1.
+Vim has no language client of its own, so this is without `dyno lsp`.
+
 ## Neovim
 
-Not tried. For Neovim 0.11 or newer, in `init.lua`:
+Not tried. The colours are the same files, in another folder:
+
+```sh
+mkdir -p ~/.config/nvim && cp -r editors/vim/. ~/.config/nvim/
+```
+
+For `dyno lsp`, with Neovim 0.11 or newer, in `init.lua`:
 
 ```lua
 vim.filetype.add({ extension = { dy = 'dyno' } })
