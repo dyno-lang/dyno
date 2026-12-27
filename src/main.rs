@@ -822,6 +822,7 @@ fn scratch() -> PathBuf {
     for _ in 0..100 {
         let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
         let dir = std::env::temp_dir().join(format!("dyno-{n:016x}"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut new = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
