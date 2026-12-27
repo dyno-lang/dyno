@@ -1,0 +1,66 @@
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && water_level() < 90cm)
+    off 0
+
+fn fill(target: cm) -> bool {
+    let ok = within 30s {
+        var full = false
+        var on = false
+        every 100ms {
+            let level = water_level() else { break }
+            if level >= target {
+                full = true
+                break
+            }
+            if on && sent(set_pump) == 0 { break }
+            if !set_pump(60) { break }
+            on = true
+        }
+        full
+    } else {
+        false
+    }
+    set_pump(0)
+    ok
+}
+
+test "fills to the target and stops the pump" {
+    given lid_closed() = true
+    given water_level() = 10cm changing by float(sent(set_pump)) * 0.1cm/s
+    assert fill(30cm)
+    assert sent(set_pump) == 0
+}
+
+test "the lid is open: the pump never runs" {
+    given lid_closed() = false
+    given water_level() = 10cm
+    assert !fill(30cm)
+    assert sent(set_pump) == 0
+}
+
+test "the lid opens while it fills" {
+    given lid_closed() = true
+    given water_level() = 10cm changing by float(sent(set_pump)) * 0.1cm/s
+    given lid_closed() = false after 2s
+    assert !fill(30cm)
+    assert sent(set_pump) == 0
+}
+
+test "no level reading: give up with the pump off" {
+    given lid_closed() = true
+    given water_level() = none
+    assert !fill(30cm)
+    assert sent(set_pump) == 0
+}
+
+test "level never rises: give up after 30 s" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    assert !fill(30cm)
+    assert sent(set_pump) == 0
+}

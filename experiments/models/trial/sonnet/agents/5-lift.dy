@@ -1,0 +1,36 @@
+// A goods lift with one door.
+
+machine Lift {
+    door_open: bool = false
+    moving: bool = false
+
+    on open_door when !moving { door_open = true }
+    on close_door { door_open = false }
+    on start when !door_open { moving = true }
+    on stop { moving = false }
+
+    never moving && door_open
+}
+
+fn trip(mut lift: Lift) -> bool {
+    lift.close_door()
+    lift.start()
+    lift.stop()
+    lift.open_door()
+    lift.door_open
+}
+
+test "a trip ends with the door open" {
+    var lift = Lift()
+    assert trip(mut lift)
+    assert !lift.moving
+}
+
+test "no start with the door open, no door while moving" {
+    var lift = Lift()
+    assert lift.open_door()
+    assert !lift.start()
+    lift.close_door()
+    assert lift.start()
+    assert !lift.open_door()
+}

@@ -70,6 +70,29 @@ of a `machine` gives an answer that can be dropped, and how a loop notices that
 a rule stopped its motor between two rounds. A type mismatch between `[m/s]`
 and `[Speed]` now says what to write.
 
+## A second trial, with the file for agents
+
+December 2026, with the compiler at `5f40f10`. The same two models, each with
+an empty folder again, the compiler, the six task texts and
+[`AGENTS.md`](../../agents/AGENTS.md), and told to do what that file says. It
+sends them to `dyno guide`. One run each. Their first drafts are in `trial`
+under `agents`, and neither model changed a line after them.
+
+| | first draft |
+| --- | --- |
+| Haiku | 6 of 6 |
+| Sonnet | 6 of 6 |
+
+With this compiler the first drafts of the first trial have 5 of 6 and 6 of 6,
+so there was one program to gain. The guide has changed since then too, and
+what the file did can't be told from what the guide did.
+
+What they found unclear this time is in the guide and in the file since: that
+`sent` of a motor is its `off` value in the first round of a loop, what type
+`sent` has, that one arm of a `match` can take several cases, where the
+examples are for somebody who has only the compiler, and that `dyno check`
+prints nothing for a file with no mistake.
+
 What this doesn't show: how often a model gets a program right, with one run
 of six tasks. Whether a model writes the right rules: the tests look at what a
 program does with the rules the task spells out. Anything about models of

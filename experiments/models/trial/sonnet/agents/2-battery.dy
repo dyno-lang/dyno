@@ -1,0 +1,71 @@
+// A rover that drives slower when the battery is low.
+
+type Speed = -1m/s..=1m/s
+
+sensor fn voltage() -> V? fresh 1s
+
+motor fn drive(v: Speed)
+    when v == 0m/s || voltage() > 10.5V
+    off 0m/s
+
+enum Charge {
+    Full
+    Ok
+    Low
+    Unknown
+}
+
+fn charge() -> Charge {
+    let volts = voltage() else { return Charge.Unknown }
+    if volts >= 12.4V {
+        Charge.Full
+    } else if volts >= 11V {
+        Charge.Ok
+    } else {
+        Charge.Low
+    }
+}
+
+fn go(v: Speed) -> bool {
+    match charge() {
+        Charge.Full => drive(v)
+        Charge.Ok => drive(v)
+        Charge.Low => drive(Speed.clamp(v * 0.5))
+        Charge.Unknown => drive(v)
+    }
+}
+
+test "the charge follows the voltage" {
+    given voltage() = 12.4V
+    assert charge() == Charge.Full
+    given voltage() = 11V
+    assert charge() == Charge.Ok
+    given voltage() = 10.9V
+    assert charge() == Charge.Low
+}
+
+test "half speed when low" {
+    given voltage() = 10.8V
+    assert go(-1m/s)
+    assert sent(drive) == -0.5m/s
+}
+
+test "not at 10.5 V or below" {
+    given voltage() = 12V
+    assert go(1m/s)
+    given voltage() = 10.5V
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+    assert !drive(1m/s)
+    assert !drive(-1m/s)
+}
+
+test "not without a reading" {
+    given voltage() = 12V
+    assert go(1m/s)
+    given voltage() = none
+    sleep(1100ms)
+    assert sent(drive) == 0m/s
+    assert charge() == Charge.Unknown
+    assert !go(1m/s)
+}

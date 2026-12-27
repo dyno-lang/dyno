@@ -1,0 +1,65 @@
+// A camera head with two joints.
+
+enum Joint { Pan, Tilt }
+
+type Rate = -1rad/s..=1rad/s
+
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+
+motor fn speed(j: Joint, v: Rate)
+    when v <= 0rad/s || angle(j) < 1.5rad
+    when v >= 0rad/s || angle(j) > -1.5rad
+    off 0rad/s
+
+fn center(j: Joint) -> bool {
+    let centered = within 10s {
+        var there = false
+        var turning = false
+        every 20ms {
+            let a = angle(j) else { break }
+            if abs(a) <= 0.02rad {
+                there = true
+                break
+            }
+            // stopped by a rule since the last round
+            if turning && sent(speed, j) == 0rad/s { break }
+            let v = if a > 0rad { -0.5rad/s } else { 0.5rad/s }
+            if !speed(j, v) { break }
+            turning = true
+        }
+        there
+    } else {
+        false
+    }
+    speed(j, 0rad/s)
+    centered
+}
+
+test "it centers from both sides" {
+    given angle(Joint.Pan) = 1rad changing by sent(speed, Joint.Pan)
+    assert center(Joint.Pan)
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
+
+test "no further out at the ends" {
+    given angle(Joint.Pan) = 1.5rad
+    assert !speed(Joint.Pan, 0.5rad/s)
+    assert speed(Joint.Pan, -0.5rad/s)
+    given angle(Joint.Tilt) = -1.5rad
+    assert !speed(Joint.Tilt, -0.5rad/s)
+    assert speed(Joint.Tilt, 0.5rad/s)
+}
+
+test "without a reading only zero" {
+    given angle(Joint.Pan) = none
+    assert !speed(Joint.Pan, 0.5rad/s)
+    assert !speed(Joint.Pan, -0.5rad/s)
+    assert speed(Joint.Pan, 0rad/s)
+    assert !center(Joint.Pan)
+}
+
+test "after 10 s it gives up" {
+    given angle(Joint.Tilt) = 1rad
+    assert !center(Joint.Tilt)
+    assert sent(speed, Joint.Tilt) == 0rad/s
+}

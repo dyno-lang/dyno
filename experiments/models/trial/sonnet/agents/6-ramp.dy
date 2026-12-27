@@ -1,0 +1,37 @@
+// A belt that does not jerk.
+
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed)
+    when true
+    off 0m/s
+
+// Brings the belt to `target`. `accel` is more than zero.
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    while sent(belt) != target {
+        // the wait comes first, so that two calls in a row don't jerk
+        sleep(10ms)
+        let from = sent(belt)
+        let next = if abs(target - from) <= step {
+            target
+        } else if target > from {
+            Speed.clamp(from + step)
+        } else {
+            Speed.clamp(from - step)
+        }
+        belt(next)
+    }
+}
+
+test "up and down in small steps" {
+    ramp_to(1m/s, 1m/s^2)
+    assert sent(belt) == 1m/s
+    ramp_to(0.25m/s, 1m/s^2)
+    assert sent(belt) == 0.25m/s
+    var last = 0m/s
+    for v in all_sent(belt) {
+        assert abs(v - last) < 0.0101m/s
+        last = v
+    }
+}

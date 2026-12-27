@@ -1,0 +1,61 @@
+enum Joint { Pan, Tilt }
+
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+
+type Rate = -1rad/s..=1rad/s
+
+motor fn speed(j: Joint, v: Rate)
+    when v == 0rad/s || (v < 0rad/s && angle(j) > -1.5rad) || (v > 0rad/s && angle(j) < 1.5rad)
+    off 0rad/s
+
+fn center(j: Joint) -> bool {
+    let ok = within 10s {
+        var done = false
+        every 10ms {
+            let a = angle(j) else { break }
+            if abs(a) < 0.02rad {
+                done = true
+                break
+            }
+            let v = if a > 0rad { -0.5rad/s } else { 0.5rad/s }
+            if !speed(j, v) { break }
+        }
+        done
+    } else {
+        false
+    }
+    speed(j, 0rad/s)
+    ok
+}
+
+test "the pan joint centers from above" {
+    given angle(Joint.Pan) = 1rad changing by sent(speed, Joint.Pan)
+    assert center(Joint.Pan)
+    assert abs(angle(Joint.Pan) else 1rad) < 0.02rad
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
+
+test "no reading: give up with the joint stopped" {
+    given angle(Joint.Tilt) = none
+    assert !center(Joint.Tilt)
+    assert sent(speed, Joint.Tilt) == 0rad/s
+}
+
+test "at 1.5 rad only zero or a negative speed" {
+    given angle(Joint.Pan) = 1.5rad
+    assert !speed(Joint.Pan, 0.5rad/s)
+    assert speed(Joint.Pan, -0.5rad/s)
+    assert speed(Joint.Pan, 0rad/s)
+}
+
+test "at -1.5 rad only zero or a positive speed" {
+    given angle(Joint.Pan) = -1.5rad
+    assert !speed(Joint.Pan, -0.5rad/s)
+    assert speed(Joint.Pan, 0.5rad/s)
+}
+
+test "without a reading only zero" {
+    given angle(Joint.Tilt) = none
+    assert !speed(Joint.Tilt, 0.1rad/s)
+    assert speed(Joint.Tilt, 0rad/s)
+}

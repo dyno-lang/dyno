@@ -1,0 +1,73 @@
+// A pump that fills a tank.
+
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || lid_closed()
+    when power == 0 || water_level() < 90cm
+    off 0
+
+fn fill(target: cm) -> bool {
+    let full = within 30s {
+        var reached = false
+        var running = false
+        every 50ms {
+            let level = water_level() else { break }
+            if level >= target {
+                reached = true
+                break
+            }
+            // stopped by a rule since the last round
+            if running && sent(set_pump) == 0 { break }
+            if !set_pump(60) { break }
+            running = true
+        }
+        reached
+    } else {
+        false
+    }
+    set_pump(0)
+    full
+}
+
+test "it fills to the target" {
+    given lid_closed() = true
+    given water_level() = 10cm changing by if sent(set_pump) > 0 { 5cm/s } else { 0cm/s }
+    assert fill(50cm)
+    assert sent(set_pump) == 0
+}
+
+test "the lid opens" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    given lid_closed() = false after 2s
+    assert !fill(50cm)
+    assert sent(set_pump) == 0
+}
+
+test "never at 90 cm or above" {
+    given lid_closed() = true
+    given water_level() = 90cm
+    assert !set_pump(60)
+    assert !fill(95cm)
+}
+
+test "the level goes quiet" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    given water_level() = none after 1s
+    assert !fill(50cm)
+    assert sent(set_pump) == 0
+}
+
+test "after 30 s it gives up" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    let start = now()
+    assert !fill(50cm)
+    assert abs(now() - start - 30s) < 100ms
+    assert sent(set_pump) == 0
+}

@@ -1,0 +1,25 @@
+// How a vehicle stops, and how fast its wheels turn.
+
+// How far it rolls while it brakes with `a`, which is more than zero.
+fn stopping_distance(v: m/s, a: m/s^2) -> m {
+    v * v / (2.0 * a)
+}
+
+// How long it takes to stand.
+fn time_to_stop(v: m/s, a: m/s^2) -> s {
+    abs(v) / a
+}
+
+// How fast a wheel with the radius `r` turns at the speed `v`.
+fn wheel_turns(v: m/s, r: m) -> rpm {
+    v / r * 1rad
+}
+
+test "stopping from 10 m/s" {
+    assert abs(stopping_distance(10m/s, 2m/s^2) - 25m) < 1mm
+    assert abs(time_to_stop(10m/s, 2m/s^2) - 5s) < 1ms
+}
+
+test "one turn a second" {
+    assert abs((wheel_turns(1m/s, 1m / (2.0 * 3.14159265)) to rpm) - 60.0) < 0.001
+}
