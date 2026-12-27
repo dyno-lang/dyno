@@ -439,6 +439,8 @@ impl Gen<'_> {
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 #include <rclcpp/rclcpp.hpp>
 {includes}
 #include \"{lib}.h\"
@@ -579,7 +581,8 @@ void failed(int s) {{
 // process at once, with the last value of every motor still on its topic. The
 // node ends as `kill` ends it instead: the motors off, and that said.
 void ended(int) {{
-    raise(SIGTERM);
+    // to the whole process: the thread this runs on may keep SIGTERM away
+    kill(getpid(), SIGTERM);
 }}
 
 // The program ended the process, with a `panic` or a check that failed.
