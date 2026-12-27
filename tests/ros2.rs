@@ -552,3 +552,38 @@ fn driver_trap() {
     assert!(n.ends() < 0);
     assert_eq!(n.since(mark), ["fan 0"]);
 }
+
+fn refused_stamp(name: &str, line: &str) {
+    let mut n = Node::start(&build(name, &["tests/ros2/stamp.dy"]));
+    n.say(line);
+    n.say("go");
+    n.pass(HALF, &[]);
+    assert!(!n.since(0).contains(&"drive 0.3".to_string()), "{:?}", n.since(0));
+    assert!(n.said.lock().unwrap().contains("said no"));
+    n.say("range 2 0.1");
+    n.say("go");
+    assert!(n.wait(LONG, &[], 0, "drive 0.3").is_some());
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+}
+
+#[test]
+fn stamp_future() {
+    refused_stamp("future", "range 2 -10");
+}
+
+#[test]
+fn stamp_old() {
+    refused_stamp("old", "range 2 10800");
+}
+
+#[test]
+fn stamp_frozen() {
+    let exe = build("frozen", &["tests/ros2/rover.dy"]);
+    let mut n = Node::start_with(&exe, &["freeze_clock:=true"]);
+    let feed = &["scan/front 2", "joint_states pan:0.1:: tilt:0.2::"];
+    assert!(n.wait(LONG, feed, 0, "cmd_vel 0.3 0 0 0 0 0.5").is_some());
+    let mark = n.mark();
+    n.pass(Duration::from_secs(1), feed);
+    assert_eq!(n.since(mark).iter().rev().find(|s| s.starts_with("cmd_vel")).unwrap(), "cmd_vel 0 0 0 0 0 0");
+}

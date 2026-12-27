@@ -50,7 +50,8 @@ struct Time {
 };
 
 namespace stand_in {
-inline double clock() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+inline bool frozen = false;
+inline double clock() { return frozen ? 1000.0 : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 inline std::atomic<bool> running{false}, over{false};
 inline std::atomic<bool> told{false}; // to end, by Ctrl+C
 inline std::atomic<size_t> listeners{1};
@@ -67,6 +68,7 @@ inline void init(int argc, char **argv) {
         std::string a = argv[i + 1];
         if (std::string(argv[i]) == "-p" && a.find(":=") != std::string::npos) stand_in::given[a.substr(0, a.find(":="))] = a.substr(a.find(":=") + 2);
     }
+    stand_in::frozen = stand_in::given.count("freeze_clock");
     stand_in::running = true;
     struct sigaction a = {};
     a.sa_handler = [](int) { stand_in::told = true; };

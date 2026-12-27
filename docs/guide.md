@@ -679,7 +679,9 @@ sensor fn angle(j: Joint) -> rad? fresh 300ms
 - `stamped` is for a message with a header. For a sensor the stamp is the
   moment the reading was taken, and `fresh` and `age` count from then: a
   reading that was slow on its way is as old as it is. The clocks of the two
-  computers have to agree for that. For motors the node writes the time into
+  computers have to agree for that. A zero stamp, a stamp in the future or one
+  no later than the last accepted stamp gives no new reading. A reading already
+  taken goes on ageing even if the ROS clock stops. For motors the node writes the time into
   the stamp.
 - The line changes nothing anywhere else. In C, in a library, in a simulator
   and in a test the motor and the sensor are what they were.

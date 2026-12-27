@@ -145,7 +145,7 @@ impl Gen<'_> {
                     } else {
                         writeln!(theirs, "bool {symbol}({kept} *out) {{ return in_{name}.newest(*out); }}").unwrap();
                     }
-                    let age = if x.stamped { ", age" } else { "" };
+                    let age = if x.stamped { ", age, stamp" } else { "" };
                     let line = match joint(x) {
                         Some((list, k, joint)) => format!("if (size_t i = place(m.name, \"{joint}\", {k}); i < m.{list}.size()) in_{name}.put(static_cast<{kept}>(m.{list}[i]){age});"),
                         None => {
@@ -230,7 +230,10 @@ impl Gen<'_> {
         }
         // one subscription for each message that sensors are in
         for (id, (topic, cpp, lines, stamped)) in heard_from.iter().enumerate() {
-            let (hold, age) = if *stamped { ("n = node.get()", "        double age = (n->now() - rclcpp::Time(m.header.stamp)).seconds();\n") } else { ("", "") };
+            let (hold, age) = if *stamped { ("n = node.get()", "        const auto &t = m.header.stamp;
+        int64_t stamp = int64_t(t.sec) * 1000000000 + t.nanosec;
+        double age = t.sec < 0 || t.nanosec >= 1000000000 ? -1 : (n->now() - rclcpp::Time(t)).seconds();
+") } else { ("", "") };
             let lines: String = lines.iter().map(|l| format!("        {l}\n")).collect();
             writeln!(open, "    auto heard_{id} = node->create_subscription<{cpp}>(\"{topic}\", rclcpp::SensorDataQoS(), [{hold}](const {cpp} &m) {{\n{age}{lines}    }});").unwrap();
         }
@@ -465,13 +468,18 @@ struct Heard {{
     std::chrono::steady_clock::time_point came;
     double waited = 0; // seconds between the message that `next` gave and the call that took it
 
-    // `age` is how old the stamp of the message calls the reading. A stamp from
-    // a clock that disagrees says nonsense, so an hour is the most.
-    void put(const T &v, double age = 0) {{
+    double initial_age = 0;
+    int64_t last_stamp = 0;
+
+    // A repeated stamp is the same reading, even if the ROS clock stopped.
+    // Unstamped topics use the time of receipt.
+    void put(const T &v, double age = 0, int64_t stamp = -1) {{
         std::lock_guard<std::mutex> hold(lock);
+        if (!(age >= 0) || (stamp != -1 && stamp <= last_stamp)) return;
+        last_stamp = stamp;
         last = v;
+        initial_age = age;
         came = std::chrono::steady_clock::now();
-        if (age > 0) came -= std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(age < 3600 ? age : 3600));
         count++;
     }}
     // Every message once. The program keeps a reading for as long as `fresh`
@@ -482,7 +490,7 @@ struct Heard {{
         if (count == taken) return false;
         taken = count;
         v = last;
-        waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
+        waited = initial_age + std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
         return true;
     }}
     bool heard() {{

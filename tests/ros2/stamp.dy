@@ -1,0 +1,6 @@
+type Speed = -1.0..=1.0
+sensor fn range() -> m? fresh 2h
+    topic "range" sensor_msgs/Range.range stamped
+motor fn drive(v: Speed) when v == 0.0 || range() > 1m off 0.0
+
+export fn go() -> bool { drive(0.3) }
