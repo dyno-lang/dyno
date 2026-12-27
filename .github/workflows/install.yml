@@ -1,0 +1,70 @@
+# Gets the newest release with the two install scripts, on every system that
+# has one, and runs a program with what they put there.
+name: install
+on:
+  push:
+    branches: ["**"]
+    paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh install.sh
+      - name: once more, over the first
+        run: sh install.sh
+      - name: try it
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          dyno -V
+          dyno run ~/.dyno/examples/arm.dy
+          dyno test ~/.dyno/examples/tank.dy
+
+  # busybox for a shell, wget and no curl
+  alpine:
+    runs-on: ubuntu-latest
+    container: alpine
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: apk add --no-cache gcc musl-dev
+      - run: sh install.sh
+      - name: try it
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          dyno -V
+          dyno run ~/.dyno/examples/arm.dy
+          dyno test ~/.dyno/examples/tank.dy
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: the way the page says, from a pipe
+        run: Get-Content -Raw install.ps1 | Invoke-Expression
+      - name: once more, over the first
+        run: Get-Content -Raw install.ps1 | Invoke-Expression
+      - name: try it in a new terminal
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          dyno -V
+          if ($LASTEXITCODE) { exit 1 }
+          dyno run "$env:LOCALAPPDATA\dyno\examples\arm.dy"
+          if ($LASTEXITCODE) { exit 1 }
+          dyno test "$env:LOCALAPPDATA\dyno\examples\tank.dy"
