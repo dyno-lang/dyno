@@ -1726,6 +1726,55 @@ no test made these rules stop their motor:
 That happens when the program looks at the same thing first and never asks the
 motor. Ask the motor itself in the test: `assert !drive(10deg/s)`.
 
+`dyno test lift.dy --faults` runs the tests, and then every test again with
+one sensor gone wrong. Each sensor that the test gives a reading goes wrong in
+three ways, one in each run, from the moment a motor is first on:
+
+- quiet: it has no reading any more. Only for a sensor that can miss one.
+- frozen: it keeps the reading it had at that moment, and that reading stays
+  new. A `changing by` no longer moves it.
+- jumping: a number is far too high and far too low in turn, a thousand times
+  what it should be and more, or the two ends of its range type. A `bool` is
+  `true` and `false` in turn.
+
+```
+it gets there, and stops
+  height quiet                motors off 300 ms later
+  height frozen               the test never came to its end. lift at 0.05 m/s   <-
+  height jumping              the test never came to its end. every motor off   <-
+
+it gets there in time
+  height quiet                motors off 300 ms later
+  height frozen               motors off 20 s later
+  height jumping              motors off 5 ms later
+
+16 runs with a fault, 3 to look at
+```
+
+Here `go_to` waits for a height that never comes, with the lift on, and the
+same loop in a `within 20s` gives up. A line is marked with `<-` when a motor
+is on at the end that is off at the end of the test itself, when the test
+never came to its end, or when the program panicked.
+
+- An assert that doesn't hold doesn't end such a run, and nothing is printed
+  in it. The test is the script of what happens around the program, and it
+  goes on to its last line. "Every assert still holds" says that the test
+  didn't notice the fault.
+- After the last line of the test its clock runs on until every reading has
+  run out, so the rules have their say.
+- A run that is not over when the test would be, and at least a minute of its
+  clock after that, is stopped. So is one that takes two seconds of real time.
+- A test that fails is not tried, and neither is one without a motor that is
+  on. The exit code is the one of the tests.
+- It runs inside `dyno`. A file that has to be built first, as the list below
+  says, is told so.
+
+A marked line is no mistake by itself. A rule can't tell a frozen reading from
+a robot that stands still, and no program can see everything. It is a question
+for you: should the program have noticed, with a time limit, a second sensor,
+or `age`? The faults are three simple ones, and a real sensor fails in more
+ways than these.
+
 `dyno test` runs the tests inside `dyno`, from the program it has just checked.
 Nothing is built and no C compiler is asked, so a run takes about as long as
 `dyno check`. The tests give what the built program gives: the same text, the
@@ -1944,6 +1993,7 @@ It is in [examples](../examples) as `tank.dy`, with more tests and the C file.
 ```
 dyno check file.dy            look for mistakes, and build nothing
 dyno test file.dy             run the tests, without a robot
+dyno test file.dy --faults    and each test again with one sensor gone wrong
 dyno safety file.dy           every motor with its rules, on one page
 dyno run file.dy hw.c         build and run, with the C file of the robot
 dyno run file.dy hw.c -- speed=0.1rad/s  the same, with a setting
@@ -1957,7 +2007,7 @@ dyno ros2 file.dy             write a ROS 2 package with the program as a node
 dyno sim file.dy              build it for a simulator: motors, sensors and clock from Python
 dyno fmt file.dy              put a file into the layout of this page
 dyno lsp                      a language server, for an editor
-dyno mcp                      tools for an AI agent: check, test, safety, fmt, replay, guide
+dyno mcp                      tools for an AI agent: check, test, faults, safety, fmt, replay, guide
 dyno guide                    print this page
 ```
 
@@ -2007,10 +2057,10 @@ client starts it with a config like this:
 {"mcpServers":{"dyno":{"command":"dyno","args":["mcp"]}}}
 ```
 
-There are six tools. `check` looks for mistakes in a file or in a program
+There are seven tools. `check` looks for mistakes in a file or in a program
 given as text, and answers with one line of JSON for each, as `--json` prints
-them. `test` runs the tests and gives back what they printed. `safety` gives
-the page of `dyno safety` as JSON. `fmt` gives a program back in the layout of
+them. `test` runs the tests and gives back what they printed. `faults` runs
+them with `--faults`. `safety` gives the page of `dyno safety` as JSON. `fmt` gives a program back in the layout of
 this page. `guide` gives this page, or one
 section of it by the name of its heading. `replay` plays a recording.
 
