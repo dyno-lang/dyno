@@ -966,7 +966,9 @@ impl Checker {
                         let E::Call(f, args) = &c.kind else { continue };
                         let name = self.insts[*f].name.as_str();
                         let Some(off) = motors.get(name) else { continue };
-                        if off.is_none() || *off != fold(&args[0].1) {
+                        // one of a group that is picked by a value has that value first
+                        let value = args.last().and_then(|a| fold(&a.1));
+                        if off.is_none() || *off != value {
                             found.push((name.to_string(), c.span));
                         }
                     }

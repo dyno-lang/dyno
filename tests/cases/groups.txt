@@ -231,3 +231,37 @@ enum Joint { Pan, Shoulder }
 motor fn power(j: Joint, p: Power) off 0
 fn main() {}
 --- error D056 when may `power` run?
+=== the off value of one that is picked by a value needs no answer
+type Rate = -1rad/s..=1rad/s
+enum Joint { Pan, Tilt }
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+motor fn speed(j: Joint, v: Rate)
+    when v == 0rad/s || abs(angle(j)) < 1rad
+    off 0rad/s
+fn rest(j: Joint) {
+    speed(j, 0rad/s)
+}
+test "at rest" {
+    given angle(Joint.Pan) = 0.2rad
+    assert speed(Joint.Pan, 0.5rad/s)
+    rest(Joint.Pan)
+    assert sent(speed, Joint.Pan) == 0rad/s
+    given angle(Joint.Pan) = 1.2rad
+    assert !speed(Joint.Pan, 0.5rad/s)
+}
+--- tests
+ok    at rest
+
+1 passed, 0 failed
+=== and another value still needs one
+type Rate = -1rad/s..=1rad/s
+enum Joint { Pan, Tilt }
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+motor fn speed(j: Joint, v: Rate)
+    when v == 0rad/s || abs(angle(j)) < 1rad
+    off 0rad/s
+fn go(j: Joint) {
+    speed(j, 0.2rad/s)
+}
+fn main() {}
+--- error D081 `speed` can say no, and the answer is ignored
