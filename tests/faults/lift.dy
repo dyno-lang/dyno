@@ -1,0 +1,78 @@
+type Speed = -5cm/s..=5cm/s
+type Power = 0..=100
+
+sensor fn height() -> cm? fresh 300ms
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn lift(v: Speed)
+    when v <= 0cm/s || height() < 50cm
+    when v >= 0cm/s || height() > 0cm
+    off 0cm/s
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && water_level() > 5cm)
+    off 0
+
+// goes on until it is there
+fn go_to(target: cm) -> bool {
+    while true {
+        let at = height() else { return false }
+        if abs(at - target) < 2mm {
+            lift(0cm/s)
+            return true
+        }
+        let _ = lift(if at < target { 5cm/s } else { -5cm/s })
+        sleep(10ms)
+    }
+}
+
+// the same, and gives up after a while
+fn go_to_in_time(target: cm) -> bool {
+    within 20s {
+        while true {
+            let at = height() else { break }
+            if abs(at - target) < 2mm {
+                lift(0cm/s)
+                return true
+            }
+            let _ = lift(if at < target { 5cm/s } else { -5cm/s })
+            sleep(10ms)
+        }
+    } else {
+    }
+    lift(0cm/s)
+    false
+}
+
+test "it gets there, and stops" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to(40cm)
+    assert sent(lift) == 0cm/s
+}
+
+test "it gets there in time" {
+    given height() = 10cm changing by sent(lift)
+    assert go_to_in_time(40cm)
+    assert sent(lift) == 0cm/s
+}
+
+test "the pump stops when the lid opens" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+    given lid_closed() = false
+    sleep(10ms)
+    assert sent(set_pump) == 0
+}
+
+test "the pump runs" {
+    given lid_closed() = true
+    given water_level() = 12cm
+    assert set_pump(60)
+}
+
+test "nothing moves" {
+    given height() = 10cm
+    assert (height() else 0cm) == 10cm
+}

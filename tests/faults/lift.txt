@@ -1,0 +1,42 @@
+ok    it gets there, and stops
+ok    it gets there in time
+ok    the pump stops when the lid opens
+ok    the pump runs
+ok    nothing moves
+
+5 passed, 0 failed
+
+no test made these rules stop their motor:
+  lift.dy:9  when v <= 0cm/s || height() < 50cm
+  lift.dy:10  when v >= 0cm/s || height() > 0cm
+
+faults: every test again with one sensor gone wrong, from the moment a motor is first on
+
+it gets there, and stops
+  height quiet                motors off 300 ms later
+  height frozen               the test never came to its end. lift at 0.05 m/s   <-
+  height jumping              the test never came to its end. every motor off   <-
+
+it gets there in time
+  height quiet                motors off 300 ms later
+  height frozen               motors off 20 s later
+  height jumping              motors off 5 ms later
+
+the pump stops when the lid opens
+  lid_closed frozen           still on at the end: set_pump at 60   <-
+  lid_closed jumping          motors off 10 ms later. Every assert still holds
+  water_level quiet           motors off 5 ms later. Every assert still holds
+  water_level frozen          motors off 5 ms later. Every assert still holds
+  water_level jumping         motors off 5 ms later. Every assert still holds
+
+the pump runs
+  lid_closed frozen           set_pump at 60, as without the fault. Every assert still holds
+  lid_closed jumping          motors off 10 ms later. Every assert still holds
+  water_level quiet           motors off 500 ms later. Every assert still holds
+  water_level frozen          set_pump at 60, as without the fault. Every assert still holds
+  water_level jumping         motors off 10 ms later. Every assert still holds
+
+nothing moves
+  nothing to try: no motor is on in it, or it gives no sensor a reading
+
+16 runs with a fault, 3 to look at
