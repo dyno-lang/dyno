@@ -760,6 +760,24 @@ again until the time is over. If the clock has not moved when it comes back,
 that is an error and not a loop without end. The clock of the computer is never
 asked: a step that takes a second to work out is still 2 ms long.
 
+Rounding leaves a rest now and then, and then the wait that your `sleep` gets
+is a billionth of a second. A simulator that takes a whole step for it runs
+ahead of the program, and with steps of 5 ms a round of 20 ms becomes one of
+25. So with long steps give the program a clock that takes every wait as it
+is, and let the simulator follow:
+
+```python
+clock = 0.0
+
+def wait(seconds):
+    global clock
+    clock += seconds
+    while data.time < clock - 1e-6:
+        mujoco.mj_step(model, data)
+
+lift.time(now=lambda: clock, sleep=wait)
+```
+
 On a robot a program is stuck when it doesn't come round to the rules of its
 motors for a tenth of a second, and it is ended. Here that tenth of a second
 is counted on the simulator's clock, and it can pass in two places with a
