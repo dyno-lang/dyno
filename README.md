@@ -44,6 +44,11 @@ The files for Linux (x86-64 and ARM) and Windows are on the
 There's also `dyno test`, `dyno check`, `dyno build` and `dyno fmt`, which
 lays a file out the usual way.
 
+`dyno safety` prints every motor of a program with its range, its `off` value
+and its rules, and what is left of each rule while a sensor has no reading.
+`dyno test --faults` runs every test again with one sensor gone wrong, quiet,
+frozen or jumping, and marks the runs where a motor was still on at the end.
+
 For editors there is `dyno lsp`: the compiler's mistakes while you type, the
 type of what the cursor is on, and where a name is declared.
 [editors](editors) says how to point an editor at it, and has an extension for
@@ -281,7 +286,9 @@ goes through the rules you wrote.
 sensors, motors and exported functions are the topics, and a motor's topic gets
 the `off` value also when the program is stuck or crashes.
 [examples/ros2](examples/ros2) is one, and it is built and tried in ROS 2
-Humble and Jazzy containers after every push.
+Humble and Jazzy containers after every push. For the messages a robot already
+has, a line under a motor or a sensor says which one it is in:
+`topic "cmd_vel" geometry_msgs/Twist.linear.x`.
 
 `dyno sim lift.dy` builds a program so that it runs against a simulator before
 it runs a robot. Its motors, its sensors and its clock are Python functions
@@ -441,7 +448,9 @@ model that has no compiler at hand, the page of the last release is at
 [dyno-lang.org/llms-full.txt](https://dyno-lang.org/llms-full.txt). Most
 mistakes come with a line that says how to fix them, `--json` prints them for a
 program to read, and `dyno test` needs no robot. So a model can check its own
-work before anything moves.
+work before anything moves. [experiments/models](experiments/models) has six
+tasks with tests that the model doesn't see, to find where the page leaves one
+stuck.
 
 We also measured whether an AI writes safer robot programs in Dyno than in
 Python, C++ or Rust. It doesn't: models rarely break a rule in any of them. What
@@ -455,7 +464,8 @@ real servo either. The network is IPv4 only.
 
 It has moved one real robot so far: the four joints of its arm, slowly, on two
 days. [examples/pincer1](examples/pincer1) has what was measured. Legs, faster
-moves and other robots are not tried.
+moves and other robots are not tried. Settings, one motor for every joint and
+`topic` lines came after that, and no robot has run with them.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
 needs no operating system, and the test programs give the same results that way
