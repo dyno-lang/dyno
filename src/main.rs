@@ -323,12 +323,22 @@ fn start() {
         print!("{GUIDE}");
         return;
     }
+    if rest.first().is_some_and(|c| c == "help") {
+        print!("{HELP}");
+        return;
+    }
+    let commands = ["run", "build", "test", "check", "safety", "emit", "lib", "mcu", "ros2", "sim", "replay"];
+    if let Some(cmd) = rest.first().filter(|c| !commands.contains(&c.as_str())) {
+        let near = commands.iter().chain(&["fmt", "guide"]).find(|c| check::close(c, cmd));
+        let near = near.map_or(String::new(), |c| format!("\n  = fix: did you mean `dyno {c}`?"));
+        fail(&format!("there is no command `{cmd}`{near}\n`dyno help` lists them"));
+    }
     let [cmd, file, linked @ ..] = rest.as_slice() else {
+        if let Some(cmd) = rest.first() {
+            fail(&format!("`dyno {cmd}` needs a file: `dyno {cmd} file.dy`"));
+        }
         fail(HELP);
     };
-    if !["run", "build", "test", "check", "safety", "emit", "lib", "mcu", "ros2", "sim", "replay"].contains(&cmd.as_str()) {
-        fail(&format!("unknown command {cmd}\n\n{HELP}"));
-    }
     if given.is_some() && cmd != "run" {
         fail("what comes after `--` is given to the program that `dyno run` starts. A built program takes it itself: `./program name=value`");
     }
