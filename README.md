@@ -30,16 +30,25 @@ This is very early. Things will break and change.
 ## Try it
 
 You need a C compiler: `cc` on macOS and Linux, and `gcc` from MinGW-w64 on
-Windows. You don't need Rust. On an Apple Silicon Mac:
+Windows. You don't need Rust. On a Mac with Apple Silicon and on Linux (x86-64
+and ARM):
 
 ```sh
-curl -L https://github.com/dyno-lang/dyno/releases/latest/download/dyno-macos-arm64.tar.gz | tar xz
-cd dyno-macos-arm64
-./dyno run examples/arm.dy
+curl -fsSL https://raw.githubusercontent.com/dyno-lang/dyno/main/install.sh | sh
 ```
 
-The files for Linux (x86-64 and ARM) and Windows are on the
-[releases page](https://github.com/dyno-lang/dyno/releases/latest).
+It puts the newest release into `~/.dyno`, with the examples, links
+`~/.local/bin/dyno` to it and says what to try first. On Windows, in
+PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/dyno-lang/dyno/main/install.ps1 | iex
+```
+
+With Homebrew it is `brew install dyno-lang/dyno/dyno`. Or take the file for
+your computer from the
+[releases page](https://github.com/dyno-lang/dyno/releases/latest), unpack it
+anywhere and run `./dyno run examples/arm.dy` in its folder.
 
 There's also `dyno test`, `dyno check`, `dyno build` and `dyno fmt`, which
 lays a file out the usual way.
