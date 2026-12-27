@@ -131,7 +131,7 @@ impl<'a> Parser<'a> {
             });
         }
         if self.units.0.contains_key(&n) {
-            return err("D004", s, format!("`{n}` is already a unit"));
+            return err_hint("D004", s, format!("`{n}` is already a unit"), "a type has a name of its own, and a longer one is always free: `Speed`, `Side`");
         }
         Ok((n, s))
     }
