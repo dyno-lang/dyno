@@ -552,7 +552,11 @@ struct Shared {{
 {state}
 {senders}std::atomic<bool> spinning{{false}}, last_words{{false}}, said{{false}}, ended_well{{false}};
 
+// Shutdown may run on another thread while the timer is publishing.
+// Finish that message before sending the off values.
+std::mutex publishing;
 void send_motors() {{
+    std::lock_guard<std::mutex> hold(publishing);
 {sends}    if (last_words) said = true;
 }}
 

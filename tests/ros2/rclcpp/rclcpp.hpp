@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <thread>
 
 namespace builtin_interfaces {
 namespace msg {
@@ -92,6 +93,13 @@ struct Publisher {
     std::string topic;
     size_t get_subscription_count() const { return stand_in::listeners; }
     void publish(const M &m) {
+        static std::atomic<bool> first{true};
+        auto delay = stand_in::given.find("slow_ms");
+        if (delay != stand_in::given.end() && first.exchange(false)) {
+            puts("publishing");
+            fflush(stdout);
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(delay->second)));
+        }
         std::lock_guard<std::mutex> hold(stand_in::out);
         printf("%s ", topic.c_str());
         m.write(stdout);
@@ -151,13 +159,14 @@ struct Node {
 };
 
 inline void spin(std::shared_ptr<Node>) {
+    // As in ROS, shutdown can run while the executor is publishing.
+    std::thread signals([] {
+        while (ok() && !stand_in::told) usleep(1000);
+        if (stand_in::told) shutdown();
+    });
     std::string kept;
     int in = 0;
     while (ok()) {
-        if (stand_in::told) {
-            shutdown();
-            break;
-        }
         for (auto &t : stand_in::timers) t();
         pollfd p = {in, POLLIN, 0};
         if (poll(&p, 1, 2) <= 0) {
@@ -184,6 +193,7 @@ inline void spin(std::shared_ptr<Node>) {
             }
         }
     }
+    signals.join();
 }
 
 } // namespace rclcpp

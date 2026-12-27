@@ -491,3 +491,13 @@ fn refused() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't be the name of a ROS 2 package"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn slow_interrupt() {
+    let exe = build("slow_interrupt", &["tests/ros2/wall.dy"]);
+    let mut n = Node::start_with(&exe, &["slow_ms:=100"]);
+    assert!(n.wait(LONG, &["range_ahead 2", "wanted 0.3"], 0, "publishing").is_some());
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+    assert_eq!(n.since(1), ["drive 0.3", "drive 0"]);
+}
