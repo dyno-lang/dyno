@@ -284,7 +284,7 @@ def rover():
         out.fail(f"it didn't drive and turn in one Twist: {twists[-3:]}")
     if not out.wait(5, lambda: (["pan", "tilt"], [0.2, 0.2], True) in joints):
         out.fail(f"the joints of the mast didn't go out by their names, with a stamp: {joints[-3:]}")
-    if [0.0, 0.0, 7.0] not in lamps:
+    if not out.wait(5, lambda: [0.0, 0.0, 7.0] in lamps):
         out.fail(f"the lamp wasn't at its place in the list: {lamps}")
     # a joint is found by its name, wherever it is in the message
     seen = len(joints)
