@@ -1,6 +1,6 @@
 # Gets the newest dyno for Windows.
 #
-#   irm https://dyno-lang.org/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/dyno-lang/dyno/main/install.ps1 | iex
 #
 # The release goes to %LOCALAPPDATA%\dyno, with its examples and drivers, and
 # that folder is put on your path. Run it again for a newer release: what an

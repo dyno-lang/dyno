@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gets the newest dyno for this computer.
 #
-#   curl -fsSL https://dyno-lang.org/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/dyno-lang/dyno/main/install.sh | sh
 #
 # The release goes to ~/.dyno, with its examples and drivers, and
 # ~/.local/bin/dyno is a link to the program in it. Run it again for a newer
