@@ -34,7 +34,7 @@ Windows. You don't need Rust. On a Mac with Apple Silicon and on Linux (x86-64
 and ARM):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/dyno-lang/dyno/main/install.sh | sh
+curl -fsSL https://dyno-lang.org/install.sh | sh
 ```
 
 It puts the newest release into `~/.dyno`, with the examples, links
@@ -42,7 +42,7 @@ It puts the newest release into `~/.dyno`, with the examples, links
 PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/dyno-lang/dyno/main/install.ps1 | iex
+irm https://dyno-lang.org/install.ps1 | iex
 ```
 
 With Homebrew it is `brew install dyno-lang/dyno/dyno`. Or take the file for
