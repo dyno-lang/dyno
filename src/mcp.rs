@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 /// The versions of the protocol that this server speaks, the newest last.
 const VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
-const TOOLS: [&str; 6] = ["check", "test", "safety", "fmt", "guide", "replay"];
+const TOOLS: [&str; 7] = ["check", "test", "faults", "safety", "fmt", "guide", "replay"];
 
 /// The name a program gets in the folder of its call when it came as text.
 const SOURCE: &str = "source.dy";
@@ -60,6 +60,17 @@ fn tools() -> J {
              The answer is what `dyno test` printed: `ok` or `FAIL` for each test, the line and both sides of an `assert` that failed, \
              and a last line with the exit code, 0 when every test passed and 1 when one failed or the program has mistakes. \
              Tests that are not done after 60 seconds are stopped.",
+            &[("path", path), ("source", source)],
+            &[],
+        ),
+        tool(
+            "faults",
+            "Runs the tests of a program written in Dyno, a programming language for robots with units and limits in its types, \
+             and then every test again with one sensor gone wrong: quiet, frozen at its last reading, or jumping between far too high and far too low, \
+             from the moment a motor is first on. Call it when the tests pass, to see what the motors do when a sensor fails. Give `path` or `source`. \
+             The answer is what `dyno test --faults` printed: for each test and each fault one line that says when the motors were off, \
+             and a `<-` on the lines to look at: a motor that was still on, a test that never came to its end, or a panic. \
+             A marked line is no mistake by itself. It is a question: should the program have noticed? A run is stopped after 60 seconds.",
             &[("path", path), ("source", source)],
             &[],
         ),
@@ -309,6 +320,10 @@ fn started(name: &str, args: &J, dir: &Path) -> Result<String, String> {
         }
         _ => return Err(format!("`{name}` takes one of these two: `path`, a `.dy` file, or `source`, the program as text")),
     };
+    if name == "faults" {
+        let ran = run(&["test", "--faults", &program], dir, inside, 60)?;
+        return if matches!(ran.code, Some(0 | 1)) { Ok(ran.told("test --faults")) } else { Err(ran.told("test --faults")) };
+    }
     if name == "test" {
         let ran = run(&["test", &program], dir, inside, 60)?;
         // a test that fails is an answer. A `dyno` that broke or was stopped is none
