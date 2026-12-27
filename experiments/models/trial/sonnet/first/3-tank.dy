@@ -1,0 +1,33 @@
+// A pump that fills a tank.
+
+type Power = 0..=100
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && water_level() < 90cm)
+    off 0
+
+fn fill(target: cm) -> bool {
+    let full = within 30s {
+        var reached = false
+        var running = false
+        every 10ms {
+            let level = water_level() else { break }
+            if level >= target {
+                reached = true
+                break
+            }
+            // a pump that was on and is off now was stopped by its rule
+            if running && sent(set_pump) == 0 { break }
+            if !set_pump(60) { break }
+            running = true
+        }
+        reached
+    } else {
+        false
+    }
+    set_pump(0)
+    full
+}

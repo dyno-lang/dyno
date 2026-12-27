@@ -1,0 +1,34 @@
+// A rover that drives slower when its battery is low.
+
+type Speed = -1m/s..=1m/s
+
+enum Charge {
+    Full
+    Ok
+    Low
+    Unknown
+}
+
+sensor fn voltage() -> V? fresh 1s
+
+motor fn drive(v: Speed)
+    when v == 0m/s || voltage() > 10.5V
+    off 0m/s
+
+fn charge() -> Charge {
+    let volts = voltage() else { return Charge.Unknown }
+    if volts >= 12.4V {
+        Charge.Full
+    } else if volts >= 11V {
+        Charge.Ok
+    } else {
+        Charge.Low
+    }
+}
+
+fn go(v: Speed) -> bool {
+    match charge() {
+        Charge.Low => drive(Speed.clamp(v * 0.5))
+        _ => drive(v)
+    }
+}

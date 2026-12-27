@@ -1,0 +1,30 @@
+machine Lift {
+    door_open: bool = false
+    moving: bool = false
+
+    on open_door when !moving {
+        door_open = true
+    }
+
+    on close_door {
+        door_open = false
+    }
+
+    on start when !door_open {
+        moving = true
+    }
+
+    on stop {
+        moving = false
+    }
+
+    never door_open && moving
+}
+
+fn trip(mut lift: Lift) -> bool {
+    lift.close_door()
+    if !lift.start() { return false }
+    lift.stop()
+    lift.open_door()
+    lift.door_open
+}

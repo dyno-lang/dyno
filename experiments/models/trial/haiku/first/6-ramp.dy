@@ -1,0 +1,18 @@
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed)
+    off 0m/s
+
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    var v = sent(belt)
+    while v != target {
+        sleep(10ms)
+        if target > v {
+            v = min(v + step, target)
+        } else {
+            v = max(v - step, target)
+        }
+        let _ = belt(v)
+    }
+}

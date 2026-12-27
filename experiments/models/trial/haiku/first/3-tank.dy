@@ -1,0 +1,27 @@
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+
+type Power = 0..=100
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && water_level() < 90cm)
+    off 0
+
+fn fill(target: cm) -> bool {
+    var full = false
+    let result = within 30s {
+        every 100ms {
+            let level = water_level() else { break }
+            if level >= target {
+                full = true
+                break
+            }
+            if !set_pump(60) { break }
+        }
+        full
+    } else {
+        false
+    }
+    set_pump(0)
+    result
+}

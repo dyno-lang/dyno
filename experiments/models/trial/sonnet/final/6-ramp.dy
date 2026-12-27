@@ -1,0 +1,53 @@
+// A belt that changes its speed without a jerk.
+
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed)
+    when true
+    off 0m/s
+
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    while sent(belt) != target {
+        sleep(10ms)
+        let speed_now = sent(belt)
+        let left = target - speed_now
+        if abs(left) <= step {
+            belt(target)
+        } else if left > 0m/s {
+            belt(Speed.clamp(speed_now + step))
+        } else {
+            belt(Speed.clamp(speed_now - step))
+        }
+    }
+}
+
+fn steps_are_small(sent_values: [Speed], accel: m/s^2) -> bool {
+    var before = 0m/s
+    for v in sent_values {
+        if abs(v - before) > accel * 10ms + 0.000001m/s { return false }
+        before = v
+    }
+    true
+}
+
+test "up, down and nowhere" {
+    ramp_to(1m/s, 2m/s^2)
+    assert sent(belt) == 1m/s
+    assert abs(now() - 500ms) < 15ms
+    ramp_to(0.25m/s, 1m/s^2)
+    assert sent(belt) == 0.25m/s
+    ramp_to(2m/s, 3m/s^2)
+    assert sent(belt) == 2m/s
+    assert steps_are_small(all_sent(belt), 3m/s^2)
+    let at = now()
+    ramp_to(2m/s, 1m/s^2)
+    assert now() - at < 1ms
+}
+
+test "a step larger than the whole way" {
+    ramp_to(0.5m/s, 1000m/s^2)
+    assert all_sent(belt) == [0.5m/s]
+    ramp_to(0m/s, 1000m/s^2)
+    assert sent(belt) == 0m/s
+}

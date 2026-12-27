@@ -1,0 +1,52 @@
+machine Lift {
+    door_open: bool = false
+    moving: bool = false
+
+    on open_door when !moving {
+        door_open = true
+    }
+
+    on close_door {
+        door_open = false
+    }
+
+    on start when !door_open {
+        moving = true
+    }
+
+    on stop {
+        moving = false
+    }
+
+    never door_open && moving
+}
+
+fn trip(mut lift: Lift) -> bool {
+    lift.close_door()
+    if !lift.start() { return false }
+    lift.stop()
+    lift.open_door()
+    lift.door_open
+}
+
+test "a trip ends with the door open and the lift still" {
+    var lift = Lift()
+    assert trip(mut lift)
+    assert lift.door_open
+    assert !lift.moving
+}
+
+test "the door does not open while moving" {
+    var lift = Lift()
+    assert lift.start()
+    assert !lift.open_door()
+    assert lift.moving
+    assert !lift.door_open
+}
+
+test "the lift does not start with the door open" {
+    var lift = Lift()
+    assert lift.open_door()
+    assert !lift.start()
+    assert !lift.moving
+}

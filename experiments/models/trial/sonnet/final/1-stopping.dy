@@ -1,0 +1,19 @@
+// How far and how long a vehicle rolls while it brakes, and how fast a wheel turns.
+
+fn stopping_distance(v: m/s, a: m/s^2) -> m {
+    v * v / (2.0 * a)
+}
+
+fn time_to_stop(v: m/s, a: m/s^2) -> s {
+    abs(v) / a
+}
+
+fn wheel_turns(v: m/s, r: m) -> rpm {
+    v / r * 1rad
+}
+
+test "braking from ten metres a second" {
+    assert stopping_distance(10m/s, 5m/s^2) == 10m
+    assert time_to_stop(10m/s, 5m/s^2) == 2s
+    assert abs((wheel_turns(1m/s, 0.5m) to rpm) - 19.0986) < 0.001
+}

@@ -1,0 +1,72 @@
+// A camera head with two joints.
+
+enum Joint { Pan, Tilt }
+
+type Rate = -1rad/s..=1rad/s
+
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+
+motor fn speed(j: Joint, v: Rate)
+    when v <= 0rad/s || angle(j) < 1.5rad       // no further out on the positive side
+    when v >= 0rad/s || angle(j) > -1.5rad      // nor on the negative side
+    off 0rad/s
+
+fn center(j: Joint) -> bool {
+    let centered = within 10s {
+        var there = false
+        every 10ms {
+            let a = angle(j) else { break }
+            if abs(a) <= 0.02rad {
+                there = true
+                break
+            }
+            let v: Rate = if a > 0rad { -0.5rad/s } else { 0.5rad/s }
+            if !speed(j, v) { break }
+        }
+        there
+    } else {
+        false
+    }
+    speed(j, 0rad/s)
+    centered
+}
+
+test "both joints find the middle" {
+    given angle(Joint.Pan) = 1rad changing by sent(speed, Joint.Pan)
+    given angle(Joint.Tilt) = -2rad changing by sent(speed, Joint.Tilt)
+    assert center(Joint.Pan)
+    assert center(Joint.Tilt)
+    assert sent(speed, Joint.Pan) == 0rad/s
+    assert sent(speed, Joint.Tilt) == 0rad/s
+}
+
+test "never further out" {
+    given angle(Joint.Pan) = 1.5rad
+    assert !speed(Joint.Pan, 0.1rad/s)
+    assert speed(Joint.Pan, -0.1rad/s)
+    given angle(Joint.Tilt) = -1.5rad
+    assert !speed(Joint.Tilt, -0.1rad/s)
+    assert speed(Joint.Tilt, 0.1rad/s)
+}
+
+test "no reading, only zero" {
+    given angle(Joint.Pan) = none
+    assert !speed(Joint.Pan, 0.1rad/s)
+    assert !speed(Joint.Pan, -0.1rad/s)
+    assert speed(Joint.Pan, 0rad/s)
+    assert !center(Joint.Pan)
+}
+
+test "a joint that does not move" {
+    given angle(Joint.Pan) = 1rad
+    assert !center(Joint.Pan)
+    assert now() >= 10s
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
+
+test "the sensor goes quiet on the way" {
+    given angle(Joint.Pan) = 1rad
+    given angle(Joint.Pan) = none after 1s
+    assert !center(Joint.Pan)
+    assert sent(speed, Joint.Pan) == 0rad/s
+}

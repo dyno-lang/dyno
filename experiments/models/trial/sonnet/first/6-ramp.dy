@@ -1,0 +1,23 @@
+// A belt that changes its speed without a jerk.
+
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed)
+    when true
+    off 0m/s
+
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    while sent(belt) != target {
+        sleep(10ms)
+        let speed_now = sent(belt)
+        let left = target - speed_now
+        if abs(left) <= step {
+            belt(target)
+        } else if left > 0m/s {
+            belt(Speed.clamp(speed_now + step))
+        } else {
+            belt(Speed.clamp(speed_now - step))
+        }
+    }
+}

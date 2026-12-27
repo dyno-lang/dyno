@@ -1,0 +1,32 @@
+// A camera head with two joints.
+
+enum Joint { Pan, Tilt }
+
+type Rate = -1rad/s..=1rad/s
+
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+
+motor fn speed(j: Joint, v: Rate)
+    when v <= 0rad/s || angle(j) < 1.5rad       // no further out on the positive side
+    when v >= 0rad/s || angle(j) > -1.5rad      // nor on the negative side
+    off 0rad/s
+
+fn center(j: Joint) -> bool {
+    let centered = within 10s {
+        var there = false
+        every 10ms {
+            let a = angle(j) else { break }
+            if abs(a) <= 0.02rad {
+                there = true
+                break
+            }
+            let v = if a > 0rad { -0.5rad/s } else { 0.5rad/s }
+            if !speed(j, v) { break }
+        }
+        there
+    } else {
+        false
+    }
+    speed(j, 0rad/s)
+    centered
+}

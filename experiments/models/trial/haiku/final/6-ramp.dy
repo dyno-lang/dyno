@@ -1,0 +1,41 @@
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed)
+    when true
+    off 0m/s
+
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    var v = sent(belt)
+    while v != target {
+        sleep(10ms)
+        if target > v {
+            v = Speed.clamp(min(v + step, target))
+        } else {
+            v = Speed.clamp(max(v - step, target))
+        }
+        let _ = belt(v)
+    }
+}
+
+test "ramp up keeps each step small and ends on target" {
+    ramp_to(1m/s, 2m/s^2)
+    assert sent(belt) == 1m/s
+    let xs = all_sent(belt)
+    assert xs.len >= 49
+    assert xs[xs.len - 1] == 1m/s
+    for i in 1..xs.len {
+        assert abs(xs[i] - xs[i - 1]) <= 0.0201m/s
+    }
+}
+
+test "ramp down to zero" {
+    ramp_to(2m/s, 4m/s^2)
+    ramp_to(0m/s, 1m/s^2)
+    assert sent(belt) == 0m/s
+}
+
+test "no ramp when already there" {
+    ramp_to(0m/s, 1m/s^2)
+    assert all_sent(belt).len == 0
+}

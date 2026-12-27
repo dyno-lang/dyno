@@ -1,0 +1,22 @@
+fn stopping_distance(v: m/s, a: m/s^2) -> m {
+    v * v / (2.0 * a)
+}
+
+fn time_to_stop(v: m/s, a: m/s^2) -> s {
+    v / a
+}
+
+fn wheel_turns(v: m/s, r: m) -> rpm {
+    v / r * 1rad
+}
+
+test "stopping distance and time" {
+    assert stopping_distance(10m/s, 2m/s^2) == 25m
+    assert time_to_stop(10m/s, 2m/s^2) == 5s
+    assert stopping_distance(0m/s, 2m/s^2) == 0m
+}
+
+test "wheel turns" {
+    assert abs((wheel_turns(1m/s, 0.1m) to rpm) - 95.493) < 0.01
+    assert wheel_turns(0m/s, 0.1m) == 0rpm
+}
