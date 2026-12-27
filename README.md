@@ -55,7 +55,9 @@ type of what the cursor is on, and where a name is declared.
 VS Code with colours.
 
 For an AI agent there is `dyno mcp`: check, test, faults, safety, fmt, replay
-and the guide as tools, over the Model Context Protocol.
+and the guide as tools, over the Model Context Protocol. [agents](agents) has
+files that tell Claude Code, Cursor or Codex how to work in a project with
+`.dy` files.
 
 `dyno` also builds as WebAssembly, for a page where a program is written and
 run in the browser. [play](play) has what it needs around it.
@@ -288,7 +290,10 @@ the `off` value also when the program is stuck or crashes.
 [examples/ros2](examples/ros2) is one, and it is built and tried in ROS 2
 Humble and Jazzy containers after every push. For the messages a robot already
 has, a line under a motor or a sensor says which one it is in:
-`topic "cmd_vel" geometry_msgs/Twist.linear.x`.
+`topic "cmd_vel" geometry_msgs/Twist.linear.x`. With such lines
+[examples/turtlebot3](examples/turtlebot3) drives a TurtleBot3 in Gazebo up to
+a wall and stops it before it, on the robot's own `/scan` and `/cmd_vel`. That
+runs after every push too, with ROS 2 Humble.
 
 `dyno sim lift.dy` builds a program so that it runs against a simulator before
 it runs a robot. Its motors, its sensors and its clock are Python functions
@@ -466,7 +471,8 @@ It has moved one real robot so far: the four joints of its arm, slowly, on two
 days. [examples/pincer1](examples/pincer1) has what was measured. Legs, faster
 moves and other robots are not tried. Values that a program is started with
 (`setting`), one motor declaration for all the joints and `topic` lines came
-after that, and no robot has run with them.
+after that, and no real robot has run with them. A TurtleBot3 that Gazebo
+plays has, with a setting and `topic` lines.
 
 Microcontrollers are a big part of why it exists. `dyno mcu` writes C code that
 needs no operating system, and the test programs give the same results that way
