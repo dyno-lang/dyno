@@ -141,6 +141,8 @@ fn build(c: &Case, i: usize, dir: &Path) -> Result<bool, String> {
         let mut c = Command::new(cc());
         c.args(["-std=gnu11", "-w", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-c"]).args(flags).args(sanitizers(name));
         c.arg(format!("-Dmain=case{i}")).arg(&src).arg("-o").arg(src.with_extension("o"));
+        // a program with a sensor from C has this one, and they all go into one file
+        c.arg(format!("-Ddyno_taken=taken{i}"));
         if name == "bare" {
             // every program has these, and they all go into one file
             c.args(["look", "stop", "failed", "tick", "stack"].map(|f| format!("-Ddyno_{f}={f}{i}")));

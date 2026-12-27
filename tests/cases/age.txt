@@ -1,0 +1,249 @@
+=== how old a reading is
+type Speed = -0.3rad/s..=0.3rad/s
+
+enum Joint { Pan, Tilt }
+
+sensor fn range_ahead() -> m? fresh 500ms
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+
+motor fn drive(v: Speed)
+    when v == 0rad/s || range_ahead() > 0.5m
+    off 0rad/s
+
+test "no reading yet, no age" {
+    assert age(range_ahead) == none
+    given range_ahead() = 2m
+    assert age(range_ahead) == none
+    assert range_ahead() == some(2m)
+    assert near(age(range_ahead), 0s)
+}
+
+test "a reading gets older while nothing new comes" {
+    given range_ahead() = 2m
+    assert range_ahead() == some(2m)
+    given range_ahead() = none
+    sleep(200ms)
+    assert range_ahead() == some(2m)
+    assert near(age(range_ahead), 200ms)
+    sleep(400ms)
+    assert range_ahead() == none
+    assert (age(range_ahead) else 0s) > 590ms
+}
+
+test "a late reading is as old as it comes" {
+    given range_ahead() = 2m late 200ms
+    assert range_ahead() == some(2m)
+    assert near(age(range_ahead), 200ms)
+    assert drive(0.1rad/s)
+    // nothing new comes: it runs out 300 ms later, not 500
+    given range_ahead() = none
+    sleep(250ms)
+    assert sent(drive) == 0.1rad/s
+    sleep(100ms)
+    assert sent(drive) == 0rad/s
+}
+
+test "one that is too old when it comes is no reading" {
+    given range_ahead() = 2m late 700ms
+    assert range_ahead() == none
+    assert !drive(0.1rad/s)
+    given range_ahead() = 3m late 100ms after 1s
+    sleep(1s)
+    assert range_ahead() == some(3m)
+    assert drive(0.1rad/s)
+}
+
+test "an older one doesn't take the place of a newer one" {
+    given range_ahead() = 2m late 50ms
+    assert range_ahead() == some(2m)
+    given range_ahead() = 9m late 300ms
+    assert range_ahead() == some(2m)
+    assert near(age(range_ahead), 50ms)
+}
+
+test "the age of one of a group" {
+    given angle(Joint.Pan) = 1rad late 100ms
+    given angle(Joint.Tilt) = 2rad
+    for j in Joint.all {
+        let _ = angle(j)
+    }
+    assert near(age(angle, Joint.Pan), 100ms)
+    let other = Joint.Tilt
+    assert near(age(angle, other), 0s)
+}
+
+fn near(a: s?, b: s) -> bool {
+    abs((a else -1s) - b) < 1ms
+}
+--- tests
+ok    no reading yet, no age
+ok    a reading gets older while nothing new comes
+ok    a late reading is as old as it comes
+ok    one that is too old when it comes is no reading
+ok    an older one doesn't take the place of a newer one
+ok    the age of one of a group
+
+6 passed, 0 failed
+=== a reading that comes late, for a sensor that is asked with a value
+sensor fn far(side: int) -> m? fresh 500ms
+
+test "late with a value" {
+    given far(1) = 2m late 100ms
+    given far(2) = 3m late 600ms
+    assert far(1) == some(2m)
+    assert far(2) == none
+    given far(1) = 9m late 400ms
+    assert far(1) == some(2m)
+    given far(1) = none
+    sleep(450ms)
+    assert far(1) == none
+}
+--- tests
+ok    late with a value
+
+1 passed, 0 failed
+=== what a motor had a while ago
+type Speed = -0.3rad/s..=0.3rad/s
+
+enum Joint { Pan, Tilt }
+
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+
+sensor fn lid() -> bool
+
+motor fn drive(v: Speed)
+    when v == 0rad/s || lid()
+    off 0rad/s
+
+motor fn speed(j: Joint, v: Speed)
+    when v == 0rad/s || angle(j) > -4rad
+    off 0rad/s
+
+test "before anything was sent it had its off value" {
+    given lid() = true
+    assert sent(drive, 0s) == some(0rad/s)
+    assert sent(drive, 5s) == some(0rad/s)
+}
+
+test "what it had a while ago" {
+    given lid() = true
+    assert drive(0.1rad/s)
+    sleep(100ms)
+    assert drive(0.2rad/s)
+    sleep(100ms)
+    assert drive(0.2rad/s)
+    assert sent(drive, 0s) == some(0.2rad/s)
+    assert sent(drive, 50ms) == some(0.2rad/s)
+    assert sent(drive, 150ms) == some(0.1rad/s)
+    assert sent(drive, 1s) == some(0rad/s)
+    assert sent(drive) == 0.2rad/s
+}
+
+test "a stop is kept too" {
+    given lid() = true
+    assert drive(0.1rad/s)
+    sleep(100ms)
+    given lid() = false
+    sleep(100ms)
+    assert sent(drive, 50ms) == some(0rad/s)
+    assert sent(drive, 150ms) == some(0.1rad/s)
+}
+
+test "more changes than are kept" {
+    given lid() = true
+    for i in 0..200 {
+        assert drive(if i % 2 == 0 { 0.1rad/s } else { 0.2rad/s })
+        sleep(10ms)
+    }
+    assert sent(drive, 100ms) != none
+    assert sent(drive, 1900ms) == none
+}
+
+test "one of a group, by name and by value" {
+    given angle(Joint.Pan) = 0rad
+    given angle(Joint.Tilt) = 0rad
+    assert speed(Joint.Pan, 0.1rad/s)
+    sleep(100ms)
+    assert speed(Joint.Pan, 0.2rad/s)
+    sleep(100ms)
+    assert sent(speed, Joint.Pan, 150ms) == some(0.1rad/s)
+    for j in Joint.all {
+        let was = sent(speed, j, 50ms)
+        assert was != none
+    }
+    let other = Joint.Tilt
+    assert sent(speed, other, 50ms) == some(0rad/s)
+}
+
+test "it matches the age of the reading" {
+    given angle(Joint.Pan) = 1rad late 120ms
+    assert speed(Joint.Pan, 0.1rad/s)
+    sleep(100ms)
+    assert speed(Joint.Pan, 0.3rad/s)
+    sleep(50ms)
+    given angle(Joint.Pan) = 1.1rad late 120ms
+    assert angle(Joint.Pan) == some(1.1rad)
+    // the reading is from 120 ms ago, when the motor still had its first value
+    assert sent(speed, Joint.Pan, age(angle, Joint.Pan) else 0s) == some(0.1rad/s)
+}
+--- tests
+ok    before anything was sent it had its off value
+ok    what it had a while ago
+ok    a stop is kept too
+ok    more changes than are kept
+ok    one of a group, by name and by value
+ok    it matches the age of the reading
+
+6 passed, 0 failed
+
+no test made these rules stop their motor:
+  case.dy:14  when v == 0rad/s || angle(j) > -4rad
+=== age is for a sensor that keeps its reading
+sensor fn lid() -> bool
+fn main() {
+    print(age(lid))
+}
+--- error D007 `age` takes the name of a sensor with `fresh`
+=== age takes a name
+fn main() {
+    print(age(3))
+}
+--- error D007 `age` takes the name of a sensor with `fresh`
+=== late is for a sensor that keeps its reading
+sensor fn lid() -> bool
+test "t" {
+    given lid() = true late 100ms
+}
+--- error D096 `lid` keeps no reading, so one can't come late
+=== late for one of a group without fresh
+enum Joint { Pan, Tilt }
+sensor fn warm(j: Joint) -> bool
+test "t" {
+    given warm(Joint.Pan) = true late 100ms
+}
+--- error D096 `warm` keeps no reading, so one can't come late
+=== a file can't come late
+test "t" { given file("a.txt") = "a" late 1s }
+--- error D096 a file is not a reading, so it can't come late
+=== the age of a group needs its case
+enum Joint { Pan, Tilt }
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+fn main() {
+    print(age(angle))
+}
+--- error D018 `angle` is 2 sensors
+=== sent with a time takes a motor
+fn main() {
+    print(sent(3, 200ms))
+}
+--- error D007 `sent` takes the name of a motor
+=== the time of sent is a time
+type P = 0..=9
+sensor fn lid() -> bool
+motor fn pump(p: P)
+    when p == 0 || lid()
+    off 0
+fn main() {
+    print(sent(pump, 3m))
+}
+--- error D011 expected `s`, found `m`
