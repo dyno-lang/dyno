@@ -945,7 +945,7 @@ impl<'a> Parser<'a> {
             if !self.in_test {
                 return err_hint("D061", lo, "`given` is for tests", "it sets what a sensor reads, so it goes inside `test \"...\" { ... }`");
             }
-            let call = self.postfix()?;
+            let call = self.deeper(|p| p.postfix())?;
             // `given speed = 0.1m/s`: a setting, as if the program had been started with it
             if let (EK::Ident(_), true) = (&call.kind, self.is("=")) {
                 self.bump();
