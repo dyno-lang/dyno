@@ -1,0 +1,44 @@
+// the largest step between two values in a row, the first one counted from `from`
+fn largest_step(from: m/s, all: [Speed]) -> m/s {
+    var last = from
+    var most = 0m/s
+    for v in all {
+        most = max(most, abs(v - last))
+        last = v
+    }
+    most
+}
+
+test "up" {
+    ramp_to(1m/s, 2m/s^2)
+    assert sent(belt) == 1m/s
+    assert largest_step(0m/s, all_sent(belt)) <= 0.02001m/s
+    assert all_sent(belt).len >= 50
+    assert now() >= 0.48s && now() < 0.6s
+}
+
+test "down again" {
+    ramp_to(1.5m/s, 5m/s^2)
+    let before = all_sent(belt).len
+    ramp_to(0.5m/s, 1m/s^2)
+    assert sent(belt) == 0.5m/s
+    var down: [Speed] = []
+    let all = all_sent(belt)
+    for i in before..all.len { down.push(all[i]) }
+    assert largest_step(1.5m/s, down) <= 0.01001m/s
+    assert down.len >= 100
+}
+
+test "there already" {
+    ramp_to(1m/s, 4m/s^2)
+    let start = now()
+    ramp_to(1m/s, 1m/s^2)
+    assert sent(belt) == 1m/s
+    assert now() - start < 50ms
+}
+
+test "a last step that is shorter" {
+    ramp_to(0.075m/s, 2m/s^2)
+    assert sent(belt) == 0.075m/s
+    assert largest_step(0m/s, all_sent(belt)) <= 0.02001m/s
+}

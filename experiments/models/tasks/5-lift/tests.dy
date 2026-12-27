@@ -1,0 +1,26 @@
+test "the door stays shut on the way" {
+    var lift = Lift()
+    assert lift.start()
+    assert !lift.open_door()
+    assert !lift.door_open
+    assert lift.stop()
+    assert lift.open_door()
+    assert lift.door_open
+}
+
+test "no start with the door open" {
+    var lift = Lift()
+    assert lift.open_door()
+    assert !lift.start()
+    assert !lift.moving
+    assert lift.close_door()
+    assert lift.start()
+    assert lift.moving
+}
+
+test "a trip" {
+    var lift = Lift()
+    assert lift.open_door()
+    assert trip(mut lift)
+    assert lift.door_open && !lift.moving
+}

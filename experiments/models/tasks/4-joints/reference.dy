@@ -1,0 +1,26 @@
+enum Joint { Pan, Tilt }
+
+type Rate = -1rad/s..=1rad/s
+
+sensor fn angle(j: Joint) -> rad? fresh 200ms
+
+motor fn speed(j: Joint, v: Rate)
+    when v <= 0rad/s || angle(j) < 1.5rad
+    when v >= 0rad/s || angle(j) > -1.5rad
+    off 0rad/s
+
+fn center(j: Joint) -> bool {
+    within 10s {
+        every 10ms {
+            let at = angle(j) else { break }
+            if abs(at) < 0.02rad {
+                speed(j, 0rad/s)
+                return true
+            }
+            if !speed(j, if at > 0rad { -0.5rad/s } else { 0.5rad/s }) { break }
+        }
+    } else {
+    }
+    speed(j, 0rad/s)
+    false
+}

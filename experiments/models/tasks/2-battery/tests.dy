@@ -1,0 +1,50 @@
+test "charge" {
+    given voltage() = 12.6V
+    assert charge() == Charge.Full
+    given voltage() = 12.4V
+    assert charge() == Charge.Full
+    given voltage() = 11.5V
+    assert charge() == Charge.Ok
+    given voltage() = 10.8V
+    assert charge() == Charge.Low
+    given voltage() = none
+    sleep(1.1s)
+    assert charge() == Charge.Unknown
+}
+
+test "it drives on a good battery" {
+    given voltage() = 12V
+    assert go(0.8m/s)
+    assert sent(drive) == 0.8m/s
+    assert go(-1m/s)
+    assert sent(drive) == -1m/s
+}
+
+test "slowly on a low battery" {
+    given voltage() = 10.8V
+    assert go(0.8m/s)
+    assert abs(sent(drive) - 0.4m/s) < 1mm/s
+}
+
+test "not at 10.5 V and below" {
+    given voltage() = 10.2V
+    assert !go(0.8m/s)
+    assert sent(drive) == 0m/s
+    assert !drive(0.3m/s)
+    assert !drive(-0.3m/s)
+}
+
+test "not without a reading" {
+    given voltage() = none
+    assert !go(0.5m/s)
+    assert !drive(0.5m/s)
+    assert sent(drive) == 0m/s
+}
+
+test "it stops when the battery sags" {
+    given voltage() = 12V
+    assert go(0.5m/s)
+    given voltage() = 10V
+    sleep(20ms)
+    assert sent(drive) == 0m/s
+}

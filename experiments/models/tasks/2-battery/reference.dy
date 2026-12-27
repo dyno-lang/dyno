@@ -1,0 +1,27 @@
+enum Charge { Full, Ok, Low, Unknown }
+
+type Speed = -1m/s..=1m/s
+
+sensor fn voltage() -> V? fresh 1s
+
+motor fn drive(v: Speed)
+    when v == 0m/s || voltage() > 10.5V
+    off 0m/s
+
+fn charge() -> Charge {
+    let v = voltage() else { return Charge.Unknown }
+    if v >= 12.4V {
+        Charge.Full
+    } else if v >= 11V {
+        Charge.Ok
+    } else {
+        Charge.Low
+    }
+}
+
+fn go(v: Speed) -> bool {
+    match charge() {
+        Charge.Low => drive(Speed.clamp(v / 2.0))
+        _ => drive(v)
+    }
+}

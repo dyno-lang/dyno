@@ -1,0 +1,16 @@
+type Speed = 0m/s..=2m/s
+
+motor fn belt(v: Speed) when true off 0m/s
+
+fn ramp_to(target: Speed, accel: m/s^2) {
+    let step = accel * 10ms
+    every 10ms {
+        let has = sent(belt)
+        let left = target - has
+        if abs(left) <= step {
+            belt(target)
+            break
+        }
+        belt(Speed.clamp(if left > 0m/s { has + step } else { has - step }))
+    }
+}

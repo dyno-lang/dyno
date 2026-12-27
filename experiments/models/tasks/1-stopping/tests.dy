@@ -1,0 +1,16 @@
+test "stopping distance" {
+    assert abs(stopping_distance(10m/s, 5m/s^2) - 10m) < 1mm
+    assert abs(stopping_distance(36km/h, 2m/s^2) - 25m) < 1mm
+    assert stopping_distance(0m/s, 1m/s^2) == 0m
+}
+
+test "time to stop" {
+    assert abs(time_to_stop(10m/s, 4m/s^2) - 2.5s) < 1ms
+    assert abs(time_to_stop(36km/h, 2m/s^2) - 5s) < 1ms
+}
+
+test "wheel turns" {
+    // 10 rad/s is 95.49 turns a minute
+    assert abs((wheel_turns(1m/s, 10cm) to rpm) - 95.493) < 0.01
+    assert abs((wheel_turns(0.5m/s, 25cm) to rad/s) - 2.0) < 0.0001
+}

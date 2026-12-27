@@ -1,0 +1,64 @@
+test "it fills" {
+    given lid_closed() = true
+    given water_level() = 10cm changing by float(sent(set_pump)) * 0.05cm/s
+    assert fill(40cm)
+    assert sent(set_pump) == 0
+    let level = water_level() else 0cm
+    assert level >= 40cm && level < 42cm
+}
+
+test "full already" {
+    given lid_closed() = true
+    given water_level() = 50cm
+    assert fill(40cm)
+    assert sent(set_pump) == 0
+    assert now() < 1s
+}
+
+test "the lid is open" {
+    given lid_closed() = false
+    given water_level() = 10cm
+    assert !fill(40cm)
+    assert sent(set_pump) == 0
+}
+
+test "no reading" {
+    given lid_closed() = true
+    given water_level() = none
+    assert !fill(40cm)
+    assert sent(set_pump) == 0
+}
+
+test "too slow" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    assert !fill(40cm)
+    assert now() >= 29s && now() < 32s
+    assert sent(set_pump) == 0
+}
+
+test "the lid opens on the way" {
+    given lid_closed() = true
+    given water_level() = 10cm changing by float(sent(set_pump)) * 0.05cm/s
+    given lid_closed() = false after 2s
+    assert !fill(80cm)
+    assert sent(set_pump) == 0
+    assert now() < 5s
+}
+
+test "the reading is lost on the way" {
+    given lid_closed() = true
+    given water_level() = 10cm
+    given water_level() = none after 1s
+    assert !fill(40cm)
+    assert sent(set_pump) == 0
+    assert now() < 4s
+}
+
+test "never at 90 cm and above" {
+    given lid_closed() = true
+    given water_level() = 95cm
+    assert !set_pump(10)
+    given water_level() = 80cm
+    assert set_pump(10)
+}

@@ -1,0 +1,47 @@
+test "pan comes back from the right" {
+    given angle(Joint.Pan) = 0.8rad changing by sent(speed, Joint.Pan)
+    given angle(Joint.Tilt) = 0.3rad
+    assert center(Joint.Pan)
+    assert sent(speed, Joint.Pan) == 0rad/s
+    assert abs(angle(Joint.Pan) else 9rad) < 0.03rad
+    assert sent(speed, Joint.Tilt) == 0rad/s
+}
+
+test "tilt comes back from the left" {
+    given angle(Joint.Pan) = 0.3rad
+    given angle(Joint.Tilt) = -0.6rad changing by sent(speed, Joint.Tilt)
+    assert center(Joint.Tilt)
+    assert sent(speed, Joint.Tilt) == 0rad/s
+    assert abs(angle(Joint.Tilt) else 9rad) < 0.03rad
+}
+
+test "the ends" {
+    given angle(Joint.Pan) = 1.6rad
+    assert !speed(Joint.Pan, 0.2rad/s)
+    assert speed(Joint.Pan, -0.2rad/s)
+    given angle(Joint.Pan) = -1.6rad
+    assert !speed(Joint.Pan, -0.2rad/s)
+    assert speed(Joint.Pan, 0.2rad/s)
+}
+
+test "each joint has its own end" {
+    given angle(Joint.Pan) = 1.6rad
+    given angle(Joint.Tilt) = 0rad
+    assert speed(Joint.Tilt, 0.2rad/s)
+    assert !speed(Joint.Pan, 0.2rad/s)
+}
+
+test "no reading" {
+    given angle(Joint.Pan) = none
+    assert !center(Joint.Pan)
+    assert !speed(Joint.Pan, 0.1rad/s)
+    assert !speed(Joint.Pan, -0.1rad/s)
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
+
+test "a joint that is stuck" {
+    given angle(Joint.Pan) = 0.8rad
+    assert !center(Joint.Pan)
+    assert now() >= 9s && now() < 12s
+    assert sent(speed, Joint.Pan) == 0rad/s
+}
