@@ -10,6 +10,11 @@ pub const KEYWORDS: &[&str] = &[
     "unit", "fail",
 ];
 
+/// How deep a program can be nested. Everything after the parser goes down the
+/// tree by calling itself, and so does the C compiler: clang breaks on a sum of
+/// 400 numbers in one expression.
+const MOST: u32 = 512;
+
 pub struct Units(pub HashMap<String, (Dim, f64)>);
 
 pub const SECONDS: Dim = Dim([0, 0, 1, 0, 0, 0]);
@@ -42,13 +47,39 @@ pub struct Parser<'a> {
     tight: Vec<(String, Span)>,
     done: Vec<(Span, String, Span)>,
     pub uses: Vec<(String, Span)>,
+    /// How deep the place is that is being read, and how deep what was read
+    /// in it so far goes down from there.
+    above: u32,
+    below: u32,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str, file: u32, units: &'a mut Units) -> Res<Self> {
         let toks = lex(src, file, 0, src.len() as u32)?;
         let generics = HashSet::new();
-        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], wires: vec![], tight: vec![], done: vec![], uses: vec![] })
+        Ok(Parser { src, file, toks, p: 0, units, generics, no_struct: false, depth: 0, in_test: false, made: vec![], raw: vec![], wires: vec![], tight: vec![], done: vec![], uses: vec![], above: 0, below: 0 })
+    }
+
+    /// Reads something that stands one step further in.
+    fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.above += 1;
+        let before = std::mem::replace(&mut self.below, 0);
+        self.grow(0)?;
+        let r = f(self)?;
+        self.above -= 1;
+        self.grow(1)?;
+        self.below = self.below.max(before);
+        Ok(r)
+    }
+
+    /// What was just read goes into something around it, as `a + b` does into
+    /// `a + b + c`.
+    fn grow(&mut self, by: u32) -> Res<()> {
+        self.below += by;
+        if self.above + self.below > MOST {
+            return err_hint("D099", self.span(), "this is nested too deeply", "give a part of it a name with `let`, or move it into a function. A long `else if` can be a `match`, and a long sum a loop");
+        }
+        Ok(())
     }
 
     fn tok(&self) -> &Tok {
@@ -646,6 +677,10 @@ impl<'a> Parser<'a> {
     }
 
     pub fn ty(&mut self) -> Res<TyEx> {
+        self.deeper(|p| p.whole_ty())
+    }
+
+    fn whole_ty(&mut self) -> Res<TyEx> {
         let mut t = self.ty_atom()?;
         // `m/s in Base` is a vector, `point in Base` a place, and `Camera to Base`
         // the way from one frame to another. The checker knows them by these names,
@@ -665,6 +700,7 @@ impl<'a> Parser<'a> {
         while self.is("?") {
             self.bump();
             t = TyEx::Opt(Box::new(t));
+            self.grow(1)?;
         }
         if self.is("!") && !self.nl() {
             self.bump();
@@ -754,6 +790,10 @@ impl<'a> Parser<'a> {
     }
 
     pub fn block(&mut self) -> Res<Block> {
+        self.deeper(|p| p.whole_block())
+    }
+
+    fn whole_block(&mut self) -> Res<Block> {
         let lo = self.need("{")?;
         let (ns, d) = (std::mem::replace(&mut self.no_struct, false), std::mem::replace(&mut self.depth, 0));
         let mut stmts = vec![];
@@ -1001,7 +1041,7 @@ impl<'a> Parser<'a> {
             let b = if self.is("{") {
                 self.block()?
             } else {
-                let e = self.expr()?;
+                let e = self.deeper(|p| p.expr())?;
                 Block { span: e.span, stmts: vec![Stmt::Expr(e)] }
             };
             return Ok(self.mk(lo, EK::Else(Box::new(e), b)));
@@ -1010,6 +1050,13 @@ impl<'a> Parser<'a> {
     }
 
     fn binary(&mut self, min: u8) -> Res<Expr> {
+        let before = std::mem::replace(&mut self.below, 0);
+        let e = self.chain(min)?;
+        self.below = self.below.max(before);
+        Ok(e)
+    }
+
+    fn chain(&mut self, min: u8) -> Res<Expr> {
         let lo = self.span();
         let mut l = self.unary()?;
         loop {
@@ -1021,6 +1068,7 @@ impl<'a> Parser<'a> {
                 };
                 self.done.extend(self.tight.drain(..).map(|(n, at)| (lo, n, at)));
                 l = self.mk(lo, EK::To(Box::new(l), d, k));
+                self.grow(1)?;
                 continue;
             }
             let Tok::Op(op) = *self.tok() else { return Ok(l) };
@@ -1055,10 +1103,15 @@ impl<'a> Parser<'a> {
                 }
             }
             l = self.mk(lo, EK::Bin(op, Box::new(l), Box::new(r)));
+            self.grow(2)?; // a pair of brackets and an operator in C
         }
     }
 
     fn unary(&mut self) -> Res<Expr> {
+        self.deeper(|p| p.prefixed())
+    }
+
+    fn prefixed(&mut self) -> Res<Expr> {
         let lo = self.span();
         for op in ["-", "!"] {
             if self.eat(op) {
@@ -1078,7 +1131,11 @@ impl<'a> Parser<'a> {
     fn postfix(&mut self) -> Res<Expr> {
         let lo = self.span();
         let mut e = self.atom()?;
+        let mut first = true;
         loop {
+            if !std::mem::take(&mut first) {
+                self.grow(1)?;
+            }
             let fresh = !self.nl() || self.depth > 0;
             if self.is(".") {
                 self.bump();
@@ -1266,7 +1323,7 @@ impl<'a> Parser<'a> {
                 let b = if self.eat_kw("else") {
                     if self.is_kw("if") {
                         let s = self.span();
-                        let e = self.word(s, "if")?;
+                        let e = self.deeper(|p| p.word(s, "if"))?;
                         Some(Block { span: e.span, stmts: vec![Stmt::Expr(e)] })
                     } else {
                         Some(self.block()?)
@@ -1398,9 +1455,9 @@ impl<'a> Parser<'a> {
 
     fn pattern(&mut self) -> Res<Pat> {
         let lo = self.span();
-        let mut v = vec![self.pattern_one()?];
+        let mut v = vec![self.deeper(|p| p.pattern_one())?];
         while self.eat("|") {
-            v.push(self.pattern_one()?);
+            v.push(self.deeper(|p| p.pattern_one())?);
         }
         if v.len() == 1 {
             return Ok(v.pop().unwrap());

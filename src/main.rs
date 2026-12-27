@@ -260,7 +260,17 @@ fn for_windows() -> bool {
 fn main() {
     // A program that runs in here and calls itself deeply needs a deep stack.
     #[cfg(not(target_family = "wasm"))]
-    if std::env::args().any(|a| a == "test" || a == "--direct") {
+    let direct = std::env::args().any(|a| a == "test" || a == "--direct");
+    // Every other command goes down a program that is nested, and the stack that
+    // a system gives by itself can be as small as a megabyte.
+    #[cfg(not(target_family = "wasm"))]
+    if !direct {
+        if let Ok(t) = std::thread::Builder::new().stack_size(64 << 20).spawn(start) {
+            exit(if t.join().is_ok() { 0 } else { 101 });
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    if direct {
         for mb in [1024, 256, 64] {
             run::STACK.store(mb << 20, std::sync::atomic::Ordering::Relaxed);
             if let Ok(t) = std::thread::Builder::new().stack_size(mb << 20).spawn(start) {
