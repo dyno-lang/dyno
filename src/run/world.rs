@@ -35,6 +35,10 @@ struct Motor {
     lost: bool,
     /// Which of its rules have stopped it in some test.
     missed: Vec<bool>,
+    /// The type of its value.
+    ty: Ty,
+    /// It was on before it got its last value.
+    was: bool,
 }
 
 struct Reading {
@@ -61,6 +65,9 @@ struct Sensor {
     /// A reading that changes by itself: which rate moves it, and where it is now.
     moving: Option<(i128, V)>,
     rates: Vec<(i128, usize)>,
+    /// What a reading is, without the `?`, and its two ends if it has them.
+    gives: Ty,
+    ends: Option<(V, V)>,
 }
 
 /// What a function without a body is in a test.
@@ -89,11 +96,13 @@ pub struct World {
     moves: bool,
     moved_to: f64,
     /// How old the reading was that a sensor gave last.
-    late: f64,
+    pub late: f64,
     pub moving: bool,
     ended: bool,
     finished: bool,
     checking: bool,
+    /// A run of a test for `dyno test --faults`.
+    pub trial: Option<super::faults::Trial>,
 }
 
 /// A value that a sensor is asked with, as the number its table keeps.
@@ -131,6 +140,8 @@ impl World {
                 past: vec![],
                 lost: false,
                 missed: vec![false; rules],
+                ty: f.params.first().map_or(Ty::Unit, |p| f.vars[p.0].ty.clone()),
+                was: false,
             });
         }
         let mut sensors = vec![];
@@ -155,6 +166,8 @@ impl World {
                 held: false,
                 moving: None,
                 rates,
+                gives: f.ret.as_option().unwrap_or(&f.ret).clone(),
+                ends: super::faults::ends(f.ret.as_option().unwrap_or(&f.ret), ck),
             });
         }
         let motor = |f: &FnInst| motors.iter().position(|m| m.name == own(f));
@@ -180,15 +193,68 @@ impl World {
                 found.unwrap_or(Leaf::Outside)
             })
             .collect();
-        World { motors, sensors, leaves, moves: testing && fns.iter().any(|f| f.name.contains("'rate'")), moved_to: 0.0, late: 0.0, moving: false, ended: false, finished: false, checking: false }
+        World { motors, sensors, leaves, moves: testing && fns.iter().any(|f| f.name.contains("'rate'")), moved_to: 0.0, late: 0.0, moving: false, trial: None, ended: false, finished: false, checking: false }
     }
 
     pub fn any_on(&self) -> bool {
         self.motors.iter().any(|m| m.on)
     }
 
+    /// The motors that are on, with what they have.
+    pub fn on(&self) -> Vec<(usize, V)> {
+        self.motors.iter().enumerate().filter(|m| m.1.on).map(|(i, m)| (i, m.last.clone())).collect()
+    }
+
+    pub fn motor(&self, m: usize) -> (String, Ty) {
+        (self.motors[m].name.clone(), self.motors[m].ty.clone())
+    }
+
+    pub fn sensor_name(&self, s: usize) -> String {
+        self.sensors[s].name.clone()
+    }
+
+    /// The sensors that this test has given a reading.
+    pub fn given(&self) -> Vec<usize> {
+        (0..self.sensors.len()).filter(|s| !self.sensors[*s].rows.is_empty() || self.sensors[*s].moving.is_some()).collect()
+    }
+
+    /// Every set of values that this test has given the sensor a reading for.
+    pub fn keys(&self, s: usize) -> Vec<Vec<f64>> {
+        let mut all: Vec<Vec<f64>> = vec![];
+        for r in &self.sensors[s].rows {
+            if !all.contains(&r.keys) {
+                all.push(r.keys.clone());
+            }
+        }
+        if all.is_empty() && self.sensors[s].moving.is_some() {
+            all.push(vec![]);
+        }
+        all
+    }
+
+    /// The lowest and the highest reading of a sensor whose type has them.
+    pub fn ends(&self, s: usize) -> Option<(V, V)> {
+        self.sensors[s].ends.clone()
+    }
+
+    /// The functions that say for how long a reading is good.
+    pub fn fresh(&self) -> Vec<usize> {
+        self.sensors.iter().filter_map(|s| s.fresh).collect()
+    }
+
+    /// Can this sensor go wrong this way? Only one that may give no reading
+    /// goes quiet, and only a number or a `bool` jumps.
+    pub fn can(&self, s: usize, how: super::faults::Wrong) -> bool {
+        use super::faults::Wrong;
+        match how {
+            Wrong::Quiet => self.sensors[s].maybe,
+            Wrong::Frozen => true,
+            Wrong::Jumping => matches!(self.sensors[s].gives, Ty::Int(_) | Ty::F64 | Ty::F32 | Ty::Qty(_) | Ty::Bool | Ty::Range(_)),
+        }
+    }
+
     /// Every test starts with motors that were never used and sensors without readings.
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         for s in &mut self.sensors {
             s.moving = None;
             s.rows.clear();
@@ -220,6 +286,7 @@ impl<'a> Run<'a> {
                 let v = args.swap_remove(0);
                 let i = m;
                 let m = &mut w.motors[m];
+                m.was = m.on;
                 (m.used, m.on, m.any) = (true, true, true);
                 m.last = v.clone();
                 m.log.push(v.clone());
@@ -230,6 +297,10 @@ impl<'a> Run<'a> {
                 self.move_world()?;
                 let v = args.swap_remove(0);
                 let i = m;
+                let now = self.now;
+                if let (true, Some(t)) = (self.world.motors[m].on, &mut self.world.trial) {
+                    t.last_off = now;
+                }
                 let m = &mut self.world.motors[m];
                 (m.on, m.any) = (false, true);
                 m.last = v.clone();
@@ -248,6 +319,10 @@ impl<'a> Run<'a> {
                 }
             }
             Leaf::Rest(m) => {
+                let now = self.now;
+                if let (true, Some(t)) = (self.world.motors[m].was, &mut self.world.trial) {
+                    t.last_off = now;
+                }
                 self.world.motors[m].on = false;
                 V::Unit
             }
@@ -282,6 +357,7 @@ impl<'a> Run<'a> {
                 None => NONE,
             },
             Leaf::Given(s) => {
+                self.begin();
                 let late = match args.pop() {
                     Some(V::F(late)) if late > 0.0 => late,
                     _ => 0.0,
@@ -304,6 +380,7 @@ impl<'a> Run<'a> {
                 V::Unit
             }
             Leaf::Changing(s) => {
+                self.begin();
                 if !self.world.moves {
                     return Ok(V::Unit); // no test gives a rate
                 }
@@ -346,6 +423,13 @@ impl<'a> Run<'a> {
     }
 
     fn reading(&mut self, s: usize, keys: &[f64]) -> R<Option<V>> {
+        match self.wrong(s, keys)? {
+            Some(v) => Ok(v),
+            None => self.real_reading(s, keys),
+        }
+    }
+
+    pub(super) fn real_reading(&mut self, s: usize, keys: &[f64]) -> R<Option<V>> {
         if self.world.moves && self.world.sensors[s].moving.is_some() {
             self.move_world()?;
             self.world.late = 0.0;

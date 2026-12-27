@@ -16,6 +16,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod faults;
 mod io;
 mod text;
 mod world;
@@ -355,10 +356,14 @@ pub fn able(ck: &Checker, tests: bool) -> Result<(), String> {
 }
 
 /// Runs every test, and gives the exit code.
-pub fn tests(ck: &mut Checker, src: &Sources) -> i32 {
+pub fn tests(ck: &mut Checker, src: &Sources, faults: bool) -> i32 {
     let looks = looks(ck, src);
     let fns = std::mem::take(&mut ck.insts);
-    let code = Run::new(&fns, ck, src, true, looks).all_tests();
+    let mut run = Run::new(&fns, ck, src, true, looks);
+    let code = run.all_tests();
+    if faults {
+        run.fault_tests();
+    }
     ck.insts = fns;
     code
 }
@@ -628,6 +633,9 @@ impl<'a> Run<'a> {
     }
 
     fn line(&mut self, s: &[u8]) {
+        if self.trying() {
+            return;
+        }
         let _ = self.out.write_all(s);
         let _ = self.out.write_all(b"\n");
         if self.has_motors || self.watched {
@@ -637,6 +645,10 @@ impl<'a> Run<'a> {
 
     /// `dy_panic`: the message, the motors off, and the end of the test or the program.
     fn panic_at(&mut self, loc: &str, msg: &[u8]) -> Flow {
+        if self.kept_panic(loc, msg) {
+            let _ = self.shut_down(true);
+            return Flow::Stop;
+        }
         self.flush();
         let mut line = if self.testing { b"  ".to_vec() } else { b"panic at ".to_vec() };
         line.extend(loc.bytes());
@@ -687,6 +699,7 @@ impl<'a> Run<'a> {
 
     /// `dy_sleep`: the rules of the motors hold while the program waits, too.
     fn nap(&mut self, d: f64) -> R<()> {
+        self.begin();
         if self.has_motors && self.world.any_on() {
             let end = self.clock() + d;
             loop {
@@ -695,6 +708,7 @@ impl<'a> Run<'a> {
                     return Ok(());
                 }
                 self.wait(left.min(0.005));
+                self.over()?;
                 self.check()?;
             }
         }
@@ -723,6 +737,7 @@ impl<'a> Run<'a> {
 
     /// `DY_LOOK`
     fn look(&mut self) -> R<()> {
+        self.over()?;
         if self.due {
             self.check()?;
         }
@@ -1174,7 +1189,7 @@ impl<'a> Run<'a> {
                 match &c.kind {
                     E::Bin(op, a, b) if !matches!(*op, "&&" | "||") => {
                         let (x, y) = (self.eval(fr, a)?, self.eval(fr, b)?);
-                        if !self.compare(op, &a.ty, &x, &y)? {
+                        if !self.compare(op, &a.ty, &x, &y)? && !self.counted() {
                             let mut msg = format!("assert {text}\n    left:  ").into_bytes();
                             self.show(&mut msg, &a.ty, &x, true)?;
                             msg.extend(b"\n    right: ");
@@ -1184,7 +1199,7 @@ impl<'a> Run<'a> {
                         }
                     }
                     _ => {
-                        if !matches!(self.eval(fr, c)?, V::B(true)) {
+                        if !matches!(self.eval(fr, c)?, V::B(true)) && !self.counted() {
                             return Err(self.panic(c.span, &format!("assert {text}")));
                         }
                     }

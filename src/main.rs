@@ -45,7 +45,8 @@ dyno 0.4.0
                               that takes its motors, sensors and clock from Python
   dyno fmt file.dy            put a file into the standard layout
   dyno lsp                    for an editor: mistakes as you type, types, declarations
-  dyno mcp                    for an AI agent: check, test, safety, fmt, replay and guide
+  dyno mcp                    for an AI agent: check, test, faults, safety, fmt,
+                              replay and guide
   dyno guide                  print the whole language on one page
 
 C files, objects and libraries after the program are linked into it, for
@@ -62,6 +63,8 @@ options
                file: the one that DYNO_RECORD names, or run-DATE-TIME.rec
   --host-clock take the time from `double dyno_now(void)` and
                `void dyno_sleep(double seconds)` in the linked C code
+  --faults     let `test` run every test again with one sensor gone wrong:
+               quiet, frozen or jumping, from the moment a motor is first on
   --built      let `test` build the tests into a program first, as it does
                by itself when they need C code
   --direct     let `test` run the tests without building, or say why it can't
@@ -295,7 +298,7 @@ fn start() {
                 given = Some(it.by_ref().collect());
             }
             "-o" => output = it.next(),
-            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--sim" | "--shared" | "--python" | "--record" | "--built" | "--direct" => {
+            "--release" | "--native" | "--sanitize" | "--json" | "--tests" | "--host-clock" | "--lib" | "--mcu" | "--sim" | "--shared" | "--python" | "--record" | "--built" | "--direct" | "--faults" => {
                 flags.insert(a);
             }
             "-h" | "--help" => {
@@ -330,6 +333,10 @@ fn start() {
         fail("what comes after `--` is given to the program that `dyno run` starts. A built program takes it itself: `./program name=value`");
     }
     let given = given.unwrap_or_default();
+    let faults = flags.contains("--faults");
+    if faults && (cmd != "test" || flags.contains("--built")) {
+        fail("`--faults` goes with `dyno test`, and runs the tests inside `dyno`: it can't go with `--built`");
+    }
     // a replay has the recording where the C code would be, and needs none
     let replay = cmd == "replay";
     let (recording, linked) = match (replay, linked) {
@@ -493,19 +500,20 @@ fn start() {
     if (direct && cmd != "test" && cmd != "run") || (flags.contains("--built") && cmd != "test") {
         fail("`--built` and `--direct` go with `test`");
     }
+    let direct = direct || faults;
     if direct && flags.contains("--built") {
         fail("`--built` and `--direct` are the two ways to run tests, so only one of them goes with `test`");
     }
     if direct || (cmd == "test" && TESTS_RUN_DIRECTLY && !flags.contains("--built")) {
         let able = if !linked.is_empty() {
             Err("C code is linked into it".to_string())
-        } else if let Some(f) = flags.iter().find(|f| !["--direct", "--json"].contains(&f.as_str())) {
+        } else if let Some(f) = flags.iter().find(|f| !["--direct", "--json", "--faults"].contains(&f.as_str())) {
             Err(format!("`{f}` is about the built program"))
         } else {
             run::able(&ck, testing)
         };
         match able {
-            Ok(()) => exit(if testing { run::tests(&mut ck, &src) } else { run::main(&mut ck, &src, &given) }),
+            Ok(()) => exit(if testing { run::tests(&mut ck, &src, faults) } else { run::main(&mut ck, &src, &given) }),
             Err(why) if direct => {
                 eprintln!("{file} is not run directly: {why}");
                 exit(4)
