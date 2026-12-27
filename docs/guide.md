@@ -18,6 +18,9 @@ For a first program with a motor, a sensor and its tests, six parts of this
 page are enough: "Numbers and units", "Limits", "Motors and sensors", "Time",
 "Tests" and "A whole program".
 
+The examples that this page names come with a release, in `examples` next to
+`dyno`, and are at https://github.com/dyno-lang/dyno/tree/main/examples.
+
 ## Numbers and units
 
 `int` is a whole number of 64 bits, `float` has 64 bits. There are also `i8` to
@@ -294,11 +297,13 @@ the program or in a `machine`.
 
 `sent(set_pump)` is the last value a motor got: what the program sent, or the
 `off` value if the rule refused or stopped it. Before anything was sent it is the
-`off` value too. A program can ask it as well. A loop that sends its motor a
-value in every round doesn't hear of a stop between two rounds, because the next
-call turns the motor on again: `if sent(set_pump) == 0 { ... }` before that call
-tells it. A rule can use it to look at another motor, also one that is
-declared further down:
+`off` value too. Its type is the motor's own, `Power` here. A program can ask it
+as well. A loop that sends its motor a value in every round doesn't hear of a
+stop between two rounds, because the next call turns the motor on again:
+`if sent(set_pump) == 0 { ... }` before that call tells it. Not in the first
+round, where nothing was sent yet: make the first call before the loop, or keep
+a `var` that says the motor was on. A rule can use `sent` to look at another
+motor, also one that is declared further down:
 
 ```
 motor fn set_brake(on: bool) when true off true
@@ -1047,7 +1052,8 @@ fn main() {
 }
 ```
 
-A `match` has to handle every case, `_ => ...` takes the rest. For an enum
+A `match` has to handle every case, `_ => ...` takes the rest, and one arm can
+take several: `Level.Full | Level.Ok => true`. For an enum
 whose cases hold no values, `Joint.all` is a list of every case in the order
 they are written. Lists also have
 `pop`, `clear`, `swap`, `reserve` and `copy`. `[int; 5]` has a fixed length and
