@@ -501,3 +501,12 @@ fn slow_interrupt() {
     assert_eq!(n.ends(), 0);
     assert_eq!(n.since(1), ["drive 0.3", "drive 0"]);
 }
+
+#[test]
+fn slow_crash() {
+    let exe = build("slow_crash", &["tests/ros2/slow.dy", "tests/ros2/trouble.c"]);
+    let mut n = Node::start_with(&exe, &["slow_ms:=300"]);
+    let code = n.ends();
+    assert!(code == -11 || code == -10, "{code}");
+    assert_eq!(n.since(0), ["publishing", "drive 0.3", "drive 0"]);
+}

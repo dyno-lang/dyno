@@ -557,7 +557,9 @@ struct Shared {{
 std::mutex publishing;
 void send_motors() {{
     std::lock_guard<std::mutex> hold(publishing);
-{sends}    if (last_words) said = true;
+    // Only a pass begun after the request can acknowledge every motor.
+    bool final_pass = last_words;
+{sends}    if (final_pass) said = true;
 }}
 
 // The program failed, and has given every motor its `off` value. The thread
@@ -565,7 +567,9 @@ void send_motors() {{
 void say_last_words() {{
     if (!spinning) return;
     last_words = true;
-    for (int i = 0; i < 100 && !said; i++) {{
+    // Allow for a slow send already in progress and the final send.
+    // A broken executor must not keep the process alive indefinitely.
+    for (int i = 0; i < 1000 && !said; i++) {{
         timespec t = {{0, 2000000}};
         nanosleep(&t, nullptr);
     }}
