@@ -95,10 +95,13 @@ struct Publisher {
     void publish(const M &m) {
         static std::atomic<bool> first{true};
         auto delay = stand_in::given.find("slow_ms");
-        if (delay != stand_in::given.end() && first.exchange(false)) {
-            puts("publishing");
-            fflush(stdout);
-            std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(delay->second)));
+        if (delay != stand_in::given.end()) {
+            bool initial = first.exchange(false);
+            if (initial) {
+                puts("publishing");
+                fflush(stdout);
+            }
+            if (initial || stand_in::given.count("slow_all")) std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(delay->second)));
         }
         std::lock_guard<std::mutex> hold(stand_in::out);
         printf("%s ", topic.c_str());

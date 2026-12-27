@@ -510,3 +510,24 @@ fn slow_crash() {
     assert!(code == -11 || code == -10, "{code}");
     assert_eq!(n.since(0), ["publishing", "drive 0.3", "drive 0"]);
 }
+
+#[test]
+fn slow_hang() {
+    let exe = build("slow_hang", &["tests/ros2/slow.dy", "tests/ros2/trouble.c"]);
+    let mut n = Node::start_with(&exe, &["slow_ms:=300", "hang:=true", "slow_all:=true"]);
+    assert_eq!(n.ends(), 101, "{:?}", n.said.lock().unwrap());
+    assert_eq!(n.since(0), ["publishing", "drive 0.3", "drive 0"]);
+    assert!(n.said.lock().unwrap().contains("stuck"));
+}
+
+#[test]
+fn slow_hang_interrupt() {
+    let exe = build("slow_hang_interrupt", &["tests/ros2/trouble.dy", "tests/ros2/trouble.c"]);
+    let mut n = Node::start_with(&exe, &["slow_ms:=300"]);
+    n.pass(HALF, &["lid_closed 1"]);
+    n.say("start\nhang");
+    assert!(n.wait(LONG, &[], 0, "publishing").is_some());
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+    assert_eq!(n.since(1), ["fan 40", "fan 0"]);
+}

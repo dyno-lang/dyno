@@ -404,6 +404,7 @@ impl Gen<'_> {
             format!(
                 "    // Every call into the program is made on this thread. While a motor is
     // on, the program wants one at least every 50 ms.
+    std::atomic<bool> done{{false}};
     std::thread program([&] {{
         while (rclcpp::ok()) {{
             bool asked = false;
@@ -411,8 +412,13 @@ impl Gen<'_> {
             std::this_thread::sleep_for(10ms);
         }}
         {w}_dyno_stop();
+        done = true;
     }});
     rclcpp::spin(node);
+    // Shutdown has sent the off values. The watchdog is done too,
+    // so it cannot wake a call stuck in a driver.
+    for (int i = 0; i < 100 && !done; i++) std::this_thread::sleep_for(1ms);
+    if (!done) std::_Exit(0);
     program.join();
 "
             )
