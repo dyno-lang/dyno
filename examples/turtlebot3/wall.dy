@@ -1,0 +1,115 @@
+// A TurtleBot3 that drives up to a wall and stops half a metre before it.
+// `dyno ros2 wall.dy` makes it a node on the topics the robot already has.
+//
+//   dyno test wall.dy
+
+// What the motors of the Burger can do.
+type Speed = -0.22m/s..=0.22m/s
+
+// The laser scanner has a ray for every degree. They are counted to the left,
+// from straight ahead.
+sensor fn ahead() -> m? fresh 1s
+    topic "scan" sensor_msgs/LaserScan.ranges[0]
+
+sensor fn left() -> m? fresh 1s
+    topic "scan" sensor_msgs/LaserScan.ranges[20]
+
+sensor fn right() -> m? fresh 1s
+    topic "scan" sensor_msgs/LaserScan.ranges[340]
+
+// A reading may be a second old, and at 0.22 m/s the robot is 22 cm further
+// by then. So forward ends half a metre before whatever is ahead.
+motor fn drive(v: Speed)
+    when v <= 0m/s || ahead() > 0.5m
+    when v <= 0m/s || left() > 0.4m
+    when v <= 0m/s || right() > 0.4m
+    off 0m/s
+    topic "cmd_vel" geometry_msgs/Twist.linear.x
+
+setting speed: Speed = 0.15m/s
+
+// True when something is in the way, false when the scanner was quiet for
+// three seconds.
+fn to_the_wall() -> bool {
+    var quiet = 0
+    every 100ms {
+        // Nothing here looks for the wall. The rules of `drive` say no.
+        if drive(speed) {
+            quiet = 0
+            continue
+        }
+        if ahead() != none { return true }
+        quiet += 1
+        if quiet == 30 { return false }
+    }
+}
+
+fn main() {
+    if to_the_wall() {
+        print("stopped, something is in the way")
+    } else {
+        print("the laser scanner is quiet")
+    }
+}
+
+test "it stops half a metre before the wall" {
+    given ahead() = 2m
+    given left() = 2.1m
+    given right() = 2.1m
+    assert drive(0.15m/s)
+    given ahead() = 0.5m
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+}
+
+test "something at a side stops it too" {
+    given ahead() = 2m
+    given left() = 2m
+    given right() = 2m
+    assert drive(0.15m/s)
+    given right() = 0.3m
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+    given right() = 2m
+    assert drive(0.15m/s)
+    given left() = 0.3m
+    sleep(10ms)
+    assert sent(drive) == 0m/s
+}
+
+test "back is allowed at the wall" {
+    given ahead() = 0.3m
+    given left() = 0.3m
+    given right() = 0.3m
+    assert !drive(0.15m/s)
+    assert drive(-0.1m/s)
+}
+
+test "a scanner that went quiet stops it" {
+    given ahead() = 2m
+    given left() = 2m
+    given right() = 2m
+    assert drive(0.15m/s)
+    given ahead() = none
+    sleep(900ms)
+    assert sent(drive) == 0.15m/s
+    sleep(200ms)
+    assert sent(drive) == 0m/s
+}
+
+test "the whole drive" {
+    given ahead() = 2m changing by -sent(drive)
+    given left() = 2.1m
+    given right() = 2.1m
+    assert to_the_wall()
+    assert sent(drive) == 0m/s
+    assert all_sent(drive).any(fn(v) { v == 0.15m/s })
+}
+
+test "no scanner" {
+    given ahead() = none
+    given left() = none
+    given right() = none
+    assert !to_the_wall()
+    assert all_sent(drive).all(fn(v) { v == 0m/s })
+}
