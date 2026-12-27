@@ -6,6 +6,10 @@ on:
     branches: ["**"]
     paths: [install.sh, install.ps1, .github/workflows/install.yml]
   workflow_dispatch:
+    inputs:
+      live:
+        description: also the lines that dyno-lang.org gives
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -68,3 +72,38 @@ jobs:
           dyno run "$env:LOCALAPPDATA\dyno\examples\arm.dy"
           if ($LASTEXITCODE) { exit 1 }
           dyno test "$env:LOCALAPPDATA\dyno\examples\tank.dy"
+
+  # The lines as the page gives them. By hand, because the site gets its copy
+  # of the scripts after a push here.
+  live:
+    if: ${{ inputs.live }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, shell: bash }
+          - { os: ubuntu-24.04-arm, shell: bash }
+          - { os: macos-latest, shell: bash }
+          - { os: windows-latest, shell: pwsh }
+          - { os: windows-latest, shell: powershell }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: the site has the scripts that are here
+        shell: bash
+        run: |
+          curl -fsSL https://dyno-lang.org/install.sh | cmp - install.sh
+          curl -fsSL https://dyno-lang.org/install.ps1 | cmp - install.ps1
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://dyno-lang.org/install.sh | sh
+          ~/.local/bin/dyno run ~/.dyno/examples/arm.dy
+      - if: runner.os == 'Windows'
+        run: |
+          irm https://dyno-lang.org/install.ps1 | iex
+          dyno run "$env:LOCALAPPDATA\dyno\examples\arm.dy"
+          if ($LASTEXITCODE) { exit 1 }
