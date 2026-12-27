@@ -21,11 +21,11 @@ const BEFORE_BLOCK: &[&str] = &["if", "else", "while", "for", "match", "within",
 /// Words that are names in one place and part of the language in another. In
 /// front of a bracket they stay the way they were written. A new word of this
 /// kind belongs here.
-const WORDS: &[&str] = &["when", "off", "on", "fresh", "given", "after", "changing", "by", "never", "together", "arena", "parallel"];
+const WORDS: &[&str] = &["when", "off", "on", "fresh", "given", "after", "late", "changing", "by", "never", "together", "arena", "parallel", "topic", "stamped"];
 
 /// The lines under a `motor fn` or `sensor fn` that start with one of these
 /// belong to it, and stand one step in.
-const TAIL: &[&str] = &["when", "off", "fresh"];
+const TAIL: &[&str] = &["when", "off", "fresh", "topic"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Role {
@@ -187,6 +187,8 @@ fn roles(all: &[T], from: usize, to: usize, units: &HashSet<&str>) -> Vec<Role> 
                 // next to a number it could become part of it
                 "." if (i > 0 && number(line[i - 1].tok)) || line.get(i + 1).is_some_and(|n| number(n.tok)) => Asis,
                 "." => Tight,
+                // the name of a message: `topic "cmd_vel" geometry_msgs/Twist.linear.x`
+                "/" if word(line[0].tok) == "topic" && matches!(line.get(1).map(|t| t.tok), Some(Tok::Str(_))) => Tight,
                 "-" | "!" => {
                     let lead = word(line.get(i.wrapping_sub(1)).map_or(&Tok::Eof, |p| p.tok));
                     if i == 0 {
