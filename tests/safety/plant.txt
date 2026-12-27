@@ -1,0 +1,92 @@
+set_pump(power: Power)  tests/safety/plant.dy:14
+    range   0..=100
+    off     0, also when the program ends, fails or crashes
+    rule    power == 0 || (lid_closed() && water_level() > 5cm)
+            asks lid_closed, water_level
+            without a reading of water_level: holds only while power == 0
+
+hoist(v: Speed)  tests/safety/plant.dy:18
+    range   -0.5m/s..=0.5m/s
+    off     0m/s, also when the program ends, fails or crashes
+    rule 1  v == 0m/s || door_closed()
+            asks door_closed
+    rule 2  v <= 0m/s || height() < 3m
+            asks height
+            without a reading of height: holds only while v <= 0m/s
+    rule 3  v >= 0m/s || (height() else 1m) > 0m
+            asks height
+            without a reading of height: takes 1m
+
+swing(j: Joint, v: Rate)  tests/safety/plant.dy:24
+    one for each of Joint.Pan, Joint.Tilt
+    range   -0.5rad/s..=0.5rad/s
+    off     0rad/s, also when the program ends, fails or crashes
+    rule    v == 0rad/s || abs(angle(j)) < 1rad
+            asks angle(j)
+            without a reading of angle(j): holds only while v == 0rad/s
+
+set_brake(on: bool)  tests/safety/plant.dy:28
+    off     true, also when the program fails or crashes
+    rule    none: `when true`
+
+set_speed(v: Speed)  tests/safety/plant.dy:29
+    range   -0.5m/s..=0.5m/s
+    off     0m/s, also when the program ends, fails or crashes
+    rule    v == 0m/s || !sent(set_brake)
+            asks what set_brake was sent
+
+lamp(l: Power)  tests/safety/plant.dy:33
+    range   0..=100
+    off     0, also when the program ends, fails or crashes
+    rule 1  l == 0 || (lid_closed() && water_level() > 5cm) || l == 1
+            asks lid_closed, water_level
+            without a reading of water_level: holds only while l == 0 || (!lid_closed() && l == 1)
+    rule 2  l == 0 || low() || l < 5
+            asks height
+            without a reading of height: `low` says what that means
+    rule 3  l == 0 || (if l > 50 { height() > 1m } else { true })
+            asks height
+            without a reading of height: not said here
+    rule 4  lid_closed() || !lid_closed()
+            asks lid_closed
+
+sensors
+    lid_closed() -> bool  tests/safety/plant.dy:7
+        always answers
+        asked for set_pump
+        asked for lamp, rules 1 and 4
+    water_level() -> cm?  tests/safety/plant.dy:8
+        fresh 500ms
+        asked for set_pump
+        asked for lamp, rule 1
+    door_closed() -> bool  tests/safety/plant.dy:9
+        always answers
+        asked for hoist, rule 1
+    height() -> m?  tests/safety/plant.dy:10
+        fresh 300ms
+        asked for hoist, rules 2 and 3
+        asked for lamp, rules 2 and 3
+    angle(j: Joint) -> rad?  tests/safety/plant.dy:11
+        one for each of Joint.Pan, Joint.Tilt
+        fresh 600ms
+        asked for swing
+    spare() -> m?  tests/safety/plant.dy:12
+        fresh 1s
+
+A reading runs out when it is as old as `fresh` says, and a rule that asks it is
+then without one. The rules of a motor that is on are looked at every 5 ms.
+
+the motors get their `off` values in this order: set_pump, hoist, swing, set_brake, set_speed, lamp
+
+worth a look
+    tests/safety/plant.dy:7  `lid_closed` always answers, so a rule can't tell when it has stopped measuring. With `-> bool?` and `fresh` a reading can run out
+    tests/safety/plant.dy:9  `door_closed` always answers, so a rule can't tell when it has stopped measuring. With `-> bool?` and `fresh` a reading can run out
+    tests/safety/plant.dy:12  no rule asks `spare`
+    tests/safety/plant.dy:21  rule 3 of `hoist` goes on without a reading of `height`: it takes `1m` then
+    tests/safety/plant.dy:28  `set_brake` has no rule. Only the program stops it, and the end of the program
+    tests/safety/plant.dy:28  `set_brake` gets its `off` value only when the program fails or crashes. It keeps what it has when `main` ends
+    tests/safety/plant.dy:35  rule 2 of `lamp` asks `height` through `low`, and `low` says what a missing reading means
+    tests/safety/plant.dy:36  rule 3 of `lamp` asks `height` inside an `if` or a `match`, so this page can't say in one line what a missing reading leaves of it
+
+This page is read off the declarations. It doesn't say that the rules are the
+right ones for the robot, or that the C code does what it is told.

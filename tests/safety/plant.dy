@@ -1,0 +1,73 @@
+type Power = 0..=100
+type Speed = -0.5m/s..=0.5m/s
+type Rate = -0.5rad/s..=0.5rad/s
+
+enum Joint { Pan, Tilt }
+
+sensor fn lid_closed() -> bool
+sensor fn water_level() -> cm? fresh 500ms
+sensor fn door_closed() -> bool
+sensor fn height() -> m? fresh 300ms
+sensor fn angle(j: Joint) -> rad? fresh 600ms
+sensor fn spare() -> m? fresh 1s
+
+motor fn set_pump(power: Power)
+    when power == 0 || (lid_closed() && water_level() > 5cm)
+    off 0
+
+motor fn hoist(v: Speed)
+    when v == 0m/s || door_closed()
+    when v <= 0m/s || height() < 3m
+    when v >= 0m/s || (height() else 1m) > 0m
+    off 0m/s
+
+motor fn swing(j: Joint, v: Rate)
+    when v == 0rad/s || abs(angle(j)) < 1rad
+    off 0rad/s
+
+motor fn set_brake(on: bool) when true off true on crash
+motor fn set_speed(v: Speed) when v == 0m/s || !sent(set_brake) off 0m/s
+
+fn low() -> bool { (height() else 9m) < 1m }
+
+motor fn lamp(l: Power)
+    when l == 0 || (lid_closed() && water_level() > 5cm) || l == 1
+    when l == 0 || low() || l < 5
+    when l == 0 || (if l > 50 { height() > 1m } else { true })
+    when lid_closed() || !lid_closed()
+    off 0
+
+fn main() {}
+
+// what the report says a quiet sensor leaves of a rule is what happens
+
+test "the pump without a level" {
+    given lid_closed() = true
+    given water_level() = none
+    assert !set_pump(60)
+    assert set_pump(0)
+}
+
+test "the hoist without a height" {
+    given door_closed() = true
+    given height() = none
+    assert !hoist(0.2m/s)
+    assert hoist(-0.2m/s)
+}
+
+test "a joint without its angle" {
+    given angle(Joint.Pan) = none
+    given angle(Joint.Tilt) = 0.2rad
+    assert !swing(Joint.Pan, 0.2rad/s)
+    assert swing(Joint.Tilt, 0.2rad/s)
+}
+
+test "the lamp without a level" {
+    given height() = 0.5m
+    given water_level() = none
+    given lid_closed() = false
+    assert lamp(1)
+    given lid_closed() = true
+    assert !lamp(1)
+    assert lamp(0)
+}
