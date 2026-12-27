@@ -1,9 +1,10 @@
 //! `dyno lsp` answers an editor over stdin and stdout, in the Language Server
 //! Protocol: what is wrong in a file as it is typed, what type the thing under
-//! the cursor has, and where a name is declared.
+//! the cursor has, where a name is declared, and the file in the standard layout.
 use crate::ast::Program;
 use crate::check::{Checker, Seen};
 use crate::diag::*;
+use crate::fmt;
 use crate::parser;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
@@ -920,6 +921,7 @@ impl Server {
                         ("textDocumentSync", map([("openClose", J::Bool(true)), ("change", J::Num(1.0)), ("save", J::Bool(true))])),
                         ("hoverProvider", J::Bool(true)),
                         ("definitionProvider", J::Bool(true)),
+                        ("documentFormattingProvider", J::Bool(true)),
                     ]),
                 ),
                 ("serverInfo", map([("name", text("dyno")), ("version", text(env!("CARGO_PKG_VERSION")))])),
@@ -946,6 +948,15 @@ impl Server {
                     }
                     None => J::Null,
                 })
+            }
+            "textDocument/formatting" => {
+                let path = params.get("textDocument").get("uri").str().and_then(path_of);
+                let Some(text) = path.and_then(|p| self.open.get(&key(&p))) else { return Ok(J::Null) };
+                // what `dyno fmt` would leave alone stays: a text that can't be laid out, or that is already
+                Ok(J::List(match fmt::layout(text) {
+                    Ok(laid) if laid != *text && fmt::same(text, &laid) => vec![map([("range", range(text, 0, text.len())), ("newText", J::Str(laid))])],
+                    _ => vec![],
+                }))
             }
             _ => Err((-32601, format!("dyno lsp doesn't answer `{method}`"))),
         }

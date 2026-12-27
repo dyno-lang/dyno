@@ -59,7 +59,8 @@ and its rules, and what is left of each rule while a sensor has no reading.
 frozen or jumping, and marks the runs where a motor was still on at the end.
 
 For editors there is `dyno lsp`: the compiler's mistakes while you type, the
-type of what the cursor is on, and where a name is declared.
+type of what the cursor is on, where a name is declared, and the layout of
+`dyno fmt`.
 [editors](editors) says how to point an editor at it, and has an extension for
 VS Code with colours.
 
