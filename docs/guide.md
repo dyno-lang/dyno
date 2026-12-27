@@ -681,7 +681,9 @@ sensor fn angle(j: Joint) -> rad? fresh 300ms
   and in a test the motor and the sensor are what they were.
 
 `topic` lines are new. They are tried in ROS 2 Humble and Jazzy on Linux,
-against a script that plays the other side, and no robot has run with them yet.
+against a script that plays the other side, and in Humble with a TurtleBot3
+that Gazebo plays: `examples/turtlebot3` reads three rays of its `LaserScan`
+and writes its `Twist`. No real robot has run with them yet.
 
 `examples/ros2` is a package made this way, with a test that plays the topics
 around it. It is tried in ROS 2 Humble and Jazzy, on Linux. On a real robot a
