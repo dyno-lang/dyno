@@ -1,0 +1,22 @@
+// Runs for a third of a second with its motor on. tests/tape/late.c sends it a
+// signal at the worst moment: when a part of its recording has just been written.
+type Speed = -1m/s..=1m/s
+
+sensor fn range_ahead() -> m? fresh 200ms
+
+motor fn drive(v: Speed)
+    when v <= 0m/s || range_ahead() > 0.5m
+    off 0m/s
+
+extern fn count(i: int) -> int
+
+fn main() {
+    var seen = 0
+    for i in 0..60 {
+        let _ = drive(0.5m/s)
+        seen += count(i)
+        sleep(5ms)
+    }
+    drive(0m/s)
+    print("saw {seen}")
+}

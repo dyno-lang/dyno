@@ -193,3 +193,34 @@ fn in_a_test() {
     assert_eq!(c, 0, "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A signal that comes while a part of the recording is written. The part is on
+/// the recording once, and after a pause the program goes on as if nothing was.
+#[test]
+#[cfg(unix)]
+fn signal_in_a_write() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = room("late");
+    let exe = dir.join("late");
+    let (code, _, err) = run(dyno().arg("build").arg(here().join("late.dy")).arg(here().join("late.c")).arg("--record").arg("-o").arg(&exe));
+    assert_eq!(code, 0, "{err}");
+    for name in ["QUIT", "TSTP"] {
+        let rec = dir.join(format!("{name}.rec"));
+        let p = Command::new(&exe).env("AT", name).env("DYNO_RECORD", &rec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        if name == "TSTP" {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            assert!(Command::new("kill").args(["-CONT", &p.id().to_string()]).status().unwrap().success());
+        }
+        let o = p.wait_with_output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        match name {
+            "TSTP" => assert!(o.status.success() && out == "saw 1770\n", "after the pause: {:?} {out}\n{err}", o.status),
+            _ => assert_eq!(o.status.signal(), Some(3), "{out}\n{err}"),
+        }
+        let text = std::fs::read_to_string(&rec).unwrap();
+        assert_eq!((text.matches("\nstop outside ").count(), text.matches("\nend\n").count()), (1, 1), "{name}");
+        let (code, _, said) = replay(&here().join("late.dy"), &rec);
+        assert!(code == 0 && said.contains("It ended as it did then: it was stopped from outside"), "{name}: {code}\n{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

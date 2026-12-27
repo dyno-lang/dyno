@@ -172,6 +172,7 @@ static volatile bool dy_ended;
 #ifdef DY_RECORD
 #ifndef _WIN32
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 #endif
 #ifndef O_BINARY
@@ -185,6 +186,15 @@ static volatile size_t dy_rec_whole, dy_rec_at;
 static double dy_rec_start, dy_rec_saved;
 
 static void dy_rec_save(void) {
+#ifndef _WIN32
+    // A signal comes when `write` is just done, and what it does writes too. It
+    // has to wait until it is noted here what is in the file: a part would be
+    // there twice, and a program that goes on after a pause would count wrong.
+    // If the disk hangs, another thread turns the motors off all the same.
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+#endif
     size_t done = 0, n = dy_rec_whole;
     while (done < n) {
         long k = (long)write(dy_rec_fd, dy_rec_buf + done, (unsigned)(n - done));
@@ -194,6 +204,9 @@ static void dy_rec_save(void) {
     memmove(dy_rec_buf, dy_rec_buf + n, dy_rec_at - n);
     dy_rec_at -= n;
     dy_rec_whole = 0;
+#ifndef _WIN32
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+#endif
 }
 static void dy_rec_text(const char *s) {
     size_t n = strlen(s);
