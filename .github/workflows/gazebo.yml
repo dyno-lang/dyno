@@ -1,0 +1,39 @@
+# Drives the TurtleBot3 of Gazebo to a wall with the node that `dyno ros2`
+# writes for examples/turtlebot3, and looks at where the robot stops.
+name: gazebo
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  turtlebot3:
+    runs-on: ubuntu-latest
+    container: ros:humble
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: install Rust, Gazebo and the TurtleBot3
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl
+          apt-get install -y ros-humble-turtlebot3-gazebo
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cargo build --release
+      - name: the rules of the example
+        run: target/release/dyno test examples/turtlebot3/wall.dy
+      - name: write the package and build it
+        run: |
+          mkdir -p ws/src
+          target/release/dyno ros2 examples/turtlebot3/wall.dy -o ws/src/wall
+          source /opt/ros/humble/setup.bash
+          cd ws && colcon build --event-handlers console_direct+
+      - name: to the wall in Gazebo
+        run: |
+          source /opt/ros/humble/setup.bash
+          python3 examples/turtlebot3/test/drive.py ws/install/wall/lib/wall/wall_node
