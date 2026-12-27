@@ -227,12 +227,41 @@ def pace():
         print(f"pace, {param}: the node didn't start")
 
 
+def first():
+    # `main` asks its sensor before anything else: the node lets it start
+    # when the topic has spoken
+    out = Outside("first")
+    out.listen(Float64, "drive")
+    far = (out.pub(Float64, "range_ahead"), Float64(data=2.0))
+    out.start()
+    out.wait(1.5)
+    if out.got or out.child.poll() is not None:
+        out.fail("`main` started before its topic had spoken")
+    out.feed = [far]
+    if not out.wait(30, lambda: 0.3 in out.got):
+        out.fail("it didn't drive when its topic spoke")
+    out.child.send_signal(signal.SIGINT)
+    out.ends(0)
+    out.close()
+    print("first: `main` waited for its topic")
+    # no longer than it is told to: then the program starts without it
+    out = Outside("first")
+    out.listen(Float64, "drive")
+    out.start(["wait_for_topics:=0.5"])
+    out.ends(0, "nothing came on `range_ahead`")
+    if out.got:
+        out.fail(f"its motor got {out.got}")
+    out.close()
+    print("first: it started without its topic after half a second")
+
+
 def main():
     rclpy.init()
     wall()
     blink()
     trouble()
     pace()
+    first()
     print("ok")
 
 

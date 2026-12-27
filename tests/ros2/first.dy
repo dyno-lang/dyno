@@ -1,0 +1,21 @@
+// A program that asks its sensor once before anything else. The node lets
+// `main` start when the topic has spoken.
+
+type Speed = -0.5m/s..=0.5m/s
+
+sensor fn range_ahead() -> m? fresh 300ms
+
+motor fn drive(v: Speed)
+    when v == 0m/s || range_ahead() > 0.5m
+    off 0m/s
+
+fn main() {
+    if range_ahead() == none {
+        print("blind at the start")
+        return
+    }
+    while true {
+        let _ = drive(0.3m/s)
+        sleep(10ms)
+    }
+}

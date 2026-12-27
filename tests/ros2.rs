@@ -260,6 +260,31 @@ fn settings() {
     }
 }
 
+/// `main` starts when every topic that a sensor reads has spoken, or when the
+/// node has waited for as long as it was told.
+#[test]
+fn waits() {
+    let exe = build("first", &["tests/ros2/first.dy"]);
+    let mut n = Node::start(&exe);
+    n.pass(HALF, &[]);
+    assert!(n.since(0).is_empty(), "{:?}", n.since(0));
+    assert!(n.wait(LONG, FAR, 0, "drive 0.3").is_some(), "{:?}", n.since(0));
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+
+    let mut n = Node::start_with(&exe, &["wait_for_topics:=0.2"]);
+    assert_eq!(n.ends(), 0);
+    assert_eq!(n.since(0), ["blind at the start"]);
+    assert!(n.said.lock().unwrap().contains("nothing came on `range_ahead` in 0.2 s"), "{:?}", n.said.lock().unwrap());
+
+    // Ctrl+C while it waits
+    let mut n = Node::start(&exe);
+    n.pass(Duration::from_millis(200), &[]);
+    n.ctrl_c();
+    assert_eq!(n.ends(), 0);
+    assert!(n.since(0).is_empty(), "{:?}", n.since(0));
+}
+
 /// Each one of a group is a topic of its own.
 #[test]
 fn group() {
