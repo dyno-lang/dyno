@@ -1909,6 +1909,7 @@ dyno ros2 file.dy             write a ROS 2 package with the program as a node
 dyno sim file.dy              build it for a simulator: motors, sensors and clock from Python
 dyno fmt file.dy              put a file into the layout of this page
 dyno lsp                      a language server, for an editor
+dyno mcp                      tools for an AI agent: check, test, fmt, replay, guide
 dyno guide                    print this page
 ```
 
@@ -1931,8 +1932,8 @@ the tests. `--host-clock` takes the time from two C functions, `dyno_now` and
 `dyno_sleep`.
 
 `dyno fmt arm.dy hand.dy` rewrites each file in one layout, the one on this
-page: four spaces for every bracket that is open, the `when`, `off` and `fresh`
-lines one step under their `motor fn` or `sensor fn`, one space around `=`,
+page: four spaces for every bracket that is open, the `when`, `off`, `fresh`
+and `topic` lines one step under their `motor fn` or `sensor fn`, one space around `=`,
 `->`, `==` and the other operators, one after a comma and a colon, nothing at
 the end of a line and never two blank lines in a row. Your line breaks, your
 comments and your texts stay as you wrote them. It never changes what a program
@@ -1950,8 +1951,32 @@ of what the cursor is on, with its unit and its frame, and the place where a
 name is declared. It reads the text from the editor and not from the disk, so
 nothing has to be saved first.
 
+`dyno mcp` gives the compiler to an AI agent as tools. It speaks the Model
+Context Protocol over its input and output, one JSON message on a line. A
+client starts it with a config like this:
+
+```
+{"mcpServers":{"dyno":{"command":"dyno","args":["mcp"]}}}
+```
+
+There are five tools. `check` looks for mistakes in a file or in a program
+given as text, and answers with one line of JSON for each, as `--json` prints
+them. `test` runs the tests and gives back what they printed. `fmt` gives a
+program back in the layout of this page. `guide` gives this page, or one
+section of it by the name of its heading. `replay` plays a recording.
+
+No tool runs a program: a program can read files and open sockets, and tests
+and replays can't. Each tool starts `dyno` again, so a test that never ends
+costs one answer. `test` and `replay` are stopped after 60 seconds, the others
+after 20. A program given as text stands alone, so a `use` line finds no file:
+give the path of a program that has more than one file. A path is a `.dy` file.
+The server takes one message at a time, and it was tried by hand against the
+pages of the protocol and in the tests here, not with an agent's own client.
+
 `dyno` can also be built as WebAssembly, with
 `cargo build --release --target wasm32-wasip1`, and then runs in a browser. No
 C compiler can be called from in there, so `dyno run` and `dyno test` always
-take the direct way, and a file that needs C code is told why. [play](../play)
-has the JavaScript it needs around it, and says what else differs.
+take the direct way, and a file that needs C code is told why. There is no
+`dyno mcp` in there either, because nothing can be started from in there.
+[play](../play) has the JavaScript it needs around it, and says what else
+differs.
