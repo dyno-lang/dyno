@@ -588,7 +588,6 @@ fn main() {
 #[test]
 fn a_listener_again() {
     let dir = room("again");
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let text = "fn main() ! str {
     let server = tcp_listen(PORT)?
     let conn = tcp_connect(\"127.0.0.1:PORT\", 5s)?
@@ -598,7 +597,15 @@ fn a_listener_again() {
     }
 }
 ";
-    let p = program(&dir, "again.dy", &text.replace("PORT", &port.to_string()));
+    // a port that is free now can be somebody else's a moment later
+    let free = || program(&dir, "again.dy", &text.replace("PORT", &TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string()));
+    let mut p = free();
+    for _ in 0..4 {
+        if !run(dyno().arg("run").arg(&p).current_dir(&dir)).2.contains(": taken") {
+            break;
+        }
+        p = free();
+    }
     for _ in 0..3 {
         let (code, out, err) = both(&p, &dir, || {});
         assert_eq!((code, out.as_str()), (0, "[120]"), "{err}");
