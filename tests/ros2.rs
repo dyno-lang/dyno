@@ -46,6 +46,8 @@ struct Node {
     said: Arc<Mutex<String>>,
     /// when the node was last told something
     told: Instant,
+    /// the test went a tenth of a second without looking
+    gap: bool,
 }
 
 const LONG: Duration = Duration::from_secs(10);
@@ -74,13 +76,24 @@ impl Node {
             }
         });
         let to = child.stdin.take().unwrap();
-        Node { child, to, got, said, told: Instant::now() }
+        Node { child, to, got, said, told: Instant::now(), gap: false }
     }
 
     fn say(&mut self, line: &str) {
         self.told = Instant::now();
         // a node that has ended takes nothing
         let _ = writeln!(self.to, "{line}");
+    }
+
+    fn check_watcher(&self) -> Result<(), &'static str> {
+        let stuck = "stuck for a tenth of a second";
+        if self.said.lock().unwrap().contains(stuck) { Err(stuck) } else { Ok(()) }
+    }
+
+    fn wait_through(&mut self, feed: &[&str], mark: usize, want: &str) -> Result<Option<Instant>, &'static str> {
+        let got = self.wait(LONG, feed, mark, want);
+        self.check_watcher()?;
+        Ok(got)
     }
 
     fn mark(&self) -> usize {
@@ -95,9 +108,13 @@ impl Node {
     /// it came at, when the node publishes `want` after the mark.
     fn wait(&mut self, time: Duration, feed: &[&str], mark: usize, want: &str) -> Option<Instant> {
         let end = Instant::now() + time;
-        let mut next = Instant::now();
+        let mut last = Instant::now();
+        let mut next = last;
         while Instant::now() < end {
-            if Instant::now() >= next {
+            let now = Instant::now();
+            self.gap |= now - last >= Duration::from_millis(100);
+            last = now;
+            if now >= next {
                 for line in feed {
                     self.say(line);
                 }
@@ -152,60 +169,81 @@ const FAR: &[&str] = &["range_ahead 2"];
 const NEAR: &[&str] = &["range_ahead 0.2"];
 const HALF: Duration = Duration::from_millis(500);
 
+// Only the watcher or a gap on our own clock can ask for another run.
+fn through(exe: &Path, test: impl Fn(&mut Node, bool) -> Result<(), &'static str>) {
+    for _ in 0..4 {
+        if test(&mut Node::start(exe), true).is_ok() {
+            return;
+        }
+    }
+    test(&mut Node::start(exe), false).unwrap();
+}
+
 /// The functions the program exports are topics.
 #[test]
 fn exports() {
-    let mut n = Node::start(&build("base", &["examples/ros2/base.dy"]));
+    through(&build("base", &["examples/ros2/base.dy"]), try_exports);
+}
+
+fn try_exports(n: &mut Node, again: bool) -> Result<(), &'static str> {
     n.pass(HALF, FAR);
 
     // far from the wall, a command reaches the motor
     n.say("go 0.3");
-    assert!(n.wait(LONG, FAR, 0, "drive 0.3").is_some(), "a command inside the rule didn't reach the motor: {:?}", n.since(0));
+    assert!(n.wait_through(FAR, 0, "drive 0.3")?.is_some(), "a command inside the rule didn't reach the motor: {:?}", n.since(0));
 
     // and nothing more is published while nothing changes
     let mark = n.mark();
     n.pass(HALF, FAR);
+    n.check_watcher()?;
     assert_eq!(n.since(mark), [""; 0]);
 
     // somebody who starts to listen later is told what the motor has
     n.say("listeners 2");
-    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+    assert!(n.wait_through(FAR, mark, "drive 0.3")?.is_some());
 
     // the wall comes near, and nobody says stop
     let mark = n.mark();
-    assert!(n.wait(LONG, NEAR, mark, "drive 0").is_some(), "the motor wasn't stopped near the wall");
+    assert!(n.wait_through(NEAR, mark, "drive 0")?.is_some(), "the motor wasn't stopped near the wall");
     assert_eq!(n.since(mark), ["drive 0"]);
 
     // near the wall a command is refused
     let mark = n.mark();
     n.say("go 0.3");
-    assert!(n.wait(LONG, NEAR, mark, "drive 0").is_some());
+    assert!(n.wait_through(NEAR, mark, "drive 0")?.is_some());
     n.pass(HALF, NEAR);
     assert!(!n.since(mark).contains(&"drive 0.3".to_string()));
     assert!(n.said.lock().unwrap().contains("`go` said no"));
 
     // the range topic goes quiet while the base drives
     n.pass(HALF, FAR);
+    n.gap = false;
     let mark = n.mark();
     n.say("go 0.3");
-    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+    assert!(n.wait_through(FAR, mark, "drive 0.3")?.is_some());
     // From the last reading that was sent, and not from now: a machine that
     // stands still for a moment makes that reading old before this line.
     let last = n.told;
-    let stopped = n.wait(LONG, &[], mark, "drive 0").expect("the motor kept running without readings");
+    let stopped = n.wait_through(&[], mark, "drive 0")?.expect("the motor kept running without readings");
     // `fresh 300ms` in base.dy
     let took = stopped - last;
+    if again && n.gap && took < Duration::from_millis(280) {
+        return Err("a gap while timing the last reading");
+    }
     assert!(took >= Duration::from_millis(280), "stopped {took:?} after the last reading, and one is good for 300 ms");
 
     // Ctrl+C while the base drives
     n.pass(HALF, FAR);
     let mark = n.mark();
     n.say("go 0.3");
-    assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some());
+    assert!(n.wait_through(FAR, mark, "drive 0.3")?.is_some());
     let mark = n.mark();
     n.ctrl_c();
-    assert_eq!(n.ends(), 0, "said {:?}", n.said.lock().unwrap());
+    let code = n.ends();
+    n.check_watcher()?;
+    assert_eq!(code, 0, "said {:?}", n.said.lock().unwrap());
     assert_eq!(n.since(mark), ["drive 0"]);
+    Ok(())
 }
 
 /// examples/pincer1/arm.dy as a node: it waits for its topics, moves its
@@ -372,27 +410,32 @@ fn main_runs() {
 fn other_signals() {
     let exe = build("ended", &["tests/ros2/wall.dy"]);
     for s in ["HUP", "QUIT", "PIPE", "ALRM", "USR1", "USR2", "TERM"] {
-        let mut n = Node::start(&exe);
-        let both = &["range_ahead 2", "wanted 0.3"];
-        assert!(n.wait(LONG, both, 0, "drive 0.3").is_some(), "{:?}", n.since(0));
-        let mark = n.mark();
-        n.signal(s);
-        n.ends();
-        assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+        through(&exe, |n, _| {
+            let both = &["range_ahead 2", "wanted 0.3"];
+            assert!(n.wait_through(both, 0, "drive 0.3")?.is_some(), "{:?}", n.since(0));
+            stop_by(n, s)
+        });
     }
     // the same for a node without a `main`, which only answers
     let exe = build("answers", &["examples/ros2/base.dy"]);
     for s in ["HUP", "QUIT"] {
-        let mut n = Node::start(&exe);
-        n.pass(HALF, FAR);
-        let mark = n.mark();
-        n.say("go 0.3");
-        assert!(n.wait(LONG, FAR, mark, "drive 0.3").is_some(), "{:?}", n.since(0));
-        let mark = n.mark();
-        n.signal(s);
-        n.ends();
-        assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+        through(&exe, |n, _| {
+            n.pass(HALF, FAR);
+            let mark = n.mark();
+            n.say("go 0.3");
+            assert!(n.wait_through(FAR, mark, "drive 0.3")?.is_some(), "{:?}", n.since(0));
+            stop_by(n, s)
+        });
     }
+}
+
+fn stop_by(n: &mut Node, s: &str) -> Result<(), &'static str> {
+    let mark = n.mark();
+    n.signal(s);
+    n.ends();
+    n.check_watcher()?;
+    assert_eq!(n.since(mark), ["drive 0"], "after {s}, said {:?}", n.said.lock().unwrap());
+    Ok(())
 }
 
 /// A driver may keep signals away from the thread of the program. Another
