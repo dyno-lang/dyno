@@ -3073,8 +3073,25 @@ static const char *dy_bind_now(bool udp, int64_t port, int64_t *id, int64_t *got
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
     a.sin_port = htons((unsigned short)port);
+#ifdef __APPLE__
+    // macOS gives out a port that another program has at 127.0.0.1, and that
+    // one gets every caller from this computer. Asking for the same place says so.
+    if (!udp && port) {
+        dy_sock there = socket(AF_INET, SOCK_STREAM, 0);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (there != DY_NO_SOCK) {
+            setsockopt(there, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+            bool taken = bind(there, (struct sockaddr *)&a, sizeof a) != 0 && dy_net_errno() == EADDRINUSE;
+            closesocket(there);
+            if (taken) {
+                closesocket(s);
+                return dy_net_why(DY_NET_E(EADDRINUSE));
+            }
+        }
+    }
+#endif
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
     socklen_t an = sizeof a;
     if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || (!udp && listen(s, 16) != 0) || getsockname(s, (struct sockaddr *)&a, &an) != 0) {
         const char *why = dy_net_why(dy_net_errno());

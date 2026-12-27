@@ -606,6 +606,21 @@ fn a_listener_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A port that another program has is taken, also when that one listens at
+/// 127.0.0.1 only. macOS would give it out, and the callers would go there.
+#[test]
+fn a_port_that_is_taken() {
+    let dir = room("taken");
+    for host in ["127.0.0.1:0", "0.0.0.0:0"] {
+        let other = TcpListener::bind(host).unwrap();
+        let port = other.local_addr().unwrap().port();
+        let p = program(&dir, "taken.dy", &format!("fn main() {{\n    match tcp_listen({port}) {{\n        ok(_) => print(\"listens\")\n        err(e) => print(e)\n    }}\n}}\n"));
+        let (code, out, err) = both(&p, &dir, || {});
+        assert_eq!((code, out), (0, format!("can't listen on port {port}: taken")), "{host} {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With `--host-clock` a wait takes the time of the host. The clock of
 /// tests/clock moves only when it is asked or told to sleep, so an hour of it
 /// is over at once.
