@@ -610,9 +610,15 @@ own: `speed_pan`, `speed_shoulder`, `angle_pan`.
 `examples/ros2` is a package made this way, with a test that plays the topics
 around it. It is tried in ROS 2 Humble and Jazzy, on Linux. On a real robot a
 node made this way has moved the four joints of an arm, with ROS 2 Humble:
-`arm.dy` in `examples/pincer1`. A topic is quiet when a node starts, so a
-program with a `main` waits for a reading of every sensor that a rule asks
-before it moves, as `readings_came` does there.
+`arm.dy` in `examples/pincer1`.
+
+A topic is quiet when a node starts. So the node lets `main` start only when
+every topic that a sensor reads has brought a first message, or after 5 s.
+The parameter `wait_for_topics` changes that time: `--ros-args -p
+wait_for_topics:=20.0`, and `0.0` for no wait. If a topic is still quiet then,
+the node says which one, and the program starts without it. The arm in
+`examples/pincer1` ran before the node did this, and waits by itself in
+`readings_came`.
 
 If you write a node by hand around a `dyno lib` library instead, give the
 library a thread of its own and leave the thread that spins to ROS. On a real
