@@ -292,7 +292,7 @@ impl Run<'_> {
                     };
                     marked += mark as usize;
                     let sensor = self.written(&self.world.sensor_name(*s));
-                    lines.push(format!("  {:<28}{said}{}", format!("{sensor} {word}"), if mark { "   <-" } else { "" }));
+                    lines.push(format!("  {:<27} {said}{}", format!("{sensor} {word}"), if mark { "   <-" } else { "" }));
                 }
             }
             if lines.is_empty() {

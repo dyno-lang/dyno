@@ -41,6 +41,20 @@ fn failing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The name of a sensor can be longer than its column.
+#[test]
+fn long_name() {
+    let dir = std::env::temp_dir().join(format!("dyno-faults-long-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("it.dy");
+    let program = "enum Joint { LeftShoulderPitch, Elbow }\nsensor fn angle(j: Joint) -> rad? fresh 100ms\nmotor fn turn(on: bool)\n    when !on || angle(Joint.LeftShoulderPitch) < 1rad\n    off false\n\ntest \"on\" {\n    given angle(Joint.LeftShoulderPitch) = 0rad\n    assert turn(true)\n}\n";
+    std::fs::write(&file, program).unwrap();
+    let (said, _, code) = dyno(&["test", file.to_str().unwrap(), "--faults"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("angle(Joint.LeftShoulderPitch) quiet "), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn refused() {
     let (_, wrong, code) = dyno(&["test", "tests/faults/lift.dy", "--faults", "--built"]);
