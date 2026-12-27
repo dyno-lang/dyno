@@ -27,7 +27,7 @@ const RUNTIME: &str = include_str!("../runtime/dyno.h");
 const GUIDE: &str = include_str!("../docs/guide.md");
 
 const HELP: &str = "\
-dyno 0.4.0
+dyno 0.5.0
 
   dyno run file.dy            build a program and run it. Its settings come
                               after `--`: dyno run file.dy -- speed=0.2m/s
