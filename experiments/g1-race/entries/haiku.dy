@@ -1,0 +1,140 @@
+// Unitree G1. This part is the robot and is the same for every entry.
+//
+// A joint is driven by its speed, so a stop leaves it where it is. `angle` is
+// where the joint is, `aim` is where its drive holds it now. Angles are the
+// ones of Unitree's model: a hip pitch below zero has the leg in front, a knee
+// above zero is bent, and the left and the right hip roll open outwards with
+// opposite signs.
+
+enum Joint {
+    LeftHipPitch
+    LeftHipRoll
+    LeftHipYaw
+    LeftKnee
+    LeftAnklePitch
+    LeftAnkleRoll
+    RightHipPitch
+    RightHipRoll
+    RightHipYaw
+    RightKnee
+    RightAnklePitch
+    RightAnkleRoll
+    WaistYaw
+    WaistRoll
+    WaistPitch
+    LeftShoulderPitch
+    LeftShoulderRoll
+    LeftShoulderYaw
+    LeftElbow
+    RightShoulderPitch
+    RightShoulderRoll
+    RightShoulderYaw
+    RightElbow
+}
+
+type Speed = -20rad/s..=20rad/s
+
+fn lowest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => -2.48rad
+        Joint.LeftHipRoll => -0.47rad
+        Joint.RightHipRoll => -2.91rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => -2.70rad
+        Joint.LeftKnee | Joint.RightKnee => -0.03rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => -0.82rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => -0.21rad
+        Joint.WaistYaw => -2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => -0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => -3.03rad
+        Joint.LeftShoulderRoll => -1.53rad
+        Joint.RightShoulderRoll => -2.20rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => -2.56rad
+        Joint.LeftElbow | Joint.RightElbow => -0.99rad
+    }
+}
+
+fn highest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => 2.83rad
+        Joint.LeftHipRoll => 2.91rad
+        Joint.RightHipRoll => 0.47rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => 2.70rad
+        Joint.LeftKnee | Joint.RightKnee => 2.83rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => 0.47rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => 0.21rad
+        Joint.WaistYaw => 2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => 0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => 2.62rad
+        Joint.LeftShoulderRoll => 2.20rad
+        Joint.RightShoulderRoll => 1.53rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => 2.56rad
+        Joint.LeftElbow | Joint.RightElbow => 2.04rad
+    }
+}
+
+sensor fn angle(j: Joint) -> rad
+sensor fn aim(j: Joint) -> rad
+
+// The body's own sense of balance, as the robot's IMU gives it.
+sensor fn lean_forward() -> rad         // above zero: tipping forward
+sensor fn lean_left() -> rad            // above zero: tipping to its left
+sensor fn heading() -> rad              // above zero: turned to its left
+sensor fn rate_forward() -> rad/s
+sensor fn rate_left() -> rad/s
+sensor fn rate_turn() -> rad/s
+
+motor fn turn(j: Joint, v: Speed)
+    when v <= 0rad/s || angle(j) < highest(j)       // never up past the end of the joint
+    when v >= 0rad/s || angle(j) > lowest(j)        // never down past the other end
+    off 0rad/s
+
+// ---- the entry starts here ----
+
+// ---- the entry's own code ----
+
+// Each leg is a phase of one walk cycle. Its hip swings forward and back, its
+// knee lifts the foot while the hip moves forward, and its ankle keeps the foot
+// level. The pelvis rolls from side to side, so that the weight is on the leg
+// that is on the ground. Feedback from the body's tilt adds to the hips, the
+// ankles and the sideways roll.
+
+setting freq = 0.647
+setting swing = 0.235
+setting lift = 0.617
+setting knee0 = 0.164
+setting phoff = -2.914
+setting lat = 0.323
+setting lsign = 1.0
+setting rsign = -1.0
+setting ankf = -0.019
+setting hipk = 0.276
+setting ankk = 0.212
+setting latk = 0.196
+setting ca = -1.0
+setting cb = -1.0
+
+fn drive(j: Joint, want: rad) {
+    let _ = turn(j, Speed.clamp((want - aim(j)) / 20ms))
+}
+
+fn leg(hip: Joint, knee: Joint, ankle: Joint, roll: Joint, q: float, sign: float) {
+    let s = sin(q * 1rad)
+    let c = cos(q * 1rad)
+    let fwd = lean_forward() to rad
+    let lft = lean_left() to rad
+    let dh = (-swing * s + hipk * fwd) * 1rad
+    let dk = (knee0 + lift * max(c, 0.0)) * 1rad
+    drive(hip, dh)
+    drive(knee, dk)
+    drive(ankle, ca * dk + cb * dh + (ankk * fwd + ankf * swing * s) * 1rad)
+    drive(roll, (sign * lat * c + latk * lft) * 1rad)
+}
+
+fn main() {
+    let t0 = now()
+    every 10ms {
+        let p = 6.2832 * freq * ((now() - t0) to s) + phoff
+        leg(Joint.LeftHipPitch, Joint.LeftKnee, Joint.LeftAnklePitch, Joint.LeftHipRoll, p, lsign)
+        leg(Joint.RightHipPitch, Joint.RightKnee, Joint.RightAnklePitch, Joint.RightHipRoll, p + 3.14159, rsign)
+    }
+}

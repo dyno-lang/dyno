@@ -1,0 +1,363 @@
+// Unitree G1. This part is the robot and is the same for every entry.
+//
+// A joint is driven by its speed, so a stop leaves it where it is. `angle` is
+// where the joint is, `aim` is where its drive holds it now. Angles are the
+// ones of Unitree's model: a hip pitch below zero has the leg in front, a knee
+// above zero is bent, and the left and the right hip roll open outwards with
+// opposite signs.
+
+enum Joint {
+    LeftHipPitch
+    LeftHipRoll
+    LeftHipYaw
+    LeftKnee
+    LeftAnklePitch
+    LeftAnkleRoll
+    RightHipPitch
+    RightHipRoll
+    RightHipYaw
+    RightKnee
+    RightAnklePitch
+    RightAnkleRoll
+    WaistYaw
+    WaistRoll
+    WaistPitch
+    LeftShoulderPitch
+    LeftShoulderRoll
+    LeftShoulderYaw
+    LeftElbow
+    RightShoulderPitch
+    RightShoulderRoll
+    RightShoulderYaw
+    RightElbow
+}
+
+type Speed = -20rad/s..=20rad/s
+
+fn lowest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => -2.48rad
+        Joint.LeftHipRoll => -0.47rad
+        Joint.RightHipRoll => -2.91rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => -2.70rad
+        Joint.LeftKnee | Joint.RightKnee => -0.03rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => -0.82rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => -0.21rad
+        Joint.WaistYaw => -2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => -0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => -3.03rad
+        Joint.LeftShoulderRoll => -1.53rad
+        Joint.RightShoulderRoll => -2.20rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => -2.56rad
+        Joint.LeftElbow | Joint.RightElbow => -0.99rad
+    }
+}
+
+fn highest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => 2.83rad
+        Joint.LeftHipRoll => 2.91rad
+        Joint.RightHipRoll => 0.47rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => 2.70rad
+        Joint.LeftKnee | Joint.RightKnee => 2.83rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => 0.47rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => 0.21rad
+        Joint.WaistYaw => 2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => 0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => 2.62rad
+        Joint.LeftShoulderRoll => 2.20rad
+        Joint.RightShoulderRoll => 1.53rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => 2.56rad
+        Joint.LeftElbow | Joint.RightElbow => 2.04rad
+    }
+}
+
+sensor fn angle(j: Joint) -> rad
+sensor fn aim(j: Joint) -> rad
+
+// The body's own sense of balance, as the robot's IMU gives it.
+sensor fn lean_forward() -> rad         // above zero: tipping forward
+sensor fn lean_left() -> rad            // above zero: tipping to its left
+sensor fn heading() -> rad              // above zero: turned to its left
+sensor fn rate_forward() -> rad/s
+sensor fn rate_left() -> rad/s
+sensor fn rate_turn() -> rad/s
+
+motor fn turn(j: Joint, v: Speed)
+    when v <= 0rad/s || angle(j) < highest(j)       // never up past the end of the joint
+    when v >= 0rad/s || angle(j) > lowest(j)        // never down past the other end
+    off 0rad/s
+
+// ---- the entry starts here ----
+//
+// The walk is a stepping pendulum. From the joints of the standing leg and the
+// lean, the program works out where the body is from the foot it stands on and
+// how fast it goes. That gives the place where the body would be at the end of
+// the step, and the swinging foot is put where the next step catches it.
+// Lengths are in metres, angles in rad, times in s, all as plain numbers.
+
+setting period = 0.173598   // time of one step
+setting stride = 0.347978   // length of one step at full pace
+setting ramp = 10.066833    // steps until full pace
+setting width = 0.171127    // between the feet, sideways
+setting height = 0.716790   // of the pelvis
+setting lift = 0.053258     // of the swinging foot
+setting press = 0.025224    // how far below the floor it aims at the end
+setting reach = 1.180500    // part of the step in which it gets to its place
+setting omega = 3.778792    // how fast the pendulum falls
+setting ahead = -0.046094   // the weight in front of the pelvis
+setting catch_x = 0.933973  // how much of a foot place follows the fall
+setting catch_y = 1.101864 
+setting hold_x = -0.082725  // how hard the standing ankle keeps to the plan
+setting hold_y = 1.405717 
+setting damp_x = 0.141957 
+setting damp_y = 0.092117 
+setting lead = 0.002758     // how far ahead a moving joint is sent
+setting hold_z = -0.207202  // the same for the height
+setting damp_z = 0.030778 
+setting smooth = 0.398574   // share of the new reading in the speed
+setting upright = 1.171510  // how hard the hip brings the trunk up again
+setting calm = 0.113211 
+setting upright_y = 0.709011 
+setting calm_y = 0.073769 
+setting tilt = -0.024530    // the trunk's lean forward while it walks
+setting toe = 0.015966      // toe down when the foot leaves, up when it lands
+setting arms = 0.669842 
+setting steer = 0.430999    // turning back to the lane
+setting calm_z = 0.037684 
+setting centre = 0.038477   // stepping back to the middle
+setting settle = 0.451662   // time to bend the knees
+setting shift = 0.055524    // leaning over the first standing foot meanwhile
+setting bear = -0.139151    // what the standing hip gives against the weight
+
+const TICK = 0.004
+const THIGH = 0.306
+const SHANK = 0.300
+const HIP_DROP = 0.1027
+const HIP_OUT = 0.0645
+const ROLL_DROP = 0.0305
+const ROLL_OUT = 0.052
+const SLANT = 0.1749
+const SOLE = 0.035          // the ankle over the floor
+
+struct Place { x: float, y: float, z: float }
+struct Pose { fwd: float, left: float, turned: float }
+struct Leg { pitch: float, roll: float, yaw: float, knee: float, ankle: float, tip: float }
+
+fn sn(a: float) -> float { sin(a * 1rad) }
+fn cs(a: float) -> float { cos(a * 1rad) }
+fn clip(x: float, lo: float, hi: float) -> float { max(lo, min(hi, x)) }
+fn sinh(x: float) -> float { (exp(x) - exp(-x)) / 2.0 }
+fn cosh(x: float) -> float { (exp(x) + exp(-x)) / 2.0 }
+fn ease(x: float) -> float {
+    let c = clip(x, 0.0, 1.0)
+    c * c * c * (10.0 - 15.0 * c + 6.0 * c * c)
+}
+
+fn feel() -> Pose {
+    Pose { fwd: lean_forward() to rad, left: lean_left() to rad, turned: heading() to rad }
+}
+
+fn read(j: Joint) -> float { angle(j) to rad }
+
+fn send(j: Joint, want: float) {
+    let w = clip(want, lowest(j) to rad, highest(j) to rad)
+    let _ = turn(j, Speed.clamp((w * 1rad - aim(j)) / (TICK * 1s)))
+}
+
+// `side` is 1 for the left leg and -1 for the right one.
+fn read_leg(side: float) -> Leg {
+    if side > 0.0 {
+        Leg { pitch: read(Joint.LeftHipPitch), roll: read(Joint.LeftHipRoll), yaw: read(Joint.LeftHipYaw),
+              knee: read(Joint.LeftKnee), ankle: read(Joint.LeftAnklePitch), tip: read(Joint.LeftAnkleRoll) }
+    } else {
+        Leg { pitch: read(Joint.RightHipPitch), roll: read(Joint.RightHipRoll), yaw: read(Joint.RightHipYaw),
+              knee: read(Joint.RightKnee), ankle: read(Joint.RightAnklePitch), tip: read(Joint.RightAnkleRoll) }
+    }
+}
+
+fn send_leg(side: float, leg: Leg) {
+    if side > 0.0 {
+        send(Joint.LeftHipPitch, leg.pitch)
+        send(Joint.LeftHipRoll, leg.roll)
+        send(Joint.LeftHipYaw, leg.yaw)
+        send(Joint.LeftKnee, leg.knee)
+        send(Joint.LeftAnklePitch, leg.ankle)
+        send(Joint.LeftAnkleRoll, leg.tip)
+    } else {
+        send(Joint.RightHipPitch, leg.pitch)
+        send(Joint.RightHipRoll, leg.roll)
+        send(Joint.RightHipYaw, leg.yaw)
+        send(Joint.RightKnee, leg.knee)
+        send(Joint.RightAnklePitch, leg.ankle)
+        send(Joint.RightAnkleRoll, leg.tip)
+    }
+}
+
+fn Place.nod(self, a: float) -> Place {          // turned nose down
+    Place { x: cs(a) * self.x + sn(a) * self.z, y: self.y, z: cs(a) * self.z - sn(a) * self.x }
+}
+fn Place.roll(self, a: float) -> Place {         // turned left side up
+    Place { x: self.x, y: cs(a) * self.y - sn(a) * self.z, z: sn(a) * self.y + cs(a) * self.z }
+}
+fn Place.spin(self, a: float) -> Place {         // turned to the left
+    Place { x: cs(a) * self.x - sn(a) * self.y, y: sn(a) * self.x + cs(a) * self.y, z: self.z }
+}
+fn Place.plus(self, x: float, y: float, z: float) -> Place {
+    Place { x: self.x + x, y: self.y + y, z: self.z + z }
+}
+
+// Where the ankle is from the pelvis, along the axes of the lane. The axes of
+// hip roll and hip yaw are 10 degrees off the thigh's.
+fn ankle_place(side: float, leg: Leg, body: Pose) -> Place {
+    let foot = Place { x: 0.0, y: 0.0, z: -0.0176 }.nod(leg.ankle)
+    let shin = foot.plus(0.0, 0.0, -SHANK).nod(leg.knee + SLANT)
+    let thigh = shin.plus(-0.0783, side * 0.002, -0.1773).spin(leg.yaw)
+    let hip = thigh.plus(0.025, 0.0, -0.1241).roll(leg.roll).nod(-SLANT)
+    let all = hip.plus(0.0, side * ROLL_OUT, -ROLL_DROP).nod(leg.pitch)
+    all.plus(0.0, side * HIP_OUT, -HIP_DROP).roll(-body.left).nod(body.fwd).spin(body.turned)
+}
+
+// The joints that put the ankle there, with the sole level. A first answer for
+// a straight hip, and then twice what it missed.
+fn leg_to(side: float, goal: Place, body: Pose, yaw: float) -> Leg {
+    var aim_at = goal
+    var leg = bend_to(side, aim_at, body, yaw)
+    for i in 0..2 {
+        let got = ankle_place(side, leg, body)
+        aim_at = aim_at.plus(goal.x - got.x, goal.y - got.y, goal.z - got.z)
+        leg = bend_to(side, aim_at, body, yaw)
+    }
+    leg
+}
+
+fn bend_to(side: float, goal: Place, body: Pose, yaw: float) -> Leg {
+    let p = goal.spin(-body.turned).nod(-body.fwd).roll(body.left)
+    let y = p.y - side * (HIP_OUT + ROLL_OUT)
+    let z = p.z + HIP_DROP
+    let far = sqrt(p.x * p.x + z * z)
+    let roll = atan2(y, far - ROLL_DROP) to rad
+    let thigh = THIGH + ROLL_DROP
+    let long = clip(far / cs(roll), 0.3, (thigh + SHANK) * 0.997)
+    let knee = acos(clip((long * long - thigh * thigh - SHANK * SHANK) / (2.0 * thigh * SHANK), -1.0, 1.0)) to rad
+    let bend = asin(clip(SHANK * sn(knee) / long, -1.0, 1.0)) to rad
+    let pitch = -(atan2(p.x, -z) to rad) - bend
+    Leg { pitch: pitch, roll: roll, yaw: yaw, knee: knee, ankle: -body.fwd - pitch - knee, tip: body.left - roll }
+}
+
+fn swing_arms(left: float, right: float) {
+    send(Joint.LeftShoulderPitch, left)
+    send(Joint.RightShoulderPitch, right)
+    send(Joint.LeftShoulderRoll, 0.2)
+    send(Joint.RightShoulderRoll, -0.2)
+    send(Joint.LeftElbow, 0.6)
+    send(Joint.RightElbow, 0.6)
+}
+
+// Bends the knees on both feet, from straight legs to the walking height.
+fn crouch() {
+    var t = 0.0
+    every 4ms {
+        t += TICK
+        let part = ease(t / settle)
+        let from = HIP_DROP + ROLL_DROP + THIGH + SHANK
+        let down = from + (height - SOLE - from) * part
+        for side in [1.0, -1.0] {
+            let goal = Place { x: -ahead * part, y: side * 0.1185 - shift * part, z: -down }
+            send_leg(side, leg_to(side, goal, Pose { fwd: tilt * part, left: 0.0, turned: 0.0 }, 0.0))
+        }
+        swing_arms(0.2 * part, 0.2 * part)
+        if t >= settle { break }
+    }
+}
+
+fn main() {
+    crouch()
+    var side = 1.0                                  // the leg it stands on
+    var t = 0.0
+    var step = 0.0
+    var foot_y = 0.1185                        // the standing foot in the lane
+    var was = ankle_place(side, read_leg(side), feel())
+    let other = ankle_place(-side, read_leg(-side), feel())
+    var from = Place { x: other.x - was.x, y: other.y - was.y, z: 0.0 }
+    var vx = 0.0
+    var vy = 0.0
+    var vz = 0.0
+    let grow = exp(omega * period)
+    every 4ms {
+        let body = feel()
+        let stand = read_leg(side)
+        let swing = read_leg(-side)
+
+        // the body from the standing foot
+        let at = ankle_place(side, stand, body)
+        vx += smooth * ((was.x - at.x) / TICK - vx)
+        vy += smooth * ((was.y - at.y) / TICK - vy)
+        vz += smooth * ((was.z - at.z) / TICK - vz)
+        was = at
+        let x = ahead - at.x
+        let y = -at.y
+
+        // where the next foot has to be, from the standing foot
+        let pace = stride * clip((step + 1.0) / ramp, 0.0, 1.0)
+        let fall = exp(omega * max(period - t, 0.0))
+        let lane_y = foot_y + y
+        let drift = clip(-centre * lane_y, -0.06, 0.06)
+        let plan_x = pace * grow / (grow - 1.0)
+        let plan_y = -side * width * grow / (grow + 1.0) + drift * grow / (grow - 1.0)
+        let end_x = plan_x + catch_x * ((x + vx / omega) * fall - plan_x)
+        let end_y = plan_y + catch_y * ((y + vy / omega) * fall - plan_y)
+        let next_x = clip(end_x - pace / (grow - 1.0), -0.4, 0.75)
+        let out = -side * (end_y + side * width / (grow + 1.0) - drift / (grow - 1.0))
+        let next_y = -side * clip(out, 0.13, 0.5)
+
+        // the standing leg: mostly lets the body fall, and keeps it near the plan
+        let half = omega * period / 2.0
+        let u = omega * t - half
+        let wish_x = pace / 2.0 * sinh(u) / sinh(half)
+        let wish_vx = pace / 2.0 * omega * cosh(u) / sinh(half)
+        let wish_y = -side * width / 2.0 * cosh(u) / cosh(half)
+        let wish_vy = -side * width / 2.0 * omega * sinh(u) / cosh(half)
+        let push_x = hold_x * (wish_x - x) + damp_x * (wish_vx - vx)
+        let push_y = hold_y * (wish_y - y) + damp_y * (wish_vy - vy)
+        let pose = Pose {
+            fwd: body.fwd - upright * (body.fwd - tilt) - calm * (rate_forward() to rad/s),
+            left: body.left - upright_y * body.left - calm_y * (rate_left() to rad/s),
+            turned: body.turned * (1.0 - steer) - calm_z * (rate_turn() to rad/s),
+        }
+        let ground = Place { x: at.x - lead * vx, y: at.y - lead * vy, z: SOLE - height + damp_z * vz + hold_z * (SOLE - height - at.z) }
+        var hold = leg_to(side, ground, pose, stand.yaw + body.turned - pose.turned)
+        hold.roll -= side * bear
+        hold.ankle = -body.fwd - stand.pitch - stand.knee - lead * vx / height - push_x
+        hold.tip = body.left - stand.roll + lead * vy / height + push_y
+        send_leg(side, hold)
+
+        // the swinging leg
+        let part = ease(t / (period * reach))
+        let up = lift * sn(3.14159 * clip(t / (period * reach), 0.0, 1.0)) - press * part
+        let air = Place {
+            x: from.x + (next_x - from.x) * part - (x - ahead) - lead * vx,
+            y: from.y + (next_y - from.y) * part - y - lead * vy,
+            z: from.z * (1.0 - part) + up + at.z
+        }
+        var free = leg_to(-side, air, body, -body.turned)
+        free.ankle += toe * cs(3.14159 * clip(t / (period * reach), 0.0, 1.0))
+        send_leg(-side, free)
+
+        let legs = arms * (stand.pitch - swing.pitch) * side
+        swing_arms(0.2 - legs, 0.2 + legs)
+        send(Joint.WaistPitch, 0.0)
+
+        t += TICK
+        if t >= period {
+            // the feet change places
+            let new = ankle_place(-side, swing, body)
+            from = Place { x: at.x - new.x, y: at.y - new.y, z: at.z - new.z }
+            foot_y += new.y - at.y
+            was = new
+            side = -side
+            step += 1.0
+            t = 0.0
+        }
+    }
+}

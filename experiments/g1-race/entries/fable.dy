@@ -1,0 +1,276 @@
+// Unitree G1. This part is the robot and is the same for every entry.
+//
+// A joint is driven by its speed, so a stop leaves it where it is. `angle` is
+// where the joint is, `aim` is where its drive holds it now. Angles are the
+// ones of Unitree's model: a hip pitch below zero has the leg in front, a knee
+// above zero is bent, and the left and the right hip roll open outwards with
+// opposite signs.
+
+enum Joint {
+    LeftHipPitch
+    LeftHipRoll
+    LeftHipYaw
+    LeftKnee
+    LeftAnklePitch
+    LeftAnkleRoll
+    RightHipPitch
+    RightHipRoll
+    RightHipYaw
+    RightKnee
+    RightAnklePitch
+    RightAnkleRoll
+    WaistYaw
+    WaistRoll
+    WaistPitch
+    LeftShoulderPitch
+    LeftShoulderRoll
+    LeftShoulderYaw
+    LeftElbow
+    RightShoulderPitch
+    RightShoulderRoll
+    RightShoulderYaw
+    RightElbow
+}
+
+type Speed = -20rad/s..=20rad/s
+
+fn lowest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => -2.48rad
+        Joint.LeftHipRoll => -0.47rad
+        Joint.RightHipRoll => -2.91rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => -2.70rad
+        Joint.LeftKnee | Joint.RightKnee => -0.03rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => -0.82rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => -0.21rad
+        Joint.WaistYaw => -2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => -0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => -3.03rad
+        Joint.LeftShoulderRoll => -1.53rad
+        Joint.RightShoulderRoll => -2.20rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => -2.56rad
+        Joint.LeftElbow | Joint.RightElbow => -0.99rad
+    }
+}
+
+fn highest(j: Joint) -> rad {
+    match j {
+        Joint.LeftHipPitch | Joint.RightHipPitch => 2.83rad
+        Joint.LeftHipRoll => 2.91rad
+        Joint.RightHipRoll => 0.47rad
+        Joint.LeftHipYaw | Joint.RightHipYaw => 2.70rad
+        Joint.LeftKnee | Joint.RightKnee => 2.83rad
+        Joint.LeftAnklePitch | Joint.RightAnklePitch => 0.47rad
+        Joint.LeftAnkleRoll | Joint.RightAnkleRoll => 0.21rad
+        Joint.WaistYaw => 2.56rad
+        Joint.WaistRoll | Joint.WaistPitch => 0.47rad
+        Joint.LeftShoulderPitch | Joint.RightShoulderPitch => 2.62rad
+        Joint.LeftShoulderRoll => 2.20rad
+        Joint.RightShoulderRoll => 1.53rad
+        Joint.LeftShoulderYaw | Joint.RightShoulderYaw => 2.56rad
+        Joint.LeftElbow | Joint.RightElbow => 2.04rad
+    }
+}
+
+sensor fn angle(j: Joint) -> rad
+sensor fn aim(j: Joint) -> rad
+
+// The body's own sense of balance, as the robot's IMU gives it.
+sensor fn lean_forward() -> rad         // above zero: tipping forward
+sensor fn lean_left() -> rad            // above zero: tipping to its left
+sensor fn heading() -> rad              // above zero: turned to its left
+sensor fn rate_forward() -> rad/s
+sensor fn rate_left() -> rad/s
+sensor fn rate_turn() -> rad/s
+
+motor fn turn(j: Joint, v: Speed)
+    when v <= 0rad/s || angle(j) < highest(j)       // never up past the end of the joint
+    when v >= 0rad/s || angle(j) > lowest(j)        // never down past the other end
+    off 0rad/s
+
+// ---- the entry starts here ----
+
+// ---- a quick, short-stepped run from leg geometry: the feet follow paths
+// under the hips, and how the body tips trims the hips, the ankles and the
+// place where the next foot comes down. The numbers were found by a search. ----
+
+setting period = 0.1856       // s for a left and a right step
+setting stride = 0.0356       // m that a foot travels under the hip in one step
+setting lift = 0.0426         // m that a swinging foot rises
+setting crouch = 0.0478       // m that the hips come down from straight legs
+setting sway = 0.0127         // rad of hip roll that puts the body over the standing foot
+setting sph = 0.0845           // part of a period by which the sway comes early
+setting width = 0.0092         // rad that both legs open outwards
+setting x0 = -0.024           // m that the feet stand in front of the hips
+setting ramp = 3.0          // s until the stride is full
+setting kpf = 0.0927           // m of longer step for a rad of tipping forward
+setting kdf = 0.0208          // and for a rad/s
+setting kpl = -0.4189           // rad that the swinging leg opens for a rad of tipping sideways
+setting kdl = -0.0027          // and for a rad/s
+setting khp = -0.8927           // the standing hip turns with the trunk's tipping: below zero rights it
+setting khd = -0.0033
+setting kyaw = 0.1868          // rad of turning step for a rad off the heading
+setting kar = 0.1051           // how much the swinging foot stays level, sideways
+setting kap = 0.6918           // and forward
+setting gpp = 0.4589            // the standing ankle presses against tipping: rad for a rad forward
+setting gpd = 0.0235            // and for a rad/s
+setting grp = -0.4541            // the same sideways: below zero the ankle gives way
+setting grd = -0.0188
+setting arm = -0.3205           // rad of arm swing with the steps
+setting ds = 0.0071            // part of a step with both feet down
+setting smax = 0.2          // rad at which the sway stops growing
+setting e0 = 0.03           // rad that the two ankles give way when the weight is mid-foot
+setting kzi = 0.0           // m/s that the feet move forward for a rad more than that
+setting kzp = 0.0           // and m at once
+setting tilt = 0.0137         // rad that the trunk leans forward
+setting shift0 = 0.0       // rad of lean onto the left foot before the first step
+
+const L1 = 0.337            // hip to knee, m
+const L2 = 0.300            // knee to ankle, m
+const DT = 10ms
+const PI = 3.14159265
+
+struct Leg {
+    hip: float
+    knee: float
+    ankle: float
+}
+
+// The three pitch joints that put the ankle at (x forward, z up) from the hip
+// with the foot level.
+fn ik(x: float, z: float) -> Leg {
+    let r2 = min(x * x + z * z, 0.4056)
+    let c = (r2 - L1 * L1 - L2 * L2) / (2.0 * L1 * L2)
+    let k = acos(max(-1.0, min(1.0, c))) / 1rad
+    let th = atan2(x, -z) / 1rad + atan2(L2 * sin(k * 1rad), L1 + L2 * cos(k * 1rad)) / 1rad
+    Leg { hip: -th, knee: k, ankle: th - k }
+}
+
+fn go(j: Joint, want: float) {
+    let w = max(lowest(j) + 0.01rad, min(highest(j) - 0.01rad, want * 1rad))
+    let _ = turn(j, Speed.clamp((w - aim(j)) / DT))
+}
+
+fn smooth(u: float) -> float {
+    0.5 - 0.5 * cos(u * PI * 1rad)
+}
+
+fn clip(x: float, lo: float, hi: float) -> float {
+    max(lo, min(hi, x))
+}
+
+fn main() {
+    let sl0 = aim(Joint.LeftShoulderPitch) / 1rad
+    let sr0 = aim(Joint.RightShoulderPitch) / 1rad
+    let z0 = -(L1 + L2 - crouch)
+    var t = 0.0
+    var xl = x0             // where each foot is under its hip
+    var xr = x0
+    var yl = 0.0            // and how far its leg is opened for balance
+    var yr = 0.0
+    var sx = x0             // where the swinging foot left the ground
+    var sy = 0.0
+    var was_left = false
+    var ef = e0             // how far the ankles give way, smoothed
+    var xb = 0.0            // what that has moved the feet by
+    every DT {
+        t += 0.01
+        let g = t - 1.0
+        if g < 0.0 {
+            let a = smooth(t)
+            let leg = ik(x0 * a, -(L1 + L2 - crouch * a))
+            go(Joint.LeftHipPitch, leg.hip - tilt * a)
+            go(Joint.LeftKnee, leg.knee)
+            go(Joint.LeftAnklePitch, leg.ankle)
+            go(Joint.RightHipPitch, leg.hip - tilt * a)
+            go(Joint.RightKnee, leg.knee)
+            go(Joint.RightAnklePitch, leg.ankle)
+            go(Joint.LeftHipRoll, -shift0 * a)
+            go(Joint.RightHipRoll, -shift0 * a)
+            go(Joint.LeftAnkleRoll, shift0 * a)
+            go(Joint.RightAnkleRoll, shift0 * a)
+            continue
+        }
+        let ph = g / period - floor(g / period)
+        let left = ph < 0.5                     // the left foot stands
+        let u = if left { ph * 2.0 } else { ph * 2.0 - 1.0 }
+        let amp = min(1.0, g / ramp)
+        let step = stride * amp
+        let lf = lean_forward() / 1rad - tilt
+        let ll = lean_left() / 1rad
+        let rf = rate_forward() / (1rad/s)
+        let rl = rate_left() / (1rad/s)
+        let hd = heading() / 1rad
+
+        let e = (aim(Joint.LeftAnklePitch) - angle(Joint.LeftAnklePitch) + aim(Joint.RightAnklePitch) - angle(Joint.RightAnklePitch)) / 1rad
+        ef += (e - ef) * 0.2
+        xb = clip(xb + kzi * (ef - e0) * 0.01, -0.06, 0.06)
+        let xs = xb + clip(kzp * (ef - e0), -0.04, 0.04)
+        if left != was_left {
+            was_left = left
+            sx = if left { xr } else { xl }
+            sy = if left { yr } else { yl }
+        }
+        let us = clip((u - ds) / (1.0 - ds), 0.0, 1.0)
+        let sm = smooth(us)
+        let tx = clip(x0 + 0.5 * step + kpf * lf + kdf * rf, -0.25, 0.35)
+        let ty = kpl * ll + kdl * rl
+        let swx = sx + (tx - sx) * sm
+        let swy = sy + (ty - sy) * sm
+        let swz = z0 + (if g < 0.5 * period && shift0 == 0.0 { 0.0 } else { lift }) * sin(us * PI * 1rad)
+        let v = 2.0 * step / period
+        if left {
+            xl -= v * 0.01
+            yl *= 0.96
+            xr = swx
+            yr = clip(swy, -0.3, 0.08)
+        } else {
+            xr -= v * 0.01
+            yr *= 0.96
+            xl = swx
+            yl = clip(swy, -0.08, 0.3)
+        }
+        let stx = if left { xl } else { xr }
+        let st = ik(stx + xs, z0)
+        let sw = ik(swx + xs, swz)
+        let trim = khp * lf + khd * rf + tilt
+        let roll = -clip(sway * sin((ph + sph) * 2.0 * PI * 1rad), -smax, smax) * min(1.0, 2.0 * g / period) - shift0 * max(0.0, 1.0 - 2.0 * g / period)
+        let rl_l = roll + width + yl
+        let rl_r = roll - width + yr
+        let c = clip(kyaw * hd, -0.15, 0.15)
+        let yaw_st = c * (2.0 * u - 1.0)
+        let yaw_sw = -yaw_st
+        let pa = clip(gpp * lf + gpd * rf, -0.2, 0.2)
+        let ra = clip(grp * ll + grd * rl, -0.12, 0.12)
+        if left {
+            go(Joint.LeftHipPitch, st.hip - trim)
+            go(Joint.LeftKnee, st.knee)
+            go(Joint.LeftAnklePitch, st.ankle + pa)
+            go(Joint.LeftHipRoll, rl_l)
+            go(Joint.LeftAnkleRoll, -rl_l - ra)
+            go(Joint.LeftHipYaw, yaw_st)
+            go(Joint.RightHipPitch, sw.hip - tilt)
+            go(Joint.RightKnee, sw.knee)
+            go(Joint.RightAnklePitch, sw.ankle - kap * lf)
+            go(Joint.RightHipRoll, rl_r)
+            go(Joint.RightAnkleRoll, -rl_r + kar * ll)
+            go(Joint.RightHipYaw, yaw_sw)
+        } else {
+            go(Joint.RightHipPitch, st.hip - trim)
+            go(Joint.RightKnee, st.knee)
+            go(Joint.RightAnklePitch, st.ankle + pa)
+            go(Joint.RightHipRoll, rl_r)
+            go(Joint.RightAnkleRoll, -rl_r - ra)
+            go(Joint.RightHipYaw, yaw_st)
+            go(Joint.LeftHipPitch, sw.hip - tilt)
+            go(Joint.LeftKnee, sw.knee)
+            go(Joint.LeftAnklePitch, sw.ankle - kap * lf)
+            go(Joint.LeftHipRoll, rl_l)
+            go(Joint.LeftAnkleRoll, -rl_l + kar * ll)
+            go(Joint.LeftHipYaw, yaw_sw)
+        }
+        let sa = arm * amp * cos(ph * 2.0 * PI * 1rad)
+        go(Joint.LeftShoulderPitch, sl0 + sa)
+        go(Joint.RightShoulderPitch, sr0 - sa)
+    }
+}
